@@ -1,0 +1,176 @@
+/// Which routes are tools, and how an agent sees them (MCP contract, section 2).
+namespace seroni.mcp
+
+/// A route that an agent may call. It reads only, unless it says otherwise.
+pub struct Tool {
+    /// The id of the route.
+    pub route: str,
+    /// What the agent sees: lower-case letters, digits and `_`, 64 at most.
+    pub name: str,
+    /// Written for a model: what it does, when to use it, what it returns. Never put anything into it that a user stored.
+    pub description: str,
+    priv writes: bool = false,
+    priv destructive: bool = false,
+    priv idempotent: bool = false,
+}
+
+pub fn tool(route: str, name: str, description: str) -> Tool { Tool { route: route.clone(), name: name.clone(), description: description.clone() } }
+/// It changes something.
+pub fn Tool.writes(move t: Tool) -> Tool { t.writes = true; t }
+/// No other tool can undo what it does. It writes as well.
+pub fn Tool.destructive(move t: Tool) -> Tool { t.writes = true; t.destructive = true; t }
+/// It writes, and a second call with the same arguments changes nothing more.
+pub fn Tool.idempotent(move t: Tool) -> Tool { t.idempotent = true; t }
+
+/// What the application offers to agents.
+pub struct Offer {
+    pub application: str,
+    pub tools: Vec<Tool>,
+    /// What an agent is told about the service as a whole.
+    pub instructions: str = "",
+    pub version: str = "0",
+}
+
+/// An offer whose tools were checked against the routes: made by `Offer.checked` only.
+pub struct Toolset { priv offer: Offer, priv specs: Vec<Spec> }
+
+priv struct Spec { tool: Tool, route: seroni.http.Route, permission: str, params: Vec<seroni.http.Parameter>, has_body: bool, structured: bool, listed: str }
+
+@derive(Eq, Show)
+pub struct BadTools { pub problems: Vec<str> }
+
+/// Checks the tools and describes them from the routes. It needs nothing that runs, and fails also in a service that
+/// has the endpoint switched off.
+pub fn Offer.checked(o: Offer, routes: Vec<seroni.http.Route>) -> Toolset fails { BadTools } {
+    let problems: Vec<str> = []
+    if !is("[a-z][a-z0-9-]*", o.application) { problems.push("the application '${o.application}' of the tools must be lower-case letters, digits and -") }
+    if o.tools.len() > 128 { problems.push("${o.tools.len()} tools are declared; at most 128") }
+    let specs: Vec<Spec> = []
+    for i in 0..o.tools.len() {
+        let t = o.tools[i]
+        let at = "tool '${t.name}'"
+        for j in 0..i {
+            if o.tools[j].name == t.name { problems.push("two tools are named '${t.name}'") }
+            if o.tools[j].route == t.route { problems.push("$at and tool '${o.tools[j].name}' are over one route, ${t.route}") }
+        }
+        if !is("[a-z][a-z0-9_]{0,63}", t.name) { problems.push("$at: the name must match [a-z][a-z0-9_]{0,63}") }
+        if t.description.trim().is_empty() { problems.push("$at needs a description, written for a model: what it does, when to use it, what it returns") }
+        if t.description.len() > 1024 { problems.push("$at: the description is longer than 1024 bytes") }
+        let found = [r.clone() for r in routes if r.id == t.route]
+        if found.is_empty() { problems.push("$at: there is no route with the id ${t.route}"); continue }
+        let r = found[0].clone()
+        if r.operation is .None { problems.push("$at: its route ${t.route} does not describe itself (.describe)"); continue }
+        match r.access {
+            .Permission(p) => match spec_of(t, r, p) {
+                .Ok(s) => specs.push(s)
+                .Err(why) => problems.push("$at: ${why.why}")
+            }
+            .Operators => problems.push("$at: a route for operators cannot be a tool")
+            _ => problems.push("$at: its route names no permission; what an agent reaches is decided by roles")
+        }
+        let method = http.method_name(r.method)
+        if method == "GET" {
+            if t.writes || t.idempotent { problems.push("$at is over a GET route, which only reads") }
+        } else if method == "DELETE" && !t.destructive { problems.push("$at is over a DELETE route and must be marked .destructive()") }
+        else if !t.writes { problems.push("$at is over a $method route and must be marked .writes() or .destructive()") }
+    }
+    if !problems.is_empty() { fail BadTools { problems } }
+    Toolset { offer: o.clone(), specs }
+}
+
+priv struct Undescribed { why: str }
+
+priv fn spec_of(t: Tool, r: seroni.http.Route, permission: str) -> Result<Spec, Undescribed> {
+    let o = match r.operation { .Some(o) => o.clone(), .None => seroni.http.Operation {} }
+    let params = r.parameters()
+    let (members, required, seen): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for p in params {
+        if seen.contains(p.name) { return .Err(Undescribed { why: "a parameter of the path and one of the query are both named '${p.name}'" }) }
+        if p.name == "body" && o.body is .Some(_) { return .Err(Undescribed { why: "a parameter is named 'body', which is the argument that holds the request body" }) }
+        seen.push(p.name.clone())
+        members.push(member(p.name, local(p.schema)))
+        if p.required { required.push(std.json.encode(p.name)) }
+    }
+    let shapes: Vec<seroni.http.Component> = []
+    if o.body is .Some(m) {
+        members.push(member("body", local(m.schema.json())))
+        required.push("\"body\"")
+        for c in m.shapes.list { shapes.push(c.clone()) }
+    }
+    let input = [member("type", "\"object\""), member("properties", object(members))].to_vec()
+    if !required.is_empty() { input.push(member("required", list(required))) }
+    input.push(member("additionalProperties", "false"))
+    let parts = [member("name", std.json.encode(t.name))].to_vec()
+    if !o.summary.is_empty() { parts.push(member("title", std.json.encode(o.summary))) }
+    parts.push(member("description", std.json.encode(t.description)))
+    parts.push(member("inputSchema", with_defs(object(input), shapes)))
+    let structured = false
+    if o.answer is .Some(m) {
+        // The answer's own schema stands at the root, so that a client sees at once that it is an object.
+        let root = m.schema.clone()
+        if !root.ref.is_empty() { for c in m.shapes.list { if c.name == m.schema.ref { root = c.schema.clone() } } }
+        if root.kind == "object" {
+            structured = true
+            parts.push(member("outputSchema", with_defs(local(root.json()), m.shapes.list)))
+        }
+    }
+    let marks = [member("readOnlyHint", "${!t.writes}"), member("destructiveHint", "${t.destructive}"), member("idempotentHint", "${!t.writes || t.idempotent}"), member("openWorldHint", "false")].to_vec()
+    parts.push(member("annotations", object(marks)))
+    .Ok(Spec { tool: t.clone(), route: r.clone(), permission: permission.clone(), params, has_body: o.body is .Some(_), structured, listed: object(parts) })
+}
+
+priv const REF: str = "\"$$ref\":\"#/$$defs/"
+/// Points the references at the schema's own `$defs`. In compact JSON this text is never inside a string.
+priv fn local(schema: str) -> str { std.text.replace(schema, "\"$$ref\":\"#/components/schemas/", REF) }
+
+/// The object schema with every component it reaches, by name.
+priv fn with_defs(root: str, shapes: Vec<seroni.http.Component>) -> str {
+    let names: Vec<str> = []
+    let defs: Vec<str> = []
+    let open = refs_of(root)
+    while !open.is_empty() {
+        let next = open.pop() ?? ""
+        if names.contains(next) { continue }
+        names.push(next.clone())
+        for c in shapes {
+            if c.name != next { continue }
+            let json = local(c.schema.json())
+            for n in refs_of(json) { open.push(n.clone()) }
+            defs.push(member(next, json))
+            break
+        }
+    }
+    if defs.is_empty() { return root.clone() }
+    defs.sort_by(|a, b| std.text.cmp(a, b))
+    "${root[..root.len() - 1]},\"$$defs\":${object(defs)}}"
+}
+priv fn refs_of(json: str) -> Vec<str> {
+    let parts = json.split(REF)
+    [parts[i].split("\"")[0].clone() for i in 1..parts.len()]
+}
+
+/// The tools as a client with every permission gets them, for the file that is committed.
+pub fn Toolset.document(s: Toolset) -> str { seroni.http.indented("{\"tools\":${list([x.listed.clone() for x in s.specs])}}", "\t") }
+
+/// `mcp-tools [--out FILE]`: writes the list of tools, or says what is wrong with them. It needs no settings and no
+/// database. `.None` when `args` ask for something else.
+pub fn tools_command(args: [str], offer: Offer, routes: Vec<seroni.http.Route>) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len == 0 || args[0] != "mcp-tools" { return .None }
+    let to_file = args.len == 3 && args[1] == "--out"
+    if args.len != 1 && !to_file { std.sys.Stdio.eprintln("usage: mcp-tools [--out FILE]"); return .Some(2) }
+    let set = offer.checked(routes) catch { e => {
+        for p in e.problems { std.sys.Stdio.eprintln(p) }
+        return .Some(1)
+    } }
+    .Some(seroni.http.write_result(set.document(), if to_file { .Some(args[2].clone()) } else { .None }))
+}
+
+priv fn member(name: str, value: str) -> str { "${std.json.encode(name)}:$value" }
+priv fn object(members: Vec<str>) -> str { "{${std.text.join(members, ",")}}" }
+priv fn list(items: Vec<str>) -> str { "[${std.text.join(items, ",")}]" }
+
+/// Whether the whole of `text` matches `pattern`.
+priv fn is(pattern: str, text: str) -> bool {
+    let m = regex.Matcher.compile("^(?:$pattern)$$", budget: .Runtime) catch { _ => return false }
+    regex.is_match(m, text)
+}

@@ -17,6 +17,7 @@ Copy the orders example (`blood/examples/orders`): it has one of each thing belo
 | Handling an event of the platform | `parcels.blood` |
 | A scheduled job | `summary.blood` |
 | A workflow: states, a wait, a timeout | `chase.blood` |
+| Tools for AI agents | `tools.blood` |
 | A page that shows a change at once | `order_page.blood` |
 | A mail with a change | `order.blood` (`confirmation`) |
 | Roles, event types, mail types, subscriptions, jobs, push topics sent by `sync` | `definitions.blood` |
@@ -95,6 +96,9 @@ Use one for work that waits for people, for other services or for days. For one 
 - Use `platform` in production; only it loses no mail. An administrator must give the application a sender there first.
 - Set `reference` to find a mail again. Never log an address, and never put a signed URL in a text.
 - For a delivered event, put the mail on the plan of the use case that `run_once` runs. That needs the driver `platform`.
+- To let agents use a route, add `seroni.mcp.tool(route_id, name, description)` to the offer, marked `.writes()` or
+  `.destructive()` when it is. Choose few, and only those that a role should give an agent. The description says what it does,
+  when to use it and what it returns; no stored text goes into it. Then write the list again: `mcp-tools --out FILE`.
 - A page of your own is `site.answer(call, title, content)` with `content` from `http.HtmlBuf`: `elem` and `text` escape,
   so never put a value in `raw`. To keep it up to date add `b.safe(site.listener(id, path, topics, ticket_path)?)`; the
   topics need a rule, or the ticket is refused and the page only asks every 15 seconds.

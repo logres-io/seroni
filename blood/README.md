@@ -21,6 +21,7 @@ writes, because the port is not released.
 | `logres-settings` (`seroni.logres.settings`) | the `push.*` and `workflow.*` settings |
 | `workflow` (`seroni.workflow`) | durable workflows in PostgreSQL: the states, their diagram, the engine, the repair |
 | `logres-workflows` (`seroni.logres.workflows`) | the route that the platform's wake-ups come to, and the repair beside the server |
+| `mcp` (`seroni.mcp`) | chosen routes as tools for AI agents, over the Model Context Protocol |
 | `pages` (`seroni.pages`) | pages that the service renders, and `<fc-push>`, which updates an open one |
 | `metrics` (`seroni.metrics`) | counters, gauges and timers, in the text that Prometheus reads |
 | `mail` (`seroni.mail`) | messages, and what is checked before one is sent |
@@ -157,6 +158,23 @@ API.
 
 `push.ticket.key` is `{kid}:{base64url of a 32-byte Ed25519 seed}`. To change it, put the new key first and the old one after a
 comma, and run `sync`.
+
+## Tools for AI agents
+
+`seroni.mcp` lets an agent call chosen routes over the Model Context Protocol. An `Offer` names them:
+`seroni.mcp.tool("placeOrder", "place_order", "Place an order for a customer. Returns ..").writes()`, with the id of a route that
+describes itself and names a permission. The arguments and the answer come from what the route says of itself. A tool only
+reads, unless it is marked `.writes()` or `.destructive()`; one that is marked wrongly stops the start. Write the description
+for a model, and never put into it what a user stored. `mcp-tools --out FILE` writes the list: commit it, and review its changes.
+
+A call runs the route itself: its permission, limit, checks and use case, with the events and the audit row in the agent's
+name. What the route refuses is an answer that the model can read. `WithTools(tools, endpoint)` goes above the layers
+whose routes are tools.
+
+The endpoint is off until `mcp.enabled=true`, and is then at `POST /mcp`. Only a token that the platform issued for this
+address opens it, and such a token opens nothing else. So an agent asks the platform for its token with `resource` set to
+the address (`mcp.public-url`), which `sync` declares when `Definitions.resources` has it. Its role needs
+`{application}:admin:mcp:call` beside the permissions of the tools. `endpoint_of` wants a limit, usually by `.Principal`.
 
 ## Pages that show a change at once
 
@@ -368,4 +386,5 @@ A test provides `seroni.trace.Spans.None`.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
 - **Of pages, these are not built:** the kit's components and its style sheet, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
-- Not built: MCP tools for AI agents (`mcp`).
+- **Of MCP, these are not built:** `mcp.accept-issuer-audience`, which the other languages have for one release only, and
+  keeping the spans of a call because its caller asks for it.

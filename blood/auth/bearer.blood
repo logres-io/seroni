@@ -18,14 +18,25 @@ pub layer Bearer(move issuer: str, move application: str): seroni.http.Callers n
 /// The context of a request that has an `Authorization` header.
 priv fn bearer_context(head: seroni.http.Head, issuer: str, application: str, warned: std.sync.Shared<std.sync.Mutex<Vec<str>>>) -> seroni.Context
     needs { Keys, Permissions, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
-    let token = match head.bearer() { .Some(t) => t, .None => fail seroni.http.unauthenticated("only bearer tokens are accepted") }
-    let who = verify(token, issuer, std.sys.Clock.wall()) catch {
-        Rejected.Invalid(_) => fail seroni.http.unauthenticated("the token is not valid")
-        Rejected.Unavailable => fail seroni.http.unavailable("tokens cannot be checked right now")
-    }
+    let who = token_holder(head, issuer, .None)?
     let cx = context_of(who, application)
     if cx.permissions.is_empty() && who.scopes.is_empty() && !who.roles.is_empty() { warn_unmapped_roles(who, warned) }
     cx
+}
+
+priv fn token_holder(head: seroni.http.Head, issuer: str, resource: Option<str>) -> Principal needs { Keys, std.sys.Clock } fails { seroni.http.Refused } {
+    let token = match head.bearer() { .Some(t) => t, .None => fail seroni.http.unauthenticated("only bearer tokens are accepted") }
+    verify(token, issuer, std.sys.Clock.wall(), resource) catch {
+        Rejected.Invalid(_) => fail seroni.http.unauthenticated("the token is not valid")
+        Rejected.Unavailable => fail seroni.http.unavailable("tokens cannot be checked right now")
+    }
+}
+
+/// The caller of a protected resource, such as the MCP endpoint: only a token that the platform issued for `resource`
+/// counts, and such a token opens no other route.
+pub fn resource_context(head: seroni.http.Head, issuer: str, application: str, resource: str) -> seroni.Context
+    needs { Keys, Permissions, std.sys.Clock } fails { seroni.http.Refused } {
+    context_of(token_holder(head, issuer, .Some(resource.clone()))?, application)
 }
 
 /// Explains the 403s to come, once for each principal and for a thousand at most: the platform leaves the

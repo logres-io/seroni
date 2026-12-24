@@ -1,0 +1,378 @@
+/// The endpoint: the protocol's HTTP transport with JSON answers only, and nothing kept between requests (MCP contract,
+/// sections 3 to 8).
+namespace seroni.mcp
+
+priv const STATELESS: str = "2026-07-28"
+priv const LATEST_OLD: str = "2025-11-25"
+priv fn old_revisions() -> Vec<str> { [LATEST_OLD, "2025-06-18", "2025-03-26"] }
+priv fn revisions() -> str { "[\"$STATELESS\",${std.text.join(["\"$r\"" for r in old_revisions()], ",")}]" }
+
+priv const VERSION_KEY: str = "io.modelcontextprotocol/protocolVersion"
+priv const CAPABILITIES_KEY: str = "io.modelcontextprotocol/clientCapabilities"
+priv const SERVER_KEY: str = "io.modelcontextprotocol/serverInfo"
+priv const WELL_KNOWN: str = "/.well-known/oauth-protected-resource"
+
+priv const PARSE_ERROR: i64 = -32700
+priv const INVALID_REQUEST: i64 = -32600
+priv const NO_METHOD: i64 = -32601
+priv const INVALID_PARAMS: i64 = -32602
+priv const HEADER_MISMATCH: i64 = -32020
+priv const NO_VERSION: i64 = -32022
+
+/// What this package records, for `seroni.metrics.Metrics.Memory`.
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.counter("fw_mcp_requests_total", "MCP requests by method and outcome.", ["method", "outcome"]),
+        seroni.metrics.counter("fw_mcp_tool_calls_total", "MCP tool calls by tool and outcome.", ["tool", "outcome"]),
+        seroni.metrics.timer("fw_mcp_tool_call_duration_seconds", "MCP tool call duration by tool.", ["tool"]),
+    ]
+}
+
+/// The permission that a role grants beside those of the tools. Without it a token opens nothing here.
+pub fn Toolset.door(s: Toolset) -> str { "${s.offer.application}:admin:mcp:call" }
+
+/// Adds the endpoint, and the document that tells a client where to sign in, to the service's own routes. Without an
+/// endpoint nothing is there. Provide it above every layer whose routes are tools.
+pub layer WithTools(tools: Toolset, endpoint: Option<Endpoint>): seroni.http.Api needs {
+    seroni.http.Api, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog,
+    seroni.auth.Keys, seroni.auth.Permissions, std.sys.Clock
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = inner_routes()
+        if endpoint is .Some(e) {
+            // The caller is checked in the handler: only a token for this address counts, and no session.
+            all.push(seroni.http.post(CALL, e.path, .Public))
+            all.push(seroni.http.get(WHERE, WELL_KNOWN, .Public))
+            all.push(seroni.http.get(WHERE_PATH, "$WELL_KNOWN${e.path}", .Public))
+        }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        match endpoint {
+            .Some(e) => {
+                if call.route == CALL { return serve(tools, e, call)? }
+                if call.route == WHERE || call.route == WHERE_PATH { return metadata(tools, e) }
+                inner_handle(call)?
+            }
+            .None => inner_handle(call)?
+        }
+    }
+}
+
+priv const CALL: str = "mcp.call"
+priv const WHERE: str = "mcp.resource"
+priv const WHERE_PATH: str = "mcp.resource-of-path"
+priv fn inner_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn inner_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }
+
+/// The protected resource metadata (RFC 9728).
+priv fn metadata(tools: Toolset, e: Endpoint) -> http.Response {
+    let scopes = [tools.door()].to_vec()
+    for s in tools.specs { if !scopes.contains(s.permission) { scopes.push(s.permission.clone()) } }
+    json(200, object([
+        member("resource", std.json.encode(e.resource)), member("authorization_servers", list([std.json.encode(e.platform)])),
+        member("scopes_supported", list([std.json.encode(s) for s in scopes])), member("bearer_methods_supported", "[\"header\"]"),
+        member("resource_name", std.json.encode(tools.offer.application)),
+    ])).with_header("Cache-Control", "public, max-age=300")
+}
+
+/// Where a client reads how to get a token.
+priv fn challenge(e: Endpoint) -> str {
+    let parts = e.resource.split("/")
+    let path = e.resource[parts[0].len() + 2 + parts[2].len()..].clone()
+    let bare = if path.ends_with("/") { path[..path.len() - 1].clone() } else { path }
+    "resource_metadata=\"${parts[0]}//${parts[2]}$WELL_KNOWN$bare\""
+}
+
+/// One request of a client.
+priv struct Ask { cx: seroni.Context, call: seroni.http.Call, id: str = "", method: str = "-", modern: bool = false, params: str = "" }
+
+/// An answer of the protocol that is an error.
+priv struct Fault { status: u16, code: i64, message: str, data: str = "" }
+priv fn fault(status: u16, code: i64, message: str) -> Fault { Fault { status, code, message: message.clone() } }
+
+priv fn serve(tools: Toolset, e: Endpoint, call: seroni.http.Call) -> http.Response needs {
+    seroni.http.Api, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog,
+    seroni.auth.Keys, seroni.auth.Permissions, std.sys.Clock
+} fails { seroni.http.Refused } {
+    if call.head.header("origin") is .Some(o) && !e.origins.contains(o) {
+        count("-", "refused")
+        fail seroni.http.Refused.new(403, "ORIGIN_NOT_ALLOWED", "this origin may not call the MCP endpoint")
+    }
+    let sign_in = "Bearer ${challenge(e)}"
+    if call.head.bearer() is .None {
+        count("-", "refused")
+        fail seroni.http.unauthenticated("a bearer token is required").with_header("WWW-Authenticate", sign_in)
+    }
+    let cx = seroni.auth.resource_context(call.head, e.platform, tools.offer.application, e.resource) catch { r => {
+        fail if r.status == 401 { r.with_header("WWW-Authenticate", sign_in) } else { r }
+    } }
+    cx.correlation = call.correlation.clone()
+    cx.trace = .Some(call.trace.clone())
+    seroni.trace.describe(cx)
+    let limits = seroni.http.check_limit(e.limit, seroni.http.limit_key(e.limit.by, call.head, .Some(cx.clone())), .Default)?
+    if !cx.may(tools.door()) { count("-", "refused"); fail insufficient(e, tools.door()) }
+    let ask = Ask { cx, call: call.clone() }
+    let outcome = "ok"
+    let response = answer(tools, e, mut ask) catch {
+        Fault { status, code, message, data } => {
+            outcome = "error"
+            let error = [member("code", "$code"), member("message", std.json.encode(message))].to_vec()
+            if !data.is_empty() { error.push(member("data", data)) }
+            json(status, object([member("jsonrpc", "\"2.0\""), member("id", if ask.id.is_empty() { "null" } else { ask.id }), member("error", object(error))]))
+        }
+        seroni.http.Refused { status, code, message, details, headers } => {
+            count(ask.method, "refused")
+            fail seroni.http.Refused { status, code, message, details, headers }
+        }
+    }
+    count(ask.method, outcome)
+    for (name, value) in limits { response = response.with_added_header(name, value) }
+    response
+}
+
+priv fn count(method: str, outcome: str) needs { seroni.metrics.Metrics } { seroni.metrics.Metrics.count("fw_mcp_requests_total", [method.clone(), outcome.clone()], 1) }
+
+/// 403 for a missing permission, which it names as a scope, so that a client can ask its user for more.
+priv fn insufficient(e: Endpoint, permission: str) -> seroni.http.Refused {
+    seroni.http.forbidden("this needs the permission $permission").with_header("WWW-Authenticate", "Bearer error=\"insufficient_scope\", scope=\"$permission\", ${challenge(e)}")
+}
+
+priv fn json(status: u16, body: str) -> http.Response { http.Response.text(status, body.clone()).with_content_type("application/json") }
+
+/// Reads one message and answers it.
+priv fn answer(tools: Toolset, e: Endpoint, mut ask: Ask) -> http.Response needs {
+    seroni.http.Api, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, std.sys.Clock
+} fails { Fault, seroni.http.Refused } {
+    let bad = fault(400, INVALID_REQUEST, "the body is not a JSON-RPC message")
+    let source = std.text.from_utf8_slice(ask.call.body.view_of()) catch { _ => fail fault(400, PARSE_ERROR, "the body is not valid JSON") }
+    if source.trim().starts_with("[") { fail fault(400, INVALID_REQUEST, "a batch is not accepted; send one message") }
+    let whole = std.json.Cursor.new(source)
+    whole.skip_value() catch { _ => fail fault(400, PARSE_ERROR, "the body is not valid JSON") }
+    if !whole.at_end() { fail fault(400, PARSE_ERROR, "the body is not valid JSON") }
+    let m = std.json.Cursor.new(source)
+    if kind_of(m) != .Object { fail bad }
+    let id = raw(m, "id")
+    if !id.is_empty() {
+        let kind = kind_of(std.json.Cursor.new(id))
+        if kind != .Str && kind != .Number { fail fault(400, INVALID_REQUEST, "the body is not a JSON-RPC 2.0 message") }
+        ask.id = id.clone()
+    }
+    if text(m, "jsonrpc") != .Some("2.0") { fail fault(400, INVALID_REQUEST, "the body is not a JSON-RPC 2.0 message") }
+    let method = match text(m, "method") { .Some(x) => x, .None => { if !raw(m, "method").is_empty() { fail bad }; "" } }
+    let version = ask.call.head.header("mcp-protocol-version") ?? ""
+    if method.is_empty() {
+        // An answer of the client: nothing here asked it anything.
+        if (raw(m, "result").is_empty() && raw(m, "error").is_empty()) || version == STATELESS { fail fault(400, INVALID_REQUEST, "the message has no method") }
+        ask.method = "notification"
+        return http.Response.empty(202)
+    }
+    if id.is_empty() { ask.method = "notification"; return http.Response.empty(202) }
+    // Any other name is the caller's own, and must not become a label.
+    ask.method = match method { "server/discover" | "initialize" | "ping" | "tools/list" | "tools/call" => method.clone(), _ => "other" }
+    seroni.trace.Spans.set(ask.cx.trace, [seroni.trace.text("fw.mcp.method", ask.method)])
+    ask.params = raw(m, "params")
+    if ask.params.is_empty() { ask.params = "{}" }
+    let params = std.json.Cursor.new(ask.params)
+    if kind_of(params) != .Object { fail fault(200, INVALID_PARAMS, "params must be an object") }
+    let meta = raw(params, "_meta")
+    if meta.is_empty() || meta == "null" { meta = "{}" }
+    let about = std.json.Cursor.new(meta)
+    if kind_of(about) != .Object { fail fault(200, INVALID_PARAMS, "params must be an object") }
+    // `initialize` is the handshake of the older revisions, whatever else it carries.
+    ask.modern = method != "initialize" && !raw(about, VERSION_KEY).is_empty()
+    if ask.modern { check_stateless(ask.call.head, about, method, version)? }
+    else if !version.is_empty() && version != STATELESS && !old_revisions().contains(version) {
+        fail Fault { status: 400, code: INVALID_REQUEST, message: "Unsupported protocol version", data: supported(version) }
+    }
+    match method {
+        "server/discover" if ask.modern => {
+            let out = [member("supportedVersions", revisions()), member("capabilities", "{\"tools\":{}}")].to_vec()
+            if !tools.offer.instructions.is_empty() { out.push(member("instructions", std.json.encode(tools.offer.instructions))) }
+            for x in cached("public") { out.push(x.clone()) }
+            result(tools, ask, out)
+        }
+        "initialize" => {
+            let wanted = text(params, "protocolVersion") ?? ""
+            let out = [
+                member("protocolVersion", std.json.encode(if old_revisions().contains(wanted) { wanted } else { LATEST_OLD.clone() })),
+                member("capabilities", "{\"tools\":{}}"), member("serverInfo", server_info(tools)),
+            ].to_vec()
+            if !tools.offer.instructions.is_empty() { out.push(member("instructions", std.json.encode(tools.offer.instructions))) }
+            result(tools, ask, out)
+        }
+        "ping" if !ask.modern => result(tools, ask, [])
+        "tools/list" => {
+            let cursor = raw(params, "cursor")
+            if !cursor.is_empty() && cursor != "null" { fail fault(200, INVALID_PARAMS, "Invalid cursor") }
+            let out = [member("tools", list([s.listed.clone() for s in tools.specs if ask.cx.may(s.permission)]))].to_vec()
+            if ask.modern { for x in cached("private") { out.push(x.clone()) } }
+            result(tools, ask, out)
+        }
+        "tools/call" => call_tool(tools, e, ask)?
+        _ => fail fault(if ask.modern { 404 } else { 200 }, NO_METHOD, "Method not found")
+    }
+}
+
+/// The header rules of the revision without a handshake.
+priv fn check_stateless(head: seroni.http.Head, meta: std.json.Cursor, method: str, header: str) fails { Fault } {
+    let version = text(meta, VERSION_KEY) ?? ""
+    if header.is_empty() || header != version { fail fault(400, HEADER_MISMATCH, "the MCP-Protocol-Version header does not match the request's protocol version") }
+    if version != STATELESS { fail Fault { status: 400, code: NO_VERSION, message: "Unsupported protocol version", data: supported(version) } }
+    if head.header("mcp-method") != .Some(method.clone()) { fail fault(400, HEADER_MISMATCH, "the Mcp-Method header does not match the request's method") }
+    if raw(meta, CAPABILITIES_KEY).is_empty() { fail fault(400, INVALID_PARAMS, "Missing $CAPABILITIES_KEY") }
+}
+
+priv fn supported(requested: str) -> str { object([member("supported", revisions()), member("requested", std.json.encode(clip(requested, 32)))]) }
+priv fn cached(scope: str) -> Vec<str> { [member("ttlMs", "300000"), member("cacheScope", "\"$scope\"")] }
+priv fn server_info(tools: Toolset) -> str { object([member("name", std.json.encode(tools.offer.application)), member("version", std.json.encode(tools.offer.version))]) }
+
+priv fn result(tools: Toolset, ask: Ask, members: Vec<str>) -> http.Response {
+    let all: Vec<str> = []
+    if ask.modern { all.push(member("resultType", "\"complete\"")) }
+    for m in members { all.push(m.clone()) }
+    if ask.modern { all.push(member("_meta", object([member(SERVER_KEY, server_info(tools))]))) }
+    json(200, object([member("jsonrpc", "\"2.0\""), member("id", ask.id), member("result", object(all))]))
+}
+
+priv fn call_tool(tools: Toolset, e: Endpoint, ask: Ask) -> http.Response needs {
+    seroni.http.Api, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, std.sys.Clock
+} fails { Fault, seroni.http.Refused } {
+    let params = std.json.Cursor.new(ask.params)
+    let name = text(params, "name") ?? ""
+    if name.is_empty() { fail fault(200, INVALID_PARAMS, "a tool call needs a name and, when the tool takes any, an arguments object") }
+    let found = [s.clone() for s in tools.specs if s.tool.name == name]
+    if found.is_empty() { fail fault(200, INVALID_PARAMS, "Unknown tool: ${clip(name, 64)}") }
+    let s = found[0]
+    if ask.modern && plain(ask.call.head.header("mcp-name") ?? "") != name { fail fault(400, HEADER_MISMATCH, "the Mcp-Name header does not match the tool's name") }
+    seroni.trace.Spans.set(ask.cx.trace, [seroni.trace.text("fw.mcp.tool", name)])
+    if !ask.cx.may(s.permission) { fail insufficient(e, s.permission) }
+    let given = raw(params, "arguments")
+    if given.is_empty() || given == "null" { given = "{}" }
+    let arguments = std.json.Cursor.new(given)
+    if kind_of(arguments) != .Object { fail fault(200, INVALID_PARAMS, "arguments must be an object") }
+
+    let started = std.sys.Clock.now()
+    let (code, status, texts, structured): (str, u16, Vec<str>, bool) = ("", 0, [], false)
+    let (asked, wrong) = request_of(s, arguments)
+    if !wrong.is_empty() {
+        code = "VALIDATION"
+        let r = seroni.http.Refused.new(400, code, "request is invalid")
+        r.details = wrong
+        texts.push(body_of(r.response()))
+    } else {
+        let response = seroni.http.run_inside(s.route, ask.call, ask.cx, asked)
+        status = response.status
+        let body = body_of(response)
+        if body.len() > e.max_result {
+            code = "RESULT_TOO_LARGE"
+            let less = "the result is larger than ${e.max_result} bytes and was not returned; ask for less (a filter or a smaller page)"
+            texts.push(body_of(seroni.http.Refused.new(500, code, if s.tool.writes { "the operation ran and its change was made, but $less" } else { less }).response()))
+        } else if status < 200 || status > 299 {
+            code = text(std.json.Cursor.new(body), "error") ?? ""
+            texts.push(body)
+            for line in response.headers.split("\r\n") {
+                let low = std.text.ascii_lower_str(line)
+                if low.starts_with("retry-after:") { texts.push("Retry after ${line[12..].clone().trim()} seconds.") }
+            }
+        } else if body.is_empty() { texts.push("Done. The operation returned no content.") }
+        else { texts.push(body); structured = s.structured }
+    }
+    let failed = !code.is_empty() || (status != 0 && (status < 200 || status > 299))
+    let took = std.sys.Clock.now() - started
+    let out = [member("content", list([object([member("type", "\"text\""), member("text", std.json.encode(t))]) for t in texts]))].to_vec()
+    if structured { out.push(member("structuredContent", texts[0])) }
+    if failed { out.push(member("isError", "true")) }
+    seroni.metrics.Metrics.count("fw_mcp_tool_calls_total", [name.clone(), if failed { "error" } else { "ok" }], 1)
+    seroni.metrics.Metrics.time("fw_mcp_tool_call_duration_seconds", [name.clone()], took)
+    let with_code = if code.is_empty() { "" } else { " error_code=$code" }
+    seroni.http.RequestLog.line("tool call tool=$name operation=${s.route.id} status=$status$with_code took_ms=${took / 1000000} correlation=${ask.cx.correlation}")
+    result(tools, ask, out)
+}
+
+/// The request that the arguments ask for, or what is wrong with them. Only what has no place in a request is refused
+/// here; the route checks the rest as it always does.
+priv fn request_of(s: Spec, arguments: std.json.Cursor) -> (seroni.http.Inner, Vec<seroni.Detail>) {
+    let asked = seroni.http.Inner {}
+    let wrong: Vec<seroni.Detail> = []
+    for p in s.params {
+        let given = raw(arguments, p.name)
+        if given.is_empty() || given == "null" {
+            if p.in_path { wrong.push(detail(p.name, "REQUIRED: is required")) }
+            continue
+        }
+        match scalars(given, p.many) {
+            .None => wrong.push(detail(p.name, if p.many { "INVALID: must be a list of strings, numbers or booleans" } else { "INVALID: must be a string, a number or a boolean" }))
+            .Some(values) => {
+                if !p.in_path { for v in values { asked.query.push((p.name.clone(), v.clone())) } }
+                else if values[0].is_empty() { wrong.push(detail(p.name, "REQUIRED: is required")) }
+                else { asked.params.push((p.name.clone(), values[0].clone())) }
+            }
+        }
+    }
+    if s.has_body {
+        asked.body = raw(arguments, "body")
+        if asked.body.is_empty() { wrong.push(detail("body", "REQUIRED: is required")) }
+    }
+    let rest = arguments
+    while (rest.next_field() ?? .None) is .Some(f) {
+        let name = std.json.decode<str>("\"${std.text.from_utf8_lossy(f.key_raw)}\"") ?? ""
+        if name == "body" && s.has_body { continue }
+        let known = false
+        for p in s.params { if p.name == name { known = true } }
+        if !known { wrong.push(detail(clip(name, 100), "UNKNOWN: the tool takes no such argument")) }
+    }
+    (asked, wrong)
+}
+priv fn detail(key: str, value: str) -> seroni.Detail { seroni.Detail { key: key.clone(), value: value.clone() } }
+
+/// The text of a JSON string, number or boolean, or of each in a list of them.
+priv fn scalars(json: str, many: bool) -> Option<Vec<str>> {
+    let c = std.json.Cursor.new(json)
+    match kind_of(c) {
+        .Str => .Some([c.as_str() catch { _ => return .None }])
+        .Number => .Some([json.clone()])
+        .Bool => .Some([json.clone()])
+        .Array => {
+            if !many { return .None }
+            let out: Vec<str> = []
+            while (c.next_elem() catch { _ => return .None }) is .Some(item) {
+                match scalars(raw_of(item), false) { .Some(one) => out.push(one[0].clone()), .None => return .None }
+            }
+            .Some(out)
+        }
+        _ => .None
+    }
+}
+
+priv fn body_of(r: http.Response) -> str {
+    match r.body { .Empty => "", .Text(t) => t.clone(), .Bytes(b) => std.text.from_utf8_lossy(b) }
+}
+
+/// A header that repeats a value: as it is, or `=?base64?...?=` when it is not ASCII.
+priv fn plain(v: str) -> str {
+    if !v.starts_with("=?base64?") || !v.ends_with("?=") || v.len() < 11 { return v.clone() }
+    let bytes = std.enc.base64_decode_vec(v[9..v.len() - 2], .Standard) catch { _ => return v.clone() }
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn kind_of(c: std.json.Cursor) -> std.json.Kind { c.kind() ?? .Null }
+/// A member as it was sent, or an empty text when it is not there.
+priv fn raw(c: std.json.Cursor, name: str) -> str {
+    match (c.get_field(name) ?? .None) { .Some(v) => raw_of(v), .None => "" }
+}
+priv fn raw_of(c: std.json.Cursor) -> str {
+    let bytes = c.raw() catch { _ => return "" }
+    std.text.from_utf8_lossy(bytes)
+}
+priv fn text(c: std.json.Cursor, name: str) -> Option<str> {
+    match (c.get_field(name) ?? .None) { .Some(v) => .Some(v.as_str() catch { _ => return .None }), .None => .None }
+}
+
+/// At most `most` bytes of a text, and no half character.
+priv fn clip(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let n = most
+    while n > 0 && s.byte(n) & 0xc0 == 0x80 { n -= 1 }
+    s[..n].clone()
+}

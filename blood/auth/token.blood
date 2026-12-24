@@ -18,10 +18,11 @@ priv struct Header { alg: Option<str> = .None, kid: Option<str> = .None }
 
 priv fn invalid(reason: str) -> Rejected { Rejected.Invalid(reason.clone()) }
 
-/// Verifies `token` as an access token of `issuer` at `now`.
-pub fn verify(token: str, issuer: str, now: std.time.Timestamp) -> Principal needs { Keys } fails { Rejected } {
+/// Verifies `token` as an access token of `issuer` at `now`. With a `resource` it must have been issued for that and not
+/// for the platform.
+pub fn verify(token: str, issuer: str, now: std.time.Timestamp, resource: Option<str> = .None) -> Principal needs { Keys } fails { Rejected } {
     let body = std.json.Cursor.new(signed_payload(token)?)
-    common(body, issuer, issuer)?
+    common(body, issuer, resource ?? issuer)?
     in_time(body, now)?
     if text(body, "token_use") != .Some("api") { fail invalid("token_use") }
     let subject = text(body, "sub") ?? ""

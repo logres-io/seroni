@@ -1,0 +1,16 @@
+/// What an AI agent may use of this service. `orders mcp-tools` prints it as an agent gets it.
+namespace orders
+
+priv fn offer() -> seroni.mcp.Offer {
+    seroni.mcp.Offer {
+        application: "orders",
+        instructions: "The orders of a client. An order is placed once, and can be cancelled until it is shipped.",
+        version: "1",
+        tools: [
+            seroni.mcp.tool("listOrders", "list_orders", "List the client's orders, newest last, at most limit of them."),
+            seroni.mcp.tool("getOrder", "get_order", "Read one order by its id: customer, quantity and status."),
+            seroni.mcp.tool("placeOrder", "place_order", "Place an order for a customer. Returns the order with its id. Calling it again places another one.").writes(),
+            seroni.mcp.tool("cancelOrder", "cancel_order", "Cancel an order that is not shipped, with a reason. This cannot be undone.").destructive(),
+        ],
+    }
+}

@@ -6,6 +6,7 @@ priv fn definitions() -> seroni.logres.Definitions {
         roles: [
             seroni.logres.RoleDef { name: "clerk", display_name: .Some("Clerk"), description: .Some("Places and cancels orders") },
             seroni.logres.RoleDef { name: "viewer", display_name: .Some("Viewer"), description: .Some("Reads orders") },
+            seroni.logres.RoleDef { name: "agent", display_name: .Some("AI agent"), description: .Some("Reads and places orders over MCP") },
         ],
         event_types: [
             seroni.logres.EventTypeDef { code: "orders:sales:order:placed", name: "Order placed" },

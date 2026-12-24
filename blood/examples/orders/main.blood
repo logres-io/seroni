@@ -21,6 +21,7 @@ priv fn settings() -> Vec<seroni.config.Declared> {
     for d in seroni.logres.settings.push() { all.push(d.clone()) }
     for d in seroni.logres.settings.workflows() { all.push(d.clone()) }
     for d in seroni.mail.senders.settings() { all.push(d.clone()) }
+    for d in seroni.mcp.settings() { all.push(d.clone()) }
     all
 }
 
@@ -29,6 +30,7 @@ pub fn main() -> u8 {
         let all = seroni.auth.routes()
         for r in routes() { all.push(r.clone()) }
         let args = std.os.args()
+        if seroni.mcp.tools_command(args, offer(), all) is .Some(code) { return code }
         let to_sync = args.len() > 0 && args[0] == "sync"
         if to_sync && (args.len() > 2 || (args.len() == 2 && args[1] != "--dry-run")) {
             std.sys.Stdio.eprintln("usage: sync [--dry-run]")
@@ -91,12 +93,20 @@ priv fn start(args: [str]) -> u8 needs {
     if traced is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
     for p in seroni.metrics.problems(families()) { problems.push(p.clone()) }
     for p in cors.problems() { problems.push(p.clone()) }
+    let checked = try offer().checked(routes())
+    if checked is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
+    let agents = try seroni.mcp.endpoint_of(values, sign_in.base_url, issuer, seroni.http.Limit { name: "mcp", policy: seroni.http.per_minute(120).with_burst(60), by: .Principal })
+    if agents is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
     // The platform's address as a browser reaches it. Here it is the one that signs people in.
     let live = seroni.pages.gateway_of("$issuer/api", local) catch { e => { problems.push(e.why); seroni.pages.Found {} } }
     if live.warning is .Some(w) { seroni.http.RequestLog.line("warning $w") }
     let site = seroni.pages.Site { gateway: live.gateway }
     for p in site.problems() { problems.push(p.clone()) }
     if !problems.is_empty() { fail not_started(std.text.join(problems, "\n  ")) }
+    let .Ok(tools) = move checked else { fail not_started("the tools are wrong") }
+    let .Ok(endpoint) = move agents else { fail not_started("the MCP settings are wrong") }
+    let told = definitions()
+    if endpoint is .Some(e) { told.resources = [seroni.logres.ResourceDef { uri: e.resource.clone(), name: "orders tools" }] }
     let .Ok(topics) = move push else { fail not_started("the topics are wrong") }
     let .Ok(mail_set) = move mail else { fail not_started("the mail settings are wrong") }
     let .Ok(metrics_set) = move shown else { fail not_started("the metrics settings are wrong") }
@@ -113,7 +123,7 @@ priv fn start(args: [str]) -> u8 needs {
     if args.len() > 0 {
         provide { http.DnsLookup } { provide { http.ClientFetch(client) } { provide { seroni.auth.Platform.Remote(issuer.clone()) } {
             provide { seroni.logres.ServiceAccount.Remote(own_id, own_secret) } {
-                return seroni.logres.sync(issuer, definitions(), "orders", reach, args.len() > 1 && args[1] == "--dry-run", .Some(topics))
+                return seroni.logres.sync(issuer, told, "orders", reach, args.len() > 1 && args[1] == "--dry-run", .Some(topics))
             }
         } } }
     }
@@ -135,9 +145,9 @@ priv fn start(args: [str]) -> u8 needs {
                 provide { seroni.auth.Keys.Remote, seroni.logres.ServiceAccount.Remote(own_id, own_secret) } {
                     provide { OrdersApi(pool, issuer.clone(), site), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
-                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()) } {
+                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.mcp.WithTools(tools, endpoint) } {
                             // The platform is not needed to serve: a sync that fails is only said.
-                            if on_boot && seroni.logres.sync(issuer, definitions(), "orders", reach, false, .Some(topics.clone())) != 0 {
+                            if on_boot && seroni.logres.sync(issuer, told, "orders", reach, false, .Some(topics.clone())) != 0 {
                                 seroni.http.RequestLog.line("warning the definitions were not all sent at start-up; the service continues")
                             }
                             // The spans that are kept are sent meanwhile, and the last of them after the server stopped.
@@ -168,6 +178,7 @@ priv fn families() -> Vec<seroni.metrics.Family> {
     for f in seroni.mail.metrics() { all.push(f.clone()) }
     for f in seroni.trace.metrics() { all.push(f.clone()) }
     for f in seroni.workflow.metrics() { all.push(f.clone()) }
+    for f in seroni.mcp.metrics() { all.push(f.clone()) }
     all.push(seroni.metrics.counter("orders_pieces_total", "Pieces ordered.", []))
     all
 }
@@ -177,6 +188,7 @@ priv fn grants() -> Map<str, Vec<str>> {
     let table: Map<str, Vec<str>> = Map.new()
     table.insert("orders:clerk", ["orders:order:*"])
     table.insert("orders:viewer", [READ])
+    table.insert("orders:agent", ["orders:admin:mcp:call", READ, PLACE])
     table
 }
 

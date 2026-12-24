@@ -1,0 +1,100 @@
+/// Where the endpoint is and what it accepts: the settings, and the address that tokens are issued for (MCP contract,
+/// sections 4.4 and 7).
+namespace seroni.mcp
+
+/// The settings of the endpoint. It is off until `mcp.enabled` says otherwise.
+pub fn settings() -> Vec<seroni.config.Declared> {
+    [
+        of(seroni.config.flag("mcp.enabled", "Serve the application's tools to agents over MCP.").or(.Flag(false))),
+        of(seroni.config.text("mcp.path", "Path of the MCP endpoint: literal segments, no slash at the end.").or(.Text("/mcp"))),
+        of(seroni.config.text("mcp.public-url", "The endpoint's public URL; without it the service's own address and mcp.path.")),
+        of(seroni.config.text("mcp.authorization-server", "The platform where an agent signs in; without it the one that signs people in.")),
+        of(seroni.config.list("mcp.allowed-origins", "Origins (scheme://host[:port]) whose pages may call the endpoint; any other Origin is refused.").or(.List([]))),
+        of(seroni.config.int("mcp.max-result-bytes", "The largest result of a tool, 1024 to 4194304 bytes.").or(.Int(262144))),
+    ]
+}
+priv fn of(setting: seroni.config.Setting) -> seroni.config.Declared { seroni.config.Declared { module: "mcp", setting: setting.clone() } }
+
+/// An endpoint that is on: made by `endpoint_of` only.
+pub struct Endpoint {
+    pub path: str,
+    /// Its address in canonical form: what a token must have been issued for, and what `sync` declares.
+    pub resource: str,
+    priv platform: str,
+    priv origins: Vec<str>,
+    priv max_result: u64,
+    priv limit: seroni.http.Limit,
+}
+
+@derive(Eq, Show)
+pub struct BadEndpoint { pub problems: Vec<str> }
+
+/// Reads those settings; `.None` while the endpoint is off. `base` is the service's address as a browser sees it, and
+/// `issuer` the platform. Every request counts against `limit`, of whatever method: by `.Principal`, usually.
+pub fn endpoint_of(values: seroni.config.Values, base: str, issuer: str, limit: seroni.http.Limit) -> Option<Endpoint> fails { BadEndpoint } {
+    if !(values.flag("mcp.enabled") ?? false) { return .None }
+    let local = values.environment == "local" || values.environment == "test"
+    let problems: Vec<str> = []
+    let path = values.text("mcp.path") ?? "/mcp"
+    if !is("(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+", path) { problems.push("mcp.path: it must be literal segments such as /mcp") }
+    let public = values.text("mcp.public-url") ?? "$base$path"
+    let resource = canonical_resource(public) catch { e => { problems.push("mcp.public-url: tokens cannot be issued for '$public': it ${e.why}"); "" } }
+    if !local && resource.starts_with("http://") { problems.push("mcp.public-url: it must be https (http only with APP_ENV local or test)") }
+    let platform = values.text("mcp.authorization-server") ?? issuer
+    if !is("https?://[^/?#@\\s]+(/[^?#\\s]*)?", platform) || (!local && !platform.starts_with("https://")) { problems.push("mcp.authorization-server: it must be the platform's https address") }
+    let origins = values.list("mcp.allowed-origins") ?? []
+    for o in origins { if !is("https?://[^/?#@\\s]+", o) { problems.push("mcp.allowed-origins: '$o' is not an origin: scheme://host[:port], nothing after it") } }
+    let max = values.int("mcp.max-result-bytes") ?? 262144
+    if max < 1024 || max > 4194304 { problems.push("mcp.max-result-bytes: it must be 1024 to 4194304") }
+    if !limit.problem().is_empty() { problems.push("the limit of the MCP endpoint: ${limit.problem()}") }
+    if !problems.is_empty() { fail BadEndpoint { problems } }
+    .Some(Endpoint { path, resource, platform, origins, max_result: max.to_u64(), limit: limit.clone() })
+}
+
+@derive(Eq, Show)
+pub struct NoResource { pub why: str }
+priv fn no_resource(why: str) -> NoResource { NoResource { why: why.clone() } }
+
+/// The address as the platform keeps it, compares it and puts it in a token: scheme and host in lower case, without the
+/// default port and without a path that is only `/`. The rest stays as it is, because resources are compared as texts.
+pub fn canonical_resource(raw: str) -> str fails { NoResource } {
+    if raw.is_empty() { fail no_resource("is empty") }
+    if raw.len() > 1000 { fail no_resource("is too long") }
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if c <= 32 || c >= 127 || c == '\\' { fail no_resource("contains a space, a control character, a backslash or a character outside ASCII") }
+    }
+    if raw.contains("#") { fail no_resource("has a fragment") }
+    if raw.contains("?") { fail no_resource("has a query") }
+    let at = raw.find("://") catch { _ => fail no_resource("is not an absolute URI with a host") }
+    let scheme = std.text.ascii_lower_str(raw[..at].clone())
+    if scheme != "https" && scheme != "http" { fail no_resource("must use https") }
+    let rest = raw[at + 3..].clone()
+    let cut = rest.find("/") ?? rest.len()
+    let (authority, path) = (std.text.ascii_lower_str(rest[..cut].clone()), rest[cut..].clone())
+    if authority.contains("@") { fail no_resource("has user information") }
+    let six = authority.starts_with("[")
+    let end = if six { (authority.find("]") catch { _ => fail no_resource("has no usable host") }) + 1 } else { authority.find(":") ?? authority.len() }
+    let host = authority[..end].clone()
+    let port = authority[end..].clone()
+    let bare = if six { host[1..host.len() - 1].clone() } else { host.clone() }
+    let ip = http.parse_ip(bare)
+    if six { if !bare.contains(":") || !is("[0-9a-f:.]+", bare) || ip is .None { fail no_resource("has no usable host") } }
+    else if !is("[a-z0-9._-]+", host) { fail no_resource("has no usable host") }
+    if !is("(:[0-9]*)?", port) { fail no_resource("has a malformed port") }
+    if !is("(/([A-Za-z0-9._~!$$&'()*+,;=:@/-]|%[0-9A-Fa-f]{2})*)?", path) { fail no_resource("has a character in its path that must be percent-encoded") }
+    if scheme == "http" && host != "localhost" && !is_loopback(ip) { fail no_resource("must use https (http only on localhost, 127.0.0.1 or [::1])") }
+    let usual = if scheme == "https" { ":443" } else { ":80" }
+    let kept = if port == ":" || port == usual { "" } else { port }
+    let out = "$scheme://$host$kept${if path == "/" { "" } else { path }}"
+    if out.len() > 500 { fail no_resource("is longer than 500 characters") }
+    out
+}
+
+priv fn is_loopback(ip: Option<http.Ip>) -> bool {
+    match ip {
+        .Some(.V4 { addr }) => addr.to_u64() >> 24 == 127
+        .Some(.V6 { hi, lo }) => hi == 0 && (lo == 1 || lo >> 24 == 0xffff7f)
+        .None => false
+    }
+}

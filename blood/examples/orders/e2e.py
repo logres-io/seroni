@@ -161,7 +161,7 @@ def check(what, got, want):
 
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
-       "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "FLOWCATALYST_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP,
+       "MCP_ENABLED": "true", "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "FLOWCATALYST_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP,
        "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics",
        "TRACING_EXPORTER": "otlp", "TRACING_OTLP_ENDPOINT": ISSUER, "TRACING_OTLP_HEADERS": "X-Collector-Key=never-kept-key", "TRACING_SAMPLE_RATIO": "0"}
 log = open(os.path.join(work.name, "log"), "w+")
@@ -353,7 +353,7 @@ try:
                 break
             except OSError: time.sleep(0.1)
         status, _ = with_mail("zoe@example.com", PORT + 1)
-        check("it sent the definitions first, and serves although the platform refused some", (len(synced) - sent_before, status), (8, 201))
+        check("it sent the definitions first, and serves although the platform refused some", (len(synced) - sent_before, status), (9, 201))
         got = Post.kept[0]
         check("the service sends its mail itself over SMTP", (status, got["asked"][1:]), (201, ["AUTH PLAIN " + base64.b64encode(b"\0u\0s3cret-mail").decode(), "MAIL FROM:<noreply@orders.example>", "RCPT TO:<zoe@example.com>", "DATA"]))
         check("with its headers", ("To: <zoe@example.com>\r\n" in got["text"], "MIME-Version: 1.0\r\n" in got["text"]), (True, True))
@@ -386,7 +386,8 @@ try:
     code, said = sync("--dry-run")
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 2: parcel-sent, mail-outcomes" in said), (0, [], True))
     code, said = sync()
-    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push"]))
+    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "resources"]))
+    check("and the address that agents get tokens for", synced[8][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
     check("and says what came of the rules", "PUSH sent=2 created=7" in said, True)
     check("with the topic rules and the public key only", (synced[7][1]["rules"], synced[7][1]["keys"]["keys"][0]["kid"], "d" in synced[7][1]["keys"]["keys"][0]), ([{"pattern": p, "requires": ["orders:order:read"], "public": False} for p in ("orders:order:{id}", "orders:workflow:{run}")], "k9", False))
@@ -395,9 +396,76 @@ try:
     synced.clear()
     twist["deny"] = "event-types"
     code, said = sync()
-    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 8, True))
+    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 9, True))
     check("a service cannot hold the streams itself", (lambda r: (r[0], "push gateway" in r[1]))(sync(PUSH_DRIVER="postgres")), (1, True))
     check("a path without an address is refused", sync(LOGRES_SUBSCRIPTION_TARGET_BASE_URL="")[0], 1)
+
+    # Tools for agents. A token for the endpoint opens nothing else, and one for the platform opens no tool.
+    def agent(scope="orders:admin:mcp:call orders:order:*", **claims):
+        return token({"aud": APP + "/mcp", "token_use": "api", "type": "SERVICE", "sub": "svc_agent", "scope": scope, "clients": ["clt_7:agents"], **claims})
+    MCP = agent()
+    def mcp(method, params=None, bearer=MCP, id=1, **headers):
+        body = {"jsonrpc": "2.0", "id": id, "method": method, **({} if params is None else {"params": params})}
+        r = raw("POST", "/mcp", json.dumps(body), Authorization="Bearer " + bearer, Content_Type="application/json", **headers)
+        r.json = json.loads(r.text) if r.text else None
+        return r
+    def use(tool, arguments, **more):
+        r = mcp("tools/call", {"name": tool, "arguments": arguments}, **more)
+        return r.json["result"], r.json["result"]["content"][0]["text"]
+    where = f'resource_metadata="{APP}/.well-known/oauth-protected-resource/mcp"'
+    r = raw("POST", "/mcp", "{}")
+    check("an agent without a token is told where to sign in", (r.status, r.headers["WWW-Authenticate"]), (401, "Bearer " + where))
+    check("nor does a token for the platform open it", mcp("ping", bearer=bearer.split()[1]).status, 401)
+    check("nor a session", page.ask("POST", "/mcp", {}, **same)[0], 401)
+    check("a token for the endpoint opens nothing else", raw("GET", "/orders", Authorization="Bearer " + MCP).status, 401)
+    told = json.loads(raw("GET", "/.well-known/oauth-protected-resource/mcp").text)
+    check("the metadata", told, {"resource": APP + "/mcp", "authorization_servers": [ISSUER], "scopes_supported": ["orders:admin:mcp:call", "orders:order:read", "orders:order:place", "orders:order:cancel"], "bearer_methods_supported": ["header"], "resource_name": "orders"})
+    r = mcp("ping", bearer=agent("orders:order:*"))
+    check("every method needs the endpoint's permission", (r.status, r.headers["WWW-Authenticate"]), (403, 'Bearer error="insufficient_scope", scope="orders:admin:mcp:call", ' + where))
+    check("a page of another origin may not call it", mcp("ping", Origin="https://pages.test").status, 403)
+    check("there is no stream", raw("GET", "/mcp", Authorization="Bearer " + MCP).status, 405)
+    r = mcp("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}).json["result"]
+    check("the handshake", (r["protocolVersion"], r["capabilities"], r["serverInfo"], r["instructions"][:10]), ("2025-06-18", {"tools": {}}, {"name": "orders", "version": "1"}, "The orders"))
+    check("an unknown revision gets the newest of the old", mcp("initialize", {"protocolVersion": "1999-01-01"}).json["result"]["protocolVersion"], "2025-11-25")
+    check("a notification", (lambda r: (r.status, r.text))(raw("POST", "/mcp", '{"jsonrpc":"2.0","method":"notifications/initialized"}', Authorization="Bearer " + MCP)), (202, ""))
+    listed = mcp("tools/list").json["result"]["tools"]
+    check("every tool for who may use all", [t["name"] for t in listed], ["list_orders", "get_order", "place_order", "cancel_order"])
+    check("only what the caller may use", [t["name"] for t in mcp("tools/list", bearer=agent("orders:admin:mcp:call orders:order:read")).json["result"]["tools"]], ["list_orders", "get_order"])
+    printed = subprocess.run([sys.argv[1], "mcp-tools"], capture_output=True, text=True)
+    check("the command prints that list", (printed.returncode, json.loads(printed.stdout)["tools"] == listed), (0, True))
+    r = mcp("tools/call", {"name": "place_order", "arguments": {}}, bearer=agent("orders:admin:mcp:call orders:order:read"))
+    check("a tool without its permission", (r.status, 'scope="orders:order:place"' in r.headers["WWW-Authenticate"]), (403, True))
+    made, text = use("place_order", {"body": {"customer": "Agent", "quantity": 3}})
+    order = made["structuredContent"]["id"]
+    check("an agent places an order", (json.loads(text) == made["structuredContent"], made["structuredContent"]["status"], "isError" in made), (True, "PLACED", False))
+    check("the audit row names the agent", rows(f"SELECT count(*) FROM outbox_messages WHERE type = 'AUDIT_LOG' AND payload LIKE '%{order}%' AND payload LIKE '%svc_agent%'"), "1")
+    check("a query argument", len(use("list_orders", {"limit": 1})[0]["structuredContent"]["items"]), 1)
+    check("another client's order is not there", json.loads(use("get_order", {"id": placed})[1])["error"], "ORDER_NOT_FOUND")
+    bad, text = use("place_order", {"body": {"customer": "", "quantity": 0}})
+    check("the route's own checks answer the model", (bad["isError"], json.loads(text)["error"], sorted(json.loads(text)["details"])), (True, "VALIDATION", ["customer", "quantity"]))
+    check("what has no place in the request", json.loads(use("get_order", {"id": {}, "x": 1})[1])["details"], {"id": "INVALID: must be a string, a number or a boolean", "x": "UNKNOWN: the tool takes no such argument"})
+    check("what is missing", (json.loads(use("get_order", {})[1])["details"], json.loads(use("cancel_order", {"id": order})[1])["details"]), ({"id": "REQUIRED: is required"}, {"body": "REQUIRED: is required"}))
+    check("an id that is a path stays one", json.loads(use("get_order", {"id": "../health"})[1])["error"], "ORDER_NOT_FOUND")
+    check("an unknown tool", mcp("tools/call", {"name": "x"}).json["error"], {"code": -32602, "message": "Unknown tool: x"})
+    check("an unknown method", (lambda r: (r.status, r.json["error"]["code"]))(mcp("resources/list")), (200, -32601))
+    for what, body, want in [("not JSON", "{", -32700), ("a batch", "[]", -32600), ("no version", '{"id":1,"method":"ping"}', -32600), ("an id that is a list", '{"jsonrpc":"2.0","id":[],"method":"ping"}', -32600), ("more after it", '{"jsonrpc":"2.0","id":1,"method":"ping"} x', -32700)]:
+        r = raw("POST", "/mcp", body, Authorization="Bearer " + MCP)
+        check("refused: " + what, (r.status, json.loads(r.text)["error"]["code"]), (400, want))
+    meta = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}
+    r = mcp("server/discover", meta, Mcp_Protocol_Version="2026-07-28", Mcp_Method="server/discover").json["result"]
+    check("the revision without a handshake", (r["resultType"], r["supportedVersions"][0], r["cacheScope"], r["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]), ("complete", "2026-07-28", "public", "orders"))
+    r = mcp("tools/call", {**meta, "name": "get_order", "arguments": {"id": order}}, Mcp_Protocol_Version="2026-07-28", Mcp_Method="tools/call", Mcp_Name="=?base64?Z2V0X29yZGVy?=")
+    check("a call by it", (r.status, r.json["result"]["structuredContent"]["id"]), (200, order))
+    check("its headers must agree", [(r.status, r.json["error"]["code"]) for r in (mcp("tools/list", meta), mcp("tools/list", meta, Mcp_Protocol_Version="2026-07-28", Mcp_Method="ping"), mcp("tools/call", {**meta, "name": "get_order"}, Mcp_Protocol_Version="2026-07-28", Mcp_Method="tools/call", Mcp_Name="x"))], [(400, -32020)] * 3)
+    # An official client can be tried as well: a program that takes the address, a token and the id of an order.
+    if os.environ.get("MCP_CLIENT"):
+        tried = subprocess.run([os.environ["MCP_CLIENT"], APP + "/mcp", MCP, order], capture_output=True, text=True, timeout=30)
+        check("an official client", (tried.returncode, tried.stdout + tried.stderr), (0, "ok\n"))
+    lines = [x for x in open(log.name).read().splitlines() if x.startswith("tool call ")]
+    check("a call is one line, without its data", ("tool=place_order operation=placeOrder status=201 took_ms=" in lines[0], any("Agent" in x or order in x for x in lines)), (True, False))
+    busy = agent(sub="svc_busy")
+    with ThreadPoolExecutor(8) as pool: statuses = list(pool.map(lambda _: mcp("ping", bearer=busy).status, range(75)))
+    check("the endpoint has a limit for each agent", (429 in statuses, mcp("ping").status), (True, 200))
     chased, unsent = [json.loads(place(k).text)["id"] for k in ("w-1", "w-2")]
     def runs(order, what): return rows(f"SELECT {what} FROM fw_workflow_runs r JOIN fw_workflow_attributes a ON a.run_id = r.id WHERE a.name = 'order_id' AND a.value = '{order}'")
     def wake(order, secret="whsec", path="/fc/dispatch/workflows"):

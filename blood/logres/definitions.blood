@@ -16,6 +16,9 @@ pub struct Definitions {
     pub processes: Vec<ProcessDef> = [],
     pub scheduled_jobs: Vec<ScheduledJobDef> = [],
     pub docs: Vec<DocDef> = [],
+    /// What the platform issues tokens for besides its own API: the MCP endpoint. Set it only in a process that serves
+    /// it. None is never sent, so a process without the endpoint does not withdraw it.
+    pub resources: Vec<ResourceDef> = [],
 }
 
 @derive(std.Json)
@@ -209,6 +212,10 @@ pub fn Definitions.ungranted(d: Definitions) -> Vec<str> {
     [p.code.clone() for p in d.permissions if !granted.contains(p.code)]
 }
 
+/// `uri` is the endpoint's address in its canonical form, and `name` is what a person sees who lets an agent in.
+@derive(Eq, Show, std.Json)
+pub struct ResourceDef { pub uri: str, pub name: str }
+
 pub struct SyncRequest { pub category: str, pub path: str, pub codes: Vec<str>, pub body: str }
 
 @derive(std.Json)
@@ -282,15 +289,23 @@ pub fn sync(platform: str, d: Definitions, application: str, reach: Reach, dry_r
     let failed = false
     let all = d.requests(application, reach)
     if topics is .Some(t) { all.push(t.request()) }
+    push_kind(mut all, "RESOURCES", "/api/applications/$application/resources/sync", "resources", [x.uri.clone() for x in d.resources], [std.json.encode(x) for x in d.resources])
     for r in all {
         if dry_run { std.sys.Stdio.eprintln("${r.category} would send ${r.codes.len()}: ${std.text.join(r.codes, ", ")}"); continue }
         let sent = try send_one(platform, r)
         match sent {
             .Ok(said) => std.sys.Stdio.eprintln("${r.category} sent=${r.codes.len()} $said")
-            .Err(e) => { failed = true; std.sys.Stdio.eprintln("${r.category} FAILED ${e.why}") }
+            .Err(e) => { failed = true; std.sys.Stdio.eprintln("${r.category} FAILED ${e.why}${what_to_do(e.why)}") }
         }
     }
     if failed { 1 } else { 0 }
+}
+
+/// What helps against a refusal that says little by itself.
+priv fn what_to_do(why: str) -> str {
+    if why.contains("RESOURCE_TAKEN") { return ". Another application has this address: set mcp.public-url to this application's own, or have an operator resolve it. Until then agents get no token for it" }
+    if why.contains("RESOURCE_RESERVED") { return ". It is on the platform's own origin: set mcp.public-url to this application's own address" }
+    ""
 }
 
 priv fn send_one(platform: str, r: SyncRequest) -> str needs { ServiceAccount, http.Client } fails { seroni.auth.Unreachable } {

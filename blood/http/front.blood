@@ -119,10 +119,15 @@ priv fn serve_route(route: Route, req: http.Request, sent: Head, correlation: st
         route: route.id.clone(), correlation: correlation.clone(), trace: names(trace), head: head.clone(), context, content_type: req.header("content-type") ?? "",
         body, params, query,
     }
+    run(route, call)?
+}
+
+/// Runs the handler. What the caller may not see of an error is in the log.
+priv fn run(route: Route, call: Call) -> http.Response needs { Api, KeptAnswers, RequestLog, std.sys.Clock } fails { Refused } {
     try { if route.once { handle_once(call)? } else { Api.handle(call)? } } catch {
         seroni.Error { kind, code, message, details, cause } => {
             let e = seroni.Error { kind, code, message, details, cause }
-            if e.kind == .Internal { RequestLog.line("error correlation=$correlation route=${route.id} code=${e.code} cause=${e.cause}") }
+            if e.kind == .Internal { RequestLog.line("error correlation=${call.correlation} route=${route.id} code=${e.code} cause=${e.cause}") }
             fail Refused.of(e)
         }
         Refused { status, code, message, details, headers } => fail Refused { status, code, message, details, headers }
@@ -142,12 +147,72 @@ priv fn admit(route: Route, head: Head, correlation: str, mut trace: Option<sero
     if head.header("x-trace-keep") == .Some("1") && seroni.trace.Spans.may_ask() is .Some(p) && cx.may(p) { trace = seroni.trace.Spans.keep(trace, .Asked) }
     cx.trace = trace.clone()
     seroni.trace.describe(cx)
+    let _ = allow(route, cx)?
+    .Some(cx)
+}
+
+priv fn allow(route: Route, cx: seroni.Context) fails { Refused } {
     match route.access {
         .Permission(p) => if !cx.may(p) { fail forbidden("this needs the permission $p") }
         .Operators => if cx.tier != .Some("ANCHOR") { fail forbidden("this is for platform operators only") }
         _ => {}
     }
-    .Some(cx)
+}
+
+/// What another protocol asks of a route: its parameters as texts, and the body as JSON.
+pub struct Inner { pub params: Vec<(str, str)> = [], pub query: Vec<(str, str)> = [], pub body: str = "" }
+
+/// Runs a route of the service inside the request `outer`, for a caller who has been resolved already. For a layer that
+/// speaks another protocol: a handler calls the use case instead. The route's own permission, limit, checks and error
+/// mapping hold as for a request. It is one span and no line in the log.
+pub fn run_inside(route: Route, outer: Call, cx: seroni.Context, asked: Inner) -> http.Response
+    needs { Api, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, std.sys.Clock } {
+    let method = http.method_name(route.method)
+    let inner = seroni.trace.inside(cx, .Internal, "call $method ${route.pattern}")
+    let extra: Vec<(str, str)> = []
+    let response = inside(route, outer, inner, asked, mut extra) catch { r => r.response() }
+    for (name, value) in extra { response = response.with_added_header(name, value) }
+    seroni.trace.Spans.set(inner.trace, [seroni.trace.text("http.route", route.pattern), seroni.trace.int("http.response.status_code", response.status.to_i64())])
+    if response.status >= 500 { seroni.trace.Spans.fail(inner.trace, "answered ${response.status}", "${response.status}") }
+    seroni.trace.Spans.end(inner.trace)
+    response
+}
+
+priv fn inside(route: Route, outer: Call, cx: seroni.Context, asked: Inner, mut extra: Vec<(str, str)>) -> http.Response
+    needs { Api, Limiters, seroni.metrics.Metrics, KeptAnswers, RequestLog, std.sys.Clock } fails { Refused } {
+    let _ = allow(route, cx)?
+    let path = route.pattern.clone()
+    for (name, value) in asked.params { path = std.text.replace(path, "{$name}", escaped(value)) }
+    let query = asked.query.clone()
+    // Only what says who sent it goes along. An Idempotency-Key was for the outer request.
+    let head = Head {
+        method: http.method_name(route.method), path, query: std.text.join(["${escaped(k)}=${escaped(v)}" for (k, v) in query], "&"),
+        headers: [(k.clone(), v.clone()) for (k, v) in outer.head.headers if k == "authorization" || k == "user-agent" || k == "x-forwarded-for"],
+    }
+    let who: Option<seroni.Context> = .Some(cx.clone())
+    if route.limit is .Some(l) { for h in check_limit(l, limit_key(l.by, head, who), .Default)? { extra.push(h.clone()) } }
+    if asked.body.len() > route.max_body { fail Refused.new(413, "PAYLOAD_TOO_LARGE", "request body is too large") }
+    if route.operation is .Some(o) { check_params(o, asked.params, mut query)? }
+    let body = std.bytes.Bytes.new()
+    body.push_str(asked.body)
+    run(route, Call {
+        route: route.id.clone(), correlation: cx.correlation.clone(), trace: names(cx.trace), head, context: who,
+        content_type: "application/json", body, params: asked.params.clone(), query,
+    })?
+}
+
+/// `text` as a part of a URL.
+priv fn escaped(text: str) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~'
+        if plain { out.push(text[i..i + 1]); continue }
+        let (hi, lo) = ((c >> 4).to_u64(), (c & 15).to_u64())
+        out.push("%${digits[hi..hi + 1]}${digits[lo..lo + 1]}")
+    }
+    out
 }
 
 /// `OPTIONS` of a known path, or a method it does not have.

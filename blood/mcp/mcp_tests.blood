@@ -1,0 +1,114 @@
+/// The shared list of tools and resource addresses, the rules of a tool, and what an endpoint says without a token. The
+/// protocol itself is checked against the running example, with signed tokens (examples/orders/e2e.py).
+namespace seroni.mcp.mcp_test
+
+@derive(std.Json, seroni.http.Described)
+priv struct OrderSummaryView {
+    id: str, customer: str, @seroni.http.Described(one_of: "OPEN,CANCELLED") status: str, version: i64, lineCount: i32, totalCents: i64,
+    firstSku: Option<str> = .None,
+}
+@derive(std.Json, seroni.http.Described)
+priv struct OrdersPage { items: Vec<OrderSummaryView>, nextCursor: Option<str> = .None }
+@derive(std.Json, seroni.http.Described)
+priv struct OrderLineView { lineId: str, sku: str, quantity: i32, unitPriceCents: i64, totalCents: i64 }
+@derive(std.Json, seroni.http.Described)
+priv struct OrderView { id: str, customer: str, @seroni.http.Described(one_of: "OPEN,CANCELLED") status: str, version: i64, lines: Vec<OrderLineView>, totalCents: i64 }
+@derive(std.Json, seroni.http.Described)
+priv struct PlaceOrderBody { @seroni.http.Described(not_blank: true, max_length: 200) customer: str }
+@derive(std.Json, seroni.http.Described)
+priv struct AddLineBody {
+    @seroni.http.Described(min_length: 1, max_length: 64, pattern: "[A-Z0-9][A-Z0-9-]*") sku: str,
+    @seroni.http.Described(min: 1, max: 10000) quantity: i32,
+    @seroni.http.Described(at_least: "0", max: 100000000) unitPriceCents: i64,
+}
+@derive(std.Json, seroni.http.Described)
+priv struct CancelOrderBody { @seroni.http.Described(not_blank: true, max_length: 500) reason: str }
+
+priv fn routes() -> Vec<seroni.http.Route> {
+    let view = seroni.http.model<OrderView>()
+    [
+        seroni.http.get("listOrders", "/api/orders", .Permission("orders:order:read")).describe("List the client's orders")
+            .query(seroni.http.choice("status", ["OPEN", "CANCELLED"]).optional()).query(seroni.http.int32("limit").or("50")).query(seroni.http.text("after").optional())
+            .answers(200, seroni.http.model<OrdersPage>()),
+        seroni.http.get("getOrder", "/api/orders/{orderId}", .Permission("orders:order:read")).describe("Read an order").answers(200, view),
+        seroni.http.post("placeOrder", "/api/orders", .Permission("orders:order:manage")).describe("Place an order").takes(seroni.http.model<PlaceOrderBody>()).answers(201, view),
+        seroni.http.post("addOrderLine", "/api/orders/{orderId}/lines", .Permission("orders:order:manage")).describe("Add a line to an open order").takes(seroni.http.model<AddLineBody>()).answers(200, view),
+        seroni.http.post("cancelOrder", "/api/orders/{orderId}/cancel", .Permission("orders:order:manage")).describe("Cancel an open order").takes(seroni.http.model<CancelOrderBody>()).answers(200, view),
+        seroni.http.delete("deleteOrder", "/api/orders/{orderId}", .Permission("orders:order:manage")).describe("Delete an order").answers_nothing(),
+        seroni.http.get("open", "/api/open", .Caller).describe("Anyone").answers(200, view),
+        seroni.http.get("inside", "/api/inside", .Operators).describe("Operators").answers(200, view),
+        seroni.http.get("plain", "/api/plain", .Permission("orders:order:read")),
+        seroni.http.post("odd", "/api/odd/{body}", .Permission("orders:order:manage")).describe("Odd").takes(seroni.http.model<CancelOrderBody>()).answers(200, view),
+    ]
+}
+
+test "the tools are described as the other languages describe them" {
+    provide { std.sys.Host } {
+        let offer = seroni.mcp.Offer { application: "orders", tools: [
+            seroni.mcp.tool("listOrders", "list_orders", "List the client's orders as summaries, in the order they were placed, optionally only those with one status. When the answer has a nextCursor, pass it as after to read the next page."),
+            seroni.mcp.tool("getOrder", "get_order", "Read one order with its lines and its total, by the order's id."),
+            seroni.mcp.tool("placeOrder", "place_order", "Place a new, empty order for a customer. Returns the order; add its lines with add_order_line.").writes(),
+            seroni.mcp.tool("addOrderLine", "add_order_line", "Add a line to an open order: a SKU, a quantity and a unit price in cents. Returns the order with its new total.").writes(),
+            seroni.mcp.tool("cancelOrder", "cancel_order", "Cancel an open order, with a reason. A cancelled order cannot be opened again.").destructive(),
+        ] }
+        assert offer.checked(routes())?.document() == std.sys.Fs.read_text("../go/examples/orders-demo/web/mcp-tools.json")?
+    }
+}
+
+priv fn wrong(t: seroni.mcp.Tool) -> str {
+    let offer = seroni.mcp.Offer { application: "orders", tools: [t.clone()] }
+    let _ = offer.checked(routes()) catch { e => return std.text.join(e.problems, "; ") }
+    "fine"
+}
+
+test "the rules of a tool" {
+    assert wrong(seroni.mcp.tool("getOrder", "Get", "d")).contains("the name must match")
+    assert wrong(seroni.mcp.tool("getOrder", "get", " ")).contains("needs a description")
+    assert wrong(seroni.mcp.tool("getOrder", "get", "d").writes()).contains("only reads")
+    assert wrong(seroni.mcp.tool("placeOrder", "place", "d")).contains("must be marked")
+    assert wrong(seroni.mcp.tool("deleteOrder", "delete", "d").writes()).contains("must be marked .destructive()")
+    assert wrong(seroni.mcp.tool("deleteOrder", "delete", "d").destructive().idempotent()) == "fine"
+    assert wrong(seroni.mcp.tool("nothing", "get", "d")).contains("no route with the id nothing")
+    assert wrong(seroni.mcp.tool("plain", "get", "d")).contains("does not describe itself")
+    assert wrong(seroni.mcp.tool("open", "get", "d")).contains("names no permission")
+    assert wrong(seroni.mcp.tool("inside", "get", "d")).contains("operators")
+    assert wrong(seroni.mcp.tool("odd", "odd", "d").writes()).contains("named 'body'")
+    let twice = seroni.mcp.Offer { application: "orders", tools: [seroni.mcp.tool("getOrder", "get", "d"), seroni.mcp.tool("getOrder", "get", "d")] }
+    let got = try twice.checked(routes())
+    let .Err(e) = got else { assert false; return }
+    assert e.problems.len() == 2
+}
+
+test "conformance mcp resource-uris" {
+    provide { std.sys.Host } {
+        let cases = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/mcp/resource-uris.json")?).field("cases")?
+        let wrong: Vec<str> = []
+        let count: u64 = 0
+        while cases.next_elem()? is .Some(c) {
+            count += 1
+            let want = c.field("expect")?.opt_str("canonical")? ?? "refused"
+            let got = seroni.mcp.canonical_resource(c.field("uri")?.as_str()?) catch { _ => "refused" }
+            if got != want { wrong.push("${c.field("name")?.as_str()?}: $got") }
+        }
+        assert wrong == [] && count >= 56
+    }
+}
+
+priv fn endpoint(pairs: Vec<(str, str)>) -> Result<Option<seroni.mcp.Endpoint>, seroni.mcp.BadEndpoint> fails { seroni.config.Problems } {
+    let env: Map<str, str> = Map.new()
+    env.insert("APP_ENV", "production")
+    for (k, v) in pairs { env.insert(seroni.config.env_name(k), v.clone()) }
+    let values = seroni.config.load(seroni.config.Sources { env }, seroni.mcp.settings(), seroni.config.Rules {})?
+    try seroni.mcp.endpoint_of(values, "https://orders.example.com", "https://platform.example.com", seroni.http.Limit { name: "mcp", policy: seroni.http.per_minute(60), by: .Principal })
+}
+
+test "the endpoint is off until it is switched on, and its addresses must be good" {
+    assert endpoint([])? is .Ok(.None)
+    let on = endpoint([("mcp.enabled", "true")])?
+    let .Ok(.Some(e)) = on else { assert false; return }
+    assert e.resource == "https://orders.example.com/mcp"
+    let bad = endpoint([("mcp.enabled", "true"), ("mcp.path", "/a/"), ("mcp.public-url", "https://a.example.com/x?y"), ("mcp.authorization-server", "platform"), ("mcp.allowed-origins", "https://a.example.com/"), ("mcp.max-result-bytes", "1")])?
+    let .Err(b) = bad else { assert false; return }
+    assert b.problems.len() == 5
+    assert endpoint([("mcp.enabled", "true"), ("mcp.public-url", "http://localhost:80/mcp")])? is .Err(_)
+}

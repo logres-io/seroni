@@ -16,17 +16,22 @@ pub fn openapi_command(args: [str], title: str, version: str, routes: Vec<Route>
             return .Some(1)
         }
     }
-    if !to_file {
-        std.sys.Stdio.write_out(json) catch { _ => return .Some(1) }
-        return .Some(0)
-    }
+    .Some(write_result(json, if to_file { .Some(args[2].clone()) } else { .None }))
+}
+
+/// Writes what a command made to a file or to the standard output, and gives the exit code.
+pub fn write_result(text: str, file: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let to = match file { .Some(f) => f.clone(), .None => {
+        std.sys.Stdio.write_out(text) catch { _ => return 1 }
+        return 0
+    } }
     let bytes = std.bytes.Bytes.new()
-    bytes.push_str(json)
-    std.sys.Fs.write(args[2], bytes.view_of().to_vec()) catch {
+    bytes.push_str(text)
+    std.sys.Fs.write(to, bytes.view_of().to_vec()) catch {
         _ => {
-            std.sys.Stdio.eprintln("${args[2]} cannot be written")
-            return .Some(1)
+            std.sys.Stdio.eprintln("$to cannot be written")
+            return 1
         }
     }
-    .Some(0)
+    0
 }

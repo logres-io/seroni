@@ -78,17 +78,7 @@ priv fn operation_json(r: Route, o: Operation, schemes: Vec<Scheme>) -> str {
     if !o.summary.is_empty() { out.push(member("summary", quoted(o.summary))) }
     if !o.description.is_empty() { out.push(member("description", quoted(o.description))) }
     if !o.tags.is_empty() { out.push(member("tags", list([quoted(t) for t in o.tags]))) }
-    let params: Vec<str> = []
-    for name in param_names(r.pattern) {
-        let schema = text_schema("")
-        for p in o.path { if p.name == name { schema = p.schema.clone() } }
-        params.push("{\"name\":${quoted(name)},\"in\":\"path\",\"required\":true,\"schema\":${schema_json(schema)}}")
-    }
-    for p in o.query {
-        let start = "{\"name\":${quoted(p.name)},\"in\":\"query\",\"required\":${p.required}"
-        if p.many { params.push("$start,\"style\":\"form\",\"explode\":true,\"schema\":{\"type\":\"array\",\"items\":${schema_json(p.schema)}}}") }
-        else { params.push("$start,\"schema\":${schema_json(p.schema)}}") }
-    }
+    let params = [p.json() for p in r.parameters()]
     if !params.is_empty() { out.push(member("parameters", list(params))) }
     let has_body = o.body is .Some(_)
     if o.body is .Some(m) { out.push(member("requestBody", "{\"required\":true,\"content\":{\"application/json\":{\"schema\":${schema_json(m.schema)}}}}")) }
@@ -98,6 +88,33 @@ priv fn operation_json(r: Route, o: Operation, schemes: Vec<Scheme>) -> str {
     if r.access is .Operators { out.push(member("x-fw-operators-only", "true")) }
     object(out)
 }
+
+/// A parameter as the document has it. `schema` is JSON.
+pub struct Parameter { pub name: str, pub in_path: bool, pub required: bool, pub many: bool, pub schema: str }
+
+/// The parameters of the path in their order there, then those of the query.
+pub fn Route.parameters(r: Route) -> Vec<Parameter> {
+    let o = match r.operation { .Some(o) => o.clone(), .None => Operation {} }
+    let out: Vec<Parameter> = []
+    for name in param_names(r.pattern) {
+        let schema = text_schema("")
+        for p in o.path { if p.name == name { schema = p.schema.clone() } }
+        out.push(Parameter { name: name.clone(), in_path: true, required: true, many: false, schema: schema.json() })
+    }
+    for p in o.query {
+        let one = p.schema.json()
+        out.push(Parameter { name: p.name.clone(), in_path: false, required: p.required, many: p.many, schema: if p.many { "{\"type\":\"array\",\"items\":$one}" } else { one } })
+    }
+    out
+}
+priv fn Parameter.json(p: Parameter) -> str {
+    let place = if p.in_path { "path" } else { "query" }
+    let style = if p.many { ",\"style\":\"form\",\"explode\":true" } else { "" }
+    "{\"name\":${quoted(p.name)},\"in\":\"$place\",\"required\":${p.required}$style,\"schema\":${p.schema}}"
+}
+
+/// The schema as the document has it, with references to `#/components/schemas/..`.
+pub fn Schema.json(s: Schema) -> str { schema_json(s) }
 
 priv fn responses(r: Route, o: Operation, has_body: bool, has_params: bool) -> str {
     let word = match o.status { 201 => "Created", 202 => "Accepted", 204 => "No Content", _ => "OK" }
@@ -173,8 +190,8 @@ priv fn member(name: str, value: str) -> str { "${quoted(name)}:$value" }
 priv fn object(members: Vec<str>) -> str { "{${std.text.join(members, ",")}}" }
 priv fn list(items: Vec<str>) -> str { "[${std.text.join(items, ",")}]" }
 
-/// Compact JSON as `JSON.stringify(value, null, 2)` writes it, with a last line end.
-pub fn indented(json: str) -> str {
+/// Compact JSON as `JSON.stringify(value, null, 2)` writes it, with a last line end. `unit` is one step to the right.
+pub fn indented(json: str, unit: str = "  ") -> str {
     let out = std.bytes.Bytes.new()
     let (depth, in_text, i): (u64, bool, u64) = (0, false, 0)
     while i < json.len() {
@@ -192,15 +209,15 @@ pub fn indented(json: str) -> str {
                 out.push_byte(json.byte(i))
             } else {
                 depth += 1
-                new_line(mut out, depth)
+                new_line(mut out, depth, unit)
             }
         } else if c == '}' || c == ']' {
             depth -= 1
-            new_line(mut out, depth)
+            new_line(mut out, depth, unit)
             out.push_byte(c)
         } else if c == ',' {
             out.push_byte(c)
-            new_line(mut out, depth)
+            new_line(mut out, depth, unit)
         } else if c == ':' {
             out.push_byte(c)
             out.push_byte(' ')
@@ -213,7 +230,7 @@ pub fn indented(json: str) -> str {
     out.push_byte('\n')
     std.text.from_utf8_lossy(out.view_of())
 }
-priv fn new_line(mut out: std.bytes.Bytes, depth: u64) {
+priv fn new_line(mut out: std.bytes.Bytes, depth: u64, unit: str) {
     out.push_byte('\n')
-    for _ in 0..depth * 2 { out.push_byte(' ') }
+    for _ in 0..depth { out.push_str(unit) }
 }
