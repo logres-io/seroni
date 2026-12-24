@@ -21,11 +21,11 @@ fn all_kept() -> Rules { Rules { application: "orders", share: 1.0 } }
 fn names(spans: Vec<Span>) -> str { std.text.join([s.name.clone() for s in spans], " ") }
 
 test "a part is one tree, ended from the inside out" {
-    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100) } { provide { Spans.Recorded(all_kept()) } {
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100), Capture.Off } { provide { Spans.Recorded(all_kept()) } {
         let root = Spans.root(.Server, "GET /orders", .ChildOf(caller(false)))
         assert root.trace_id == T && root.span_id != S && root.sampled && root.state == "vendor=a"
         let cx = seroni.Context { client: "acme", correlation: "c1", trace: .Some(root.clone()) }
-        describe(cx)
+        describe(mut cx)
         let inner = step(cx, "price order")
         assert inner.client == "acme"
         Hands.forward(5)
@@ -54,7 +54,7 @@ test "a part is one tree, ended from the inside out" {
 
 test "what is kept, and what the services after it are told" {
     let families = metrics()
-    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.Memory(families, 100) } { provide { Outbound.Memory(100) } { provide { Spans.Recorded(none_kept()) } {
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.Memory(families, 100) } { provide { Outbound.Memory(100), Capture.Off } { provide { Spans.Recorded(none_kept()) } {
         // Nothing special, and a caller who says that it keeps the trace: anyone may say so.
         let plain = Spans.root(.Server, "plain", .ChildOf(caller(true)))
         assert !plain.sampled
@@ -95,7 +95,7 @@ test "what is kept, and what the services after it are told" {
 }
 
 test "a late delivery begins a trace that names its producer" {
-    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100) } { provide { Spans.Recorded(all_kept()) } {
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100), Capture.Off } { provide { Spans.Recorded(all_kept()) } {
         let root = Spans.root(.Server, "late", .LinkedTo(caller(true)))
         assert root.trace_id != T
         Spans.end(.Some(root))
@@ -113,7 +113,7 @@ test "the share is a rule of the trace id alone" {
 test "a part, a span and the queue are bounded" {
     let rules = Rules { application: "orders", share: 1.0, max_spans: 3 }
     let families = metrics()
-    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.Memory(families, 100) } { provide { Outbound.Memory(4) } { provide { Spans.Recorded(rules) } {
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.Memory(families, 100) } { provide { Outbound.Memory(4), Capture.Off } { provide { Spans.Recorded(rules) } {
         let root = Spans.root(.Server, "root", .New)
         for i in 0..5 { Spans.end(Spans.start(.Some(root.clone()), .Internal, "s$i")) }
         Spans.end(.Some(root.clone()))
@@ -141,7 +141,7 @@ test "a part, a span and the queue are bounded" {
 }
 
 test "long work is decided in groups" {
-    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100) } { provide { Spans.Recorded(none_kept()) } {
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100), Capture.Off } { provide { Spans.Recorded(none_kept()) } {
         let root = Spans.root(.Consumer, "job", .New)
         let first = Spans.start(.Some(root.clone()), .Internal, "first")
         Spans.fail(first, "it broke", "")
@@ -156,7 +156,7 @@ test "long work is decided in groups" {
 }
 
 test "without a record there are ids, and the share is still marked" {
-    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100) } {
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100), Capture.Off } {
         provide { Spans.Recorded(Rules { application: "orders", share: 1.0, record: false }) } {
             let root = Spans.root(.Server, "x", .New)
             let child = Spans.start(.Some(root.clone()), .Internal, "y") ?? caller(false)
@@ -174,7 +174,7 @@ test "without a record there are ids, and the share is still marked" {
 }
 
 test "an error of the service fails a span, and a refusal does not; neither says what was typed" {
-    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100) } { provide { Spans.Recorded(all_kept()) } {
+    provide { Pinned, seroni.Ids.Sequence, seroni.metrics.Metrics.None } { provide { Outbound.Memory(100), Capture.Off } { provide { Spans.Recorded(all_kept()) } {
         let root: Option<seroni.Trace> = .Some(Spans.root(.Server, "x", .New))
         let a = Spans.start(root, .Internal, "a")
         failed_by(a, seroni.internal("DATABASE", "invalid input syntax: canary"))

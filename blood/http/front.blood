@@ -147,7 +147,8 @@ priv fn admit(route: Route, head: Head, correlation: str, mut trace: Option<sero
     if cx.kind == "SERVICE" && seroni.trace.said_kept(head.headers) { trace = seroni.trace.Spans.keep(trace, .Caller) }
     if head.header("x-trace-keep") == .Some("1") && seroni.trace.Spans.may_ask() is .Some(p) && cx.may(p) { trace = seroni.trace.Spans.keep(trace, .Asked) }
     cx.trace = trace.clone()
-    seroni.trace.describe(cx)
+    seroni.trace.describe(mut cx)
+    trace = cx.trace.clone()
     let _ = allow(route, cx)?
     .Some(cx)
 }

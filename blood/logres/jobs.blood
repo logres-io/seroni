@@ -264,7 +264,7 @@ pub fn run_due(times: JobTimes, due: Due) needs {
     let cx = due.cx.clone()
     cx.trace = .Some(seroni.trace.Spans.root(.Consumer, "job ${due.firing.code}", fired_by))
     if kept { cx.trace = seroni.trace.Spans.keep(cx.trace, .Caller) }
-    seroni.trace.describe(cx)
+    seroni.trace.describe(mut cx)
     seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.job.code", due.firing.code), seroni.trace.text("fw.job.instance_id", due.firing.instance)])
     let outcome = run_traced(times, due, cx)
     seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.job.outcome", outcome)])

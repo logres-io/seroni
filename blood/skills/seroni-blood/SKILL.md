@@ -22,6 +22,7 @@ Copy the orders example (`blood/examples/orders`): it has one of each thing belo
 | A page that shows a change at once | `order_page.blood` |
 | A mail with a change | `order.blood` (`confirmation`) |
 | Roles, event types, mail types, subscriptions, jobs, push topics sent by `sync` | `definitions.blood` |
+| A feature flag | `main.blood` (`photos_wanted`), `api.blood` (`addPhoto`) |
 | Settings, start-up, metrics, which layers go where | `main.blood` |
 
 ## Writing data
@@ -134,6 +135,14 @@ Use one for work that waits for people, for other services or for days. For one 
   that is not in the list is dropped without an error, so look for it at `/metrics` once.
 - Never give a label an id, a path or anything a caller typed: each new value is a new series, and they are limited.
 - Requests, use cases, mails and the limiter are measured already. Record after the change is committed.
+
+## Feature flags
+
+- Declare one with `seroni.flags.toggle` or `choice` in a function, add it to the list in `main.blood`, and ask `seroni.flags.on(cx, flag())`.
+- The default is what holds when nothing can be read: make it the safe one.
+- A flag is no permission and no setting. Check the permission as well, and put a client's own data in a table.
+- Ask once at the start of a workflow or of work on a device, and keep the answer with the record.
+- Test both ways with `seroni.flags.Flags.Pinned([("key", .On(true))])`.
 
 ## Traces
 

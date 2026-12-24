@@ -75,7 +75,7 @@ test "a use case is a step, and its statements are steps in it" {
         defer pg.Conn.close(move db)
         let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?
         let _ = db.simple_query("CREATE TABLE things (id text PRIMARY KEY)")?
-        provide { seroni.trace.Outbound.Memory(100) } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0 }) } {
+        provide { seroni.trace.Outbound.Memory(100), seroni.trace.Capture.Off } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0 }) } {
             let runs: Vec<(str, Vec<str>)> = [
                 ("canary-1", ["db SELECT<usecase place-order", "db BEGIN<usecase place-order", "db INSERT<usecase place-order", "db INSERT<usecase place-order", "db INSERT<usecase place-order", "db COMMIT<usecase place-order", "usecase place-order<test committed", "test"]),
                 ("canary-1", ["db SELECT<usecase place-order", "usecase place-order<test business_rule TAKEN", "test"]),
@@ -94,7 +94,7 @@ test "a use case is a step, and its statements are steps in it" {
             seroni.trace.Spans.end(cx.trace)
             assert tree() == ["db INSERT<test 23505", "db SELECT<test 22P02 FAILED SQLSTATE 22P02", "test"]
         } }
-        provide { seroni.trace.Outbound.Memory(100) } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0, statements: false }) } {
+        provide { seroni.trace.Outbound.Memory(100), seroni.trace.Capture.Off } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0, statements: false }) } {
             let cx = seroni.Context { client: "acme", correlation: "c", trace: .Some(seroni.trace.Spans.root(.Internal, "test", .New)) }
             let _ = seroni.data.query_in(mut db, cx, seroni.data.Statement.new("SELECT 1"))?
             seroni.trace.Spans.end(cx.trace)

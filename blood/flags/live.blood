@@ -1,0 +1,150 @@
+/// The flags while a service runs.
+namespace seroni.flags
+
+@derive(Eq, Show)
+pub struct Unavailable { pub why: str }
+
+/// Where operators' changes are kept.
+pub shareable service Source {
+    /// The snapshot, or nothing when `revision` is still the newest.
+    fn load(revision: str) -> Option<Snapshot> fails { Unavailable }
+    /// What it is called in the metrics.
+    fn driver() -> str
+}
+/// Nobody can change anything: every flag is what the code says.
+pub layer Source.Nowhere: Source {
+    fn load(_revision: str) -> Option<Snapshot> fails { Unavailable } { .Some(Snapshot {}) }
+    fn driver() -> str { "none" }
+}
+
+pub shareable service Flags {
+    fn answer(flag: Flag, who: Who) -> Answer
+    /// The flags of the service, as the code declares them.
+    fn declared() -> Vec<Flag>
+    /// Which snapshot is used; empty while there is none.
+    fn revision() -> str
+    /// Reads the newest snapshot. When that fails, the one before is used further.
+    fn refresh() fails { Unavailable }
+    /// How long ago the snapshot was last known to be the newest; nothing when it never was.
+    fn age_ms() -> Option<i64>
+}
+
+/// Whether `flag` is on for the caller. It is asked from memory, so it can be asked often.
+pub fn on(cx: seroni.Context, flag: Flag) -> bool needs { Flags } { on_for(Who.of(cx), flag) }
+pub fn on_for(who: Who, flag: Flag) -> bool needs { Flags } { Flags.answer(flag, who).value == .On(true) }
+/// Which of its words `flag` is for the caller; empty for a flag that is on or off.
+pub fn chosen(cx: seroni.Context, flag: Flag) -> str needs { Flags } { chosen_for(Who.of(cx), flag) }
+pub fn chosen_for(who: Who, flag: Flag) -> str needs { Flags } { match Flags.answer(flag, who).value { .Word(w) => w.clone(), .On(_) => "" } }
+/// What a browser or a device of `who` may know: the flags with `expose()`, and never a rule or another client.
+pub fn exposed(who: Who) -> Vec<(str, Value)> needs { Flags } { [(f.key.clone(), Flags.answer(f, who).value) for f in Flags.declared() if f.exposed] }
+
+/// Flags that are what a test says, and otherwise their default.
+pub layer Flags.Pinned(values: Vec<(str, Value)>): Flags {
+    fn answer(flag: Flag, _who: Who) -> Answer {
+        for (k, v) in values { if k == flag.key && flag.takes(v) { return Answer { value: v.clone(), reason: .GlobalDefault } } }
+        Answer { value: flag.default.clone(), reason: .CodeDefault }
+    }
+    fn declared() -> Vec<Flag> { [] }
+    fn revision() -> str { "" }
+    fn refresh() fails { Unavailable } {}
+    fn age_ms() -> Option<i64> { .Some(0) }
+}
+
+priv struct Held { all: Snapshot = Snapshot {}, read: Option<u64> = .None, said: Option<u64> = .None }
+
+/// The flags of a service, from the provided `Source`. Refresh it once before you serve, and fork `keep_fresh`.
+pub layer Flags.Live(flags: Vec<Flag>): Flags needs { Source, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Clock } {
+    let held: std.sync.Shared<std.sync.Mutex<Held>> = std.sync.Shared.new_mutex<Held>(Held {})
+
+    fn answer(flag: Flag, who: Who) -> Answer {
+        let now = std.sys.Clock.now()
+        let key = flag.key.clone()
+        let (a, say) = std.sync.Shared.with_mutex(held, { mut h => {
+            let a = h.all.decide(flag, who)
+            // It may be asked thousands of times a second.
+            let say = a.reason == .FallbackError && (match h.said { .Some(at) => now >= at + 60000000000, .None => true })
+            if say { h.said = .Some(now) }
+            (a, say)
+        } })
+        seroni.metrics.Metrics.count("fw_flags_evaluations_total", [key.clone(), a.reason.text()], 1)
+        if a.reason == .FallbackError { seroni.metrics.Metrics.count("fw_flags_eval_errors_total", [key], 1) }
+        if say { seroni.http.RequestLog.line("error the stored value of the flag ${flag.key} is none that it can have; its default is used") }
+        a
+    }
+    fn declared() -> Vec<Flag> { flags.clone() }
+    fn revision() -> str { std.sync.Shared.with_mutex(held, { h => h.all.revision.clone() }) }
+    fn refresh() fails { Unavailable } {
+        let known = std.sync.Shared.with_mutex(held, { h => h.all.revision.clone() })
+        let got = Source.load(known) catch { e => {
+            seroni.metrics.Metrics.count("fw_flags_refresh_errors_total", [Source.driver()], 1)
+            fail e
+        } }
+        let now = std.sys.Clock.now()
+        let (clients, all) = std.sync.Shared.with_mutex(held, { mut h => {
+            if got is .Some(s) { h.all = s.clone() }
+            h.read = .Some(now)
+            h.all.on_for("tracing-capture")
+        } })
+        seroni.metrics.Metrics.set("fw_tracing_capture_clients", [], clients.to_f64())
+        seroni.metrics.Metrics.set("fw_tracing_capture_all", [], if all { 1.0 } else { 0.0 })
+        seroni.metrics.Metrics.set("fw_flags_snapshot_age", [], 0.0)
+    }
+    fn age_ms() -> Option<i64> {
+        let read = std.sync.Shared.with_mutex(held, { h => h.read }) ?? return .None
+        let now = std.sys.Clock.now()
+        .Some(if now > read { ((now - read) / 1000000).to_i64() } else { 0 })
+    }
+}
+
+/// How often the snapshot is read, by default, and from which age on it is reported as old.
+pub const EVERY_MS: i64 = 30000
+pub const OLD_MS: i64 = 300000
+
+/// Reads the snapshot again every `every_ms`, until `stop`. Fork it beside the server. While the source is down the
+/// flags stay what they were.
+pub fn keep_fresh(every_ms: i64, stop: std.sync.WaitFlag) needs { Flags, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Random } {
+    let down = false
+    while true {
+        // A tenth more or less, so that the instances do not run in step.
+        let dice: Vec<u8> = std.sys.Random.bytes(1) catch { _ => [128] }
+        if stop.wait_timeout((every_ms * (900 + dice[0].to_i64() * 200 / 255) / 1000).to_u64() * 1000000) { return }
+        match (try Flags.refresh()) {
+            .Ok(_) => {
+                if down { seroni.http.RequestLog.line("the feature flags are read again") }
+                down = false
+            }
+            .Err(e) => {
+                if !down { seroni.http.RequestLog.line("warning the feature flags cannot be read, and stay as they are: ${e.why}") }
+                down = true
+                if Flags.age_ms() is .Some(ms) { seroni.metrics.Metrics.set("fw_flags_snapshot_age", [], ms.to_f64() / 1000.0) }
+            }
+        }
+    }
+}
+
+/// Adds the check `flags`, which only reports: without a source a service runs on, with the flags as they were.
+pub layer FlagsCheck: seroni.Health needs { seroni.Health, Flags } {
+    fn checks() -> Vec<seroni.Check> { let all = seroni.other_checks(); all.push(seroni.Check { name: "flags", informational: true }); all }
+    fn look(name: str) fails { seroni.Unwell } {
+        if name != "flags" { return seroni.other_look(name)? }
+        let ms = Flags.age_ms() ?? fail seroni.Unwell { why: "the feature flags were never read" }
+        if ms > OLD_MS { fail seroni.Unwell { why: "the feature flags are ${ms / 1000} seconds old" } }
+    }
+}
+
+/// Lets `tracing-capture` keep the spans of the clients that it is on for.
+pub layer Capturing: seroni.trace.Capture needs { Flags } {
+    fn on(cx: seroni.Context) -> bool { on(cx, tracing_capture()) }
+}
+
+/// What this package records, for `seroni.metrics.Metrics.Memory`.
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.counter("fw_flags_evaluations_total", "Feature flags asked for, by why they were what they were.", ["flag", "reason"]),
+        seroni.metrics.counter("fw_flags_eval_errors_total", "Stored values that the flag cannot have.", ["flag"]),
+        seroni.metrics.counter("fw_flags_refresh_errors_total", "Reads of the flags' snapshot that failed.", ["driver"]),
+        seroni.metrics.gauge("fw_flags_snapshot_age", "Seconds since the flags' snapshot was known to be the newest.", []),
+        seroni.metrics.gauge("fw_tracing_capture_clients", "Clients the tracing-capture flag is switched on for by an override.", []),
+        seroni.metrics.gauge("fw_tracing_capture_all", "1 when the tracing-capture flag is on for every client, else 0.", []),
+    ]
+}

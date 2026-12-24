@@ -16,6 +16,7 @@ writes, because the port is not released.
 | `auth-database` (`seroni.auth.database`) | sessions, and the used proofs of field workers, in PostgreSQL |
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
+| `flags` (`seroni.flags`), `flags-database` | feature flags: what the code declares, the rules by which an operator changes it, and the PostgreSQL tables every language shares |
 | `redis` (`seroni.redis`) | rate limits and locks that replicas share, in Redis or Valkey |
 | `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account; topics and tickets for push |
 | `logres-settings` (`seroni.logres.settings`) | the `push.*` and `workflow.*` settings |
@@ -396,6 +397,31 @@ The checks run beside the server, every 5 seconds, and `ready` gives the latest 
 hangs, and a change shows up to 5 seconds later than in the other languages. A check that never returns keeps the process from
 stopping by itself.
 
+## Feature flags
+
+A flag is on or off, or one of a few words, and operators change it while the service runs: for everybody, for a client, for a
+share of the clients or by a rule. Declare it in a function, and ask it with the context:
+
+```blood
+pub fn photos_wanted() -> seroni.flags.Flag {
+    seroni.flags.toggle("orders.parcel-photos", true).about("Photos of parcels can be added to orders.").for_clients_to_manage().expose()
+}
+if !seroni.flags.on(cx, photos_wanted()) { .. }        // `choice(key, words, default)` and `chosen(cx, flag)` for a word
+```
+
+A flag never says who may do something: that is a permission. Work of several steps asks once, at its start, and keeps the answer
+with its data. `Who.of(cx).with("site", "jhb")` and `on_for` ask for more than the context knows. `exposed(who)` gives a browser
+or an app the flags that were declared with `expose()`, without their rules.
+
+`main` checks `seroni.flags.problems(seroni.flags.all_of([..]))` and provides `seroni.flags.database.Source(pool)`,
+`seroni.flags.Flags.Live(flags)` and `seroni.flags.FlagsCheck`. After the migrations it calls `seroni.flags.database.sync`, which
+never changes what operators set, and `Flags.refresh()`; it forks `keep_fresh(every_ms, stop)` beside the server. Flags are
+answered from memory. While the database is down they stay as they were; before the first read they are what the code says. A test
+provides `Flags.Pinned([("orders.parcel-photos", .On(false))])`.
+
+This port has no routes to change a flag yet. The admin section of a Go, Java or TypeScript service on the same database does it, or
+SQL, which must raise `fw_feature_flag_revisions.revision` too, or nobody reads the change.
+
 ## Metrics
 
 A service names its metrics when it starts and records by name:
@@ -405,9 +431,9 @@ seroni.metrics.counter("orders_pieces_total", "Pieces ordered.", [])      // in 
 seroni.metrics.Metrics.count("orders_pieces_total", [], 3)
 ```
 
-`seroni.http.metrics()`, `seroni.data.metrics()`, `seroni.mail.metrics()`, `seroni.workflow.metrics()` and
-`seroni.trace.metrics()` are Seroni's own: requests, refusals of the limiter, runs of use cases, statements and connections,
-mails, workflows, spans; `seroni.redis.metrics()` for a service that uses Redis. The names and labels are those of the
+`seroni.http.metrics()`, `seroni.data.metrics()`, `seroni.mail.metrics()`, `seroni.workflow.metrics()`,
+`seroni.flags.metrics()` and `seroni.trace.metrics()` are Seroni's own: requests, refusals of the limiter, runs of use cases, statements and connections,
+mails, workflows, flags, spans; `seroni.redis.metrics()` for a service that uses Redis. The names and labels are those of the
 other languages, so one dashboard serves all. `seroni.metrics.problems` checks the ones you add. Recording never fails: what names no metric, has the wrong labels
 or is over `app.metrics.max-series` is dropped, and counted in `fw_metrics_dropped_series_total`.
 
@@ -439,6 +465,9 @@ A request, delivery or run is kept or dropped whole, when it ends. It is kept wh
 `Internal` error), took `tracing.slow-threshold` (2 s), or is in the share `tracing.sample-ratio` (a tenth). It is also
 kept when the caller sent `X-Trace-Keep: 1` and has the permission `{application}:admin:tracing:capture`, or when a
 signed delivery or a service account's token says that its trace is kept. `sampled` from anyone else is ignored.
+The flag `tracing-capture`, which every service with flags has, keeps everything that is done for the clients it is on for. Provide
+`seroni.flags.Capturing` for it, or `seroni.trace.Capture.Off`. It does not run out: `fw_tracing_capture_clients` says for how many
+clients it is on.
 
 No value goes into a span: a statement's text has `?` for each one, an error is its code or `SQLSTATE`, never its
 message. Keep it so with `seroni.trace.Spans.set`: ids are fine, names, addresses and amounts are not.
@@ -472,6 +501,7 @@ A test provides `seroni.trace.Spans.None`.
 | `config/config.json`, `config/dotenv.json` | every case | |
 | `migrations/outbox.json`, `outbox/outbox.json`, `outbox/outbox-push.json`, `outbox/outbox-timers.json` | every case | |
 | `push/topics.json`, `push/mint.json` | every case | |
+| `flags/evaluation.json` | every case | |
 | `objectstore/keys.json` | every case | |
 | `secrets/env.json` | every case | |
 | `mail/messages.json` | 57 of 58 cases | the zero instant as an expiry: Blood has an `Option` |
@@ -530,9 +560,10 @@ A test provides `seroni.trace.Spans.None`.
 - **A use case that joins a transaction cannot send mail directly.** With `smtp` or `custom` it is refused with
   `MAIL_IN_JOINED_RUN`, and `send_mail` in a transaction with `MAIL_IN_TRANSACTION`: the runner cannot see that commit. The
   other languages wait for it. With `platform` both work.
-- **Of tracing, these are not built:** the flag `tracing-capture` (there are no feature flags in this port), the health check,
-  the `OTEL_*` variables as a second source of settings, and the server's address and name on a statement's span. The
+- **Of tracing, these are not built:** the health check, the `OTEL_*` variables as a second source of settings, and the server's address and name on a statement's span. The
   collector must speak plain HTTP or TLS 1.3.
+- **Of feature flags, these are not built:** the admin section, the platform and Redis as their source, and waking up at a change:
+  a change holds when the snapshot is read again, after 30 seconds unless you say otherwise.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.

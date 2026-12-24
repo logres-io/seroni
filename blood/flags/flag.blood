@@ -1,0 +1,114 @@
+/// A flag as the code declares it (flags contract section 2).
+namespace seroni.flags
+
+/// What a flag can be: on or off, or one of the words that it declares.
+@derive(Eq, Show)
+pub enum Value { On(bool), Word(str) }
+
+@derive(Copy, Eq, Show)
+pub enum Lifecycle { Release, Experiment, KillSwitch, Permanent }
+pub fn Lifecycle.text(l: Lifecycle) -> str { match l { .Release => "RELEASE", .Experiment => "EXPERIMENT", .KillSwitch => "KILL_SWITCH", .Permanent => "PERMANENT" } }
+
+/// Make one with `toggle` or `choice`, in a function of its own:
+///
+///     pub fn new_picker() -> seroni.flags.Flag { seroni.flags.toggle("orders.new-picker", false).about("The new picking screen.") }
+///
+/// A flag says whether something is active, never whether somebody may do it. Work that takes several steps asks once,
+/// at its start, and keeps the answer.
+@derive(Eq, Show)
+pub struct Flag {
+    pub key: str,
+    /// The words it can be. None for a flag that is on or off.
+    pub choices: Vec<str> = [],
+    /// What it is until somebody changes it, and whenever nothing can be read.
+    pub default: Value,
+    pub description: str = "",
+    pub lifecycle: Lifecycle = .Release,
+    /// Whether a client's own administrators may change it for their client. Otherwise only operators of the platform.
+    pub client_managed: bool = false,
+    /// Whether browsers and devices are told it, by `exposed`.
+    pub exposed: bool = false,
+    /// The day, as `2027-01-31`, on which to ask whether it is still needed.
+    pub review_after: str = "",
+}
+
+pub fn toggle(key: str, default: bool) -> Flag { Flag { key: key.clone(), default: .On(default) } }
+pub fn choice(key: str, choices: Vec<str>, default: str) -> Flag { Flag { key: key.clone(), choices: choices.clone(), default: .Word(default.clone()) } }
+pub fn Flag.about(move f: Flag, text: str) -> Flag { f.description = text.clone(); f }
+pub fn Flag.lasting(move f: Flag, l: Lifecycle) -> Flag { f.lifecycle = l; f }
+pub fn Flag.for_clients_to_manage(move f: Flag) -> Flag { f.client_managed = true; f }
+pub fn Flag.expose(move f: Flag) -> Flag { f.exposed = true; f }
+pub fn Flag.review(move f: Flag, day: str) -> Flag { f.review_after = day.clone(); f }
+
+/// The switch that keeps every trace of the clients it is on for. `all_of` adds it to every service's flags; provide
+/// `Capturing` to have it obeyed. It does not run out: switch it off when done.
+pub fn tracing_capture() -> Flag {
+    toggle("tracing-capture", false).about("Keep every trace of the client it is on for. Switch it off again when done.").lasting(.Permanent)
+}
+/// The flags of a service: its own, and the framework's.
+pub fn all_of(own: Vec<Flag>) -> Vec<Flag> {
+    let all = own.clone()
+    all.push(tracing_capture())
+    all
+}
+
+/// What is wrong with the flags, for the start-up.
+pub fn problems(all: Vec<Flag>) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    for f in all {
+        if !is_key(f.key) { out.push("the flag '${f.key}' needs a key of a-z, 0-9, '.', '_' and '-' that starts with a letter, at most 100 long") }
+        if seen.contains(f.key) { out.push("the flag '${f.key}' is declared twice") }
+        seen.push(f.key.clone())
+        let words: Vec<str> = []
+        for c in f.choices {
+            if !is_word(c) { out.push("the flag '${f.key}' cannot be '$c'") }
+            if words.contains(c) { out.push("the flag '${f.key}' has the choice '$c' twice") }
+            words.push(c.clone())
+        }
+        if !f.takes(f.default) { out.push("the default of the flag '${f.key}' is none of its values") }
+        if letters(f.description) > 500 { out.push("the description of the flag '${f.key}' is longer than 500") }
+        if !f.review_after.is_empty() && !is_day(f.review_after) { out.push("the flag '${f.key}' is to be reviewed after '${f.review_after}', which is no day like 2027-01-31") }
+    }
+    out
+}
+
+pub fn is_key(s: str) -> bool {
+    if s.is_empty() || s.len() > 100 || s.byte(0) < 'a' || s.byte(0) > 'z' { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+pub fn is_word(s: str) -> bool {
+    if s.is_empty() || s.len() > 64 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !plain && (i == 0 || (c != '.' && c != '_' && c != '-')) { return false }
+    }
+    true
+}
+priv fn letters(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if (s.byte(i) & 0xc0) != 0x80 { n += 1 } }
+    n
+}
+priv fn is_day(s: str) -> bool {
+    if s.len() != 10 || s.byte(4) != '-' || s.byte(7) != '-' { return false }
+    for i in 0..10 { if i != 4 && i != 7 && (s.byte(i) < '0' || s.byte(i) > '9') { return false } }
+    let y = std.text.parse_u64(s[0..4]) catch { _ => return false }
+    let m = std.text.parse_u64(s[5..7]) catch { _ => return false }
+    let d = std.text.parse_u64(s[8..10]) catch { _ => return false }
+    if y == 0 || m < 1 || m > 12 || d < 1 { return false }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+    d <= (if m == 2 { if leap { 29 } else { 28 } } else if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 })
+}
+
+/// Whether it can have this value.
+pub fn Flag.takes(f: Flag, v: Value) -> bool {
+    match v { .On(_) => f.choices.is_empty(), .Word(w) => f.choices.contains(w) }
+}
+/// What it is while the kill switch is pulled.
+pub fn Flag.off(f: Flag) -> Value { if f.choices.is_empty() { .On(false) } else { f.default.clone() } }

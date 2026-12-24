@@ -409,6 +409,21 @@ try:
     picture = os.urandom(3 << 20)
     check("no link for a file that is too large or no picture", sorted(json.loads(photo(10485761, "text/html").text)["details"]), ["contentType", "size"])
     check("nor for another client's order", photo(1, order=order).status, 404)
+    # An operator changes two flags for one client, while the service runs.
+    watched = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:sales:order:*", "clients": ["clt_6:watched"]})
+    def seen(): return raw("POST", "/orders", json.dumps({"customer": "Seen", "quantity": 1}), Authorization=watched, Content_Type="application/json")
+    hers = json.loads(seen().text)["id"]
+    hers_is = rows(f"SELECT client_id FROM orders WHERE id = '{hers}'")
+    check("a flag is what the code says", photo(1, bearer=watched, order=hers).status, 201)
+    check("the flags are declared, the framework's own too", rows("SELECT string_agg(flag_key || ' ' || governance, ', ' ORDER BY flag_key) FROM fw_feature_flags"), "orders.parcel-photos CLIENT_MANAGED, tracing-capture OPERATORS_ONLY")
+    rows(f"INSERT INTO fw_feature_flag_overrides (flag_key, client_id, value) VALUES ('orders.parcel-photos', '{hers_is}', 'false'), ('tracing-capture', '{hers_is}', 'true'); UPDATE fw_feature_flag_revisions SET revision = revision + 1")
+    for _ in range(100):
+        if photo(1, bearer=watched, order=hers).status != 201: break
+        time.sleep(0.1)
+    r = photo(1, bearer=watched, order=hers)
+    check("a flag is switched off for one client", (r.status, json.loads(r.text)["error"], photo(1).status), (409, "PHOTOS_OFF", 201))
+    captured = seen().headers["traceparent"].split("-")
+    check("and its traces are kept", captured[3], "01")
     link = json.loads(photo(len(picture)).text)
     check("the link", (link["method"], link["url"].startswith(APP + "/object-stores/photos?v=1&key=orders%2F" + placed), link["contentType"]), ("PUT", True, "image/png"))
     check("a link that was changed", json.loads(follow(link["url"].replace("len=", "len=1"), "PUT", picture, Content_Type="image/png").text)["error"], "SIGNED_URL_INVALID")
@@ -618,7 +633,7 @@ try:
             time.sleep(0.1)
         return ready()
     up, info = {"status": "UP"}, {"informational": True}
-    checks = {"database:main": up, "flowcatalyst": {**up, **info}, "outbox": {**up, **info}}
+    checks = {"database:main": up, "flowcatalyst": {**up, **info}, "outbox": {**up, **info}, "flags": {**up, **info}}
     check("the service lives", (raw("GET", "/health/live").status, raw("GET", "/health/live").text), (200, '{"status":"UP"}'))
     check("it is ready, and says of what", until((200, {"status": "UP", "checks": checks})), (200, {"status": "UP", "checks": checks}))
     rows("UPDATE outbox_messages SET created_at = created_at - interval '1 hour' WHERE status = 0")
@@ -645,6 +660,7 @@ try:
     check("they count the orders, and the pieces", (value(DONE) - before[0], value("orders_pieces_total") - before[1]), (got.count(201), got.count(201)))
     check("the limiter's refusals", value('fw_http_rate_limited_total{limiter="place-order"}'), float(got.count(429)))
     check("the database: its connections, and no statement that failed", (value('fw_db_pool_connections{database="main",state="max"}') > 0, value('fw_db_pool_wait_duration_seconds_count{database="main"}') > 80, value('fw_db_query_duration_seconds_count{database="main",query="COMMIT"}') > 50, [k for k in metrics() if "query_errors" in k]), (True, True, True, []))
+    check("the flags", (value("fw_tracing_capture_clients"), value("fw_tracing_capture_all"), value('fw_flags_evaluations_total{flag="orders.parcel-photos",reason="CLIENT_OVERRIDE"}') >= 2), (1.0, 0.0, True))
     check("the mails", value('fw_mail_messages_total{type="orders:sales:order:confirmation"}'), 1.0)
     check("and unknown paths as one", value('fw_http_server_requests_total{method="GET",route="<unmatched>",status="404"}'), 3.0)
     check("another client is not", Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=other)[0], 201)
@@ -666,11 +682,12 @@ check("the collector is told who sends", (batches[0][0], [a["value"]["stringValu
 check("a batch that it refused is sent again", batches[0][2] == batches[1][2], True)
 check("the trace that was asked for: a request, its use case, its statements", [x for x in spans_of(asked[1]) if not x.startswith("db ")] + [x for x in spans_of(asked[1]) if "COMMIT" in x],
       ["usecase place-order < POST /orders", "POST /orders", "db COMMIT < usecase place-order"])
+check("the trace of a client that is watched", "usecase place-order < POST /orders" in spans_of(captured[1]), True)
 check("the trace of a delivery", [x for x in spans_of("a" * 32) if not x.startswith("db ")], ["usecase ship-order < dispatch warehouse:shipping:parcel:sent", "dispatch warehouse:shipping:parcel:sent < POST /fc/dispatch", "POST /fc/dispatch"])
 check("a job is a trace of its own, linked to the firing that is kept", [([x["traceId"] for x in s.get("links", [])], s["traceId"] != "b" * 32, spans_of(s["traceId"])) for s in told if s["name"] == "job orders-summary"],
       [(["b" * 32], True, ["db SELECT < job orders-summary", "job orders-summary"])])
 check("the others are not sent, unless they failed", [s["name"] for s in told if s["traceId"] == trace], [])
-check("nothing of an order, a mail or a person is in a span", [w for w in ("Asked", "Once", "Traced", "Ada", "@", "eyJ", "s3cret", "never-kept", traced) if w in json.dumps(told)], [])
+check("nothing of an order, a mail or a person is in a span", [w for w in ("Asked", "Seen", "Once", "Traced", "Ada", "@", "eyJ", "s3cret", "never-kept", traced) if w in json.dumps(told)], [])
 log.seek(0)
 text = log.read()
 check("a mail that failed is in the log, without its recipient", ("the server answered 550" in text, "refused@example.com" in text), (True, False))

@@ -18,6 +18,8 @@ Package {
         Dep { name: "seroni.pages", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "seroni.mail", caps: [.Clock, .Random] }
         Dep { name: "seroni.mail.senders", caps: [.Clock, .Env, .Fs, .Net, .Random, .Stdio] }
+        Dep { name: "seroni.flags", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
+        Dep { name: "seroni.flags.database", caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio] }
         Dep { name: "seroni.locks", caps: [.Clock, .Random] }
         Dep { name: "seroni.locks.database", caps: [.Clock, .Fs, .Net, .Random] }
         Dep { name: "seroni.logres", caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio] }

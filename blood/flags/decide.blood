@@ -1,0 +1,230 @@
+/// What a flag is for somebody (flags contract section 4). It depends only on the arguments, so every language and every
+/// copy of a service agrees.
+namespace seroni.flags
+
+/// For whom, or for what, a flag is asked.
+@derive(Eq, Show)
+pub struct Who {
+    pub client: str = "",
+    pub principal: str = "",
+    pub kind: str = "",
+    pub tier: str = "",
+    pub roles: Vec<str> = [],
+    /// Anything else that a rule can name, such as the site or the version of an app.
+    pub attrs: Vec<(str, str)> = [],
+}
+pub fn Who.of(cx: seroni.Context) -> Who {
+    Who { client: cx.client.clone(), principal: cx.principal.clone() ?? "", kind: cx.kind.clone(), tier: cx.tier.clone() ?? "" }
+}
+pub fn Who.with_roles(move w: Who, roles: Vec<str>) -> Who { w.roles = roles.clone(); w }
+pub fn Who.with(move w: Who, name: str, value: str) -> Who { w.attrs.push((name.clone(), value.clone())); w }
+
+/// Why a flag is what it is.
+@derive(Copy, Eq, Show)
+pub enum Reason { CodeDefault, Killed, ClientRule, ClientOverride, GlobalRule, GlobalDefault, FallbackError }
+pub fn Reason.text(r: Reason) -> str {
+    match r {
+        .CodeDefault => "CODE_DEFAULT", .Killed => "KILLED", .ClientRule => "CLIENT_RULE", .ClientOverride => "CLIENT_OVERRIDE"
+        .GlobalRule => "GLOBAL_RULE", .GlobalDefault => "GLOBAL_DEFAULT", .FallbackError => "FALLBACK_ERROR"
+    }
+}
+@derive(Eq, Show)
+pub struct Answer {
+    pub value: Value,
+    pub reason: Reason,
+    /// The id of the rule that decided.
+    pub rule: str = "",
+}
+
+/// A value as it is stored, which may be one that the flag cannot have.
+priv enum Stored { Value(Value), Odd }
+priv struct Clause { attribute: str, op: str, values: Vec<str> }
+priv struct Rollout { percent: i64, by: str }
+priv struct Rule { id: str, clauses: Vec<Clause>, rollout: Option<Rollout>, value: Stored }
+priv struct Override { client: str, value: Option<Stored>, rules: Vec<Rule> }
+/// What operators have changed about one flag. `clients` finds an override by the client's id, and by its identifier.
+priv struct State { key: str, killed: bool, default: Option<Stored>, salt: str, rules: Vec<Rule>, overrides: Vec<Override>, clients: Map<str, u64> }
+
+/// What operators have changed, at one moment.
+pub struct Snapshot { pub revision: str = "", priv flags: Map<str, State> = Map.new() }
+
+/// Reads the snapshot that the stores and the platform give: `{"revision", "flags": [..]}`.
+pub fn Snapshot.parse(text: str) -> Snapshot fails { std.json.Bad } {
+    let all = std.json.Cursor.new(text)
+    let out = Snapshot { revision: all.str_or("revision", "")? }
+    let list = all.opt_field("flags")? ?? return out
+    while list.next_elem()? is .Some(f) {
+        let s = State { key: f.field("key")?.as_str()?, killed: f.bool_or("killed", false)?, default: stored(f, "defaultValue")?, salt: f.str_or("salt", "")?, rules: rules(f, "rules")?, overrides: [], clients: Map.new() }
+        if f.opt_field("clientOverrides")? is .Some(found) {
+            let clients = found
+            let others: Vec<(str, u64)> = []
+            while clients.next_field()? is .Some(c) {
+                let id = c.key_str()?
+                let at = s.overrides.len()
+                let other = c.value.str_or("clientIdentifier", "")?
+                if !other.is_empty() { others.push((other, at)) }
+                s.clients.insert(id.clone(), at)
+                s.overrides.push(Override { client: id, value: stored(c.value, "value")?, rules: rules(c.value, "subRules")? })
+            }
+            // An id is never hidden by another client's identifier.
+            for (name, at) in others { if !s.clients.contains(name) { s.clients.insert(name.clone(), at) } }
+        }
+        out.flags.insert(s.key.clone(), s)
+    }
+    out
+}
+priv fn stored(c: std.json.Cursor, name: str) -> Option<Stored> fails { std.json.Bad } {
+    let v = c.opt_field(name)? ?? return .None
+    match v.kind()? {
+        .Null => .None
+        .Bool => .Some(.Value(.On(v.as_bool()?)))
+        .Str => .Some(.Value(.Word(v.as_str()?)))
+        _ => .Some(.Odd)
+    }
+}
+priv fn rules(c: std.json.Cursor, name: str) -> Vec<Rule> fails { std.json.Bad } {
+    let out: Vec<Rule> = []
+    let list = c.opt_field(name)? ?? return out
+    while list.next_elem()? is .Some(r) {
+        let clauses: Vec<Clause> = []
+        if r.opt_field("clauses")? is .Some(found) {
+            let all = found
+            while all.next_elem()? is .Some(x) {
+                let values: Vec<str> = if x.opt_field("values")? is .Some(v) { v.decode<Vec<str>>()? } else { [] }
+                clauses.push(Clause { attribute: x.str_or("attribute", "")?, op: x.str_or("op", "")?, values })
+            }
+        }
+        let rollout: Option<Rollout> = if r.opt_field("rollout")? is .Some(x) { .Some(Rollout { percent: x.i64_or("percent", 0)?, by: x.str_or("bucketBy", "")? }) } else { .None }
+        out.push(Rule { id: r.str_or("id", "")?, clauses, rollout, value: stored(r, "value")? ?? .Odd })
+    }
+    out
+}
+
+pub fn Snapshot.decide(all: Snapshot, flag: Flag, who: Who) -> Answer {
+    let at = all.flags.index_of(flag.key) catch { _ => return Answer { value: flag.default.clone(), reason: .CodeDefault } }
+    let s = all.flags.values_view()[at]
+    if s.killed { return Answer { value: flag.off(), reason: .Killed } }
+    if !who.client.is_empty() && s.clients.lookup(who.client) is .Some(i) {
+        for r in s.overrides[i].rules { if r.matches(s.salt, flag.key, who) { return checked(flag, r.value, .ClientRule, r.id) } }
+        if s.overrides[i].value is .Some(v) { return checked(flag, v, .ClientOverride, "") }
+    }
+    for r in s.rules { if r.matches(s.salt, flag.key, who) { return checked(flag, r.value, .GlobalRule, r.id) } }
+    if s.default is .Some(v) { return checked(flag, v, .GlobalDefault, "") }
+    Answer { value: flag.default.clone(), reason: .CodeDefault }
+}
+priv fn checked(flag: Flag, v: Stored, reason: Reason, rule: str) -> Answer {
+    if v is .Value(x) && flag.takes(x) { return Answer { value: x.clone(), reason, rule: rule.clone() } }
+    Answer { value: flag.default.clone(), reason: .FallbackError }
+}
+
+/// For how many clients a flag is switched on by an override, and whether it is on for all.
+pub fn Snapshot.on_for(all: Snapshot, key: str) -> (u64, bool) {
+    let at = all.flags.index_of(key) catch { _ => return (0, false) }
+    let s = all.flags.values_view()[at]
+    if s.killed { return (0, false) }
+    let n: u64 = 0
+    for o in s.overrides { if o.value is .Some(.Value(.On(true))) { n += 1 } }
+    (n, s.default is .Some(.Value(.On(true))))
+}
+
+priv fn Rule.matches(r: Rule, salt: str, key: str, who: Who) -> bool {
+    for c in r.clauses { if !c.matches(who) { return false } }
+    let part = match r.rollout { .Some(p) => p.clone(), .None => return true }
+    if part.percent <= 0 { return false }
+    if part.percent >= 100 { return true }
+    let by = if part.by.is_empty() { "client" } else { part.by.clone() }
+    if by != "client" && by != "principal" && !by.starts_with("attr.") { return false }
+    let value = who.named(by)
+    !value.is_empty() && bucket(salt, key, value) < part.percent
+}
+/// From 0 to 99, and always the same for the same three texts.
+pub fn bucket(salt: str, key: str, value: str) -> i64 {
+    let digest = std.crypto.sha256("$salt:$key:$value")
+    let n: u64 = 0
+    for i in 0..8 { n = (n << 8) | digest[i].to_u64() }
+    (n % 100).to_i64()
+}
+
+/// An empty text when there is nothing of that name.
+priv fn Who.named(w: Who, name: str) -> str {
+    match name {
+        "client" => w.client.clone(), "principal" => w.principal.clone(), "principalKind" => w.kind.clone(), "tier" => w.tier.clone()
+        _ => {
+            if !name.starts_with("attr.") { return "" }
+            let found = ""
+            for (k, v) in w.attrs { if k == name[5..] { found = v.clone() } }
+            found
+        }
+    }
+}
+
+/// Something that is not known matches nothing, not even `neq`.
+priv fn Clause.matches(c: Clause, who: Who) -> bool {
+    if c.values.is_empty() { return false }
+    let role = c.attribute == "role"
+    let have: Vec<str> = if role { who.roles.clone() } else { [who.named(c.attribute)] }
+    if have.is_empty() || (!role && have[0].is_empty()) { return false }
+    match c.op {
+        "eq" => any_same(have, c.values), "in" => any_same(have, c.values)
+        "neq" => !any_same(have, c.values), "not_in" => !any_same(have, c.values)
+        "prefix" => {
+            for h in have { for v in c.values { if !v.is_empty() && h.starts_with(v) { return true } } }
+            false
+        }
+        "semver_gte" => !role && (compared(have[0], c.values[0]) ?? return false) >= 0
+        "semver_lt" => !role && (compared(have[0], c.values[0]) ?? return false) < 0
+        _ => false
+    }
+}
+priv fn any_same(have: Vec<str>, values: Vec<str>) -> bool {
+    for h in have { if values.contains(h) { return true } }
+    false
+}
+
+priv struct Version { numbers: Vec<u64>, pre: Vec<str> }
+/// Less than 0, 0 or more, or nothing when one of them is no version.
+priv fn compared(a: str, b: str) -> Option<i64> {
+    let x = version(a) ?? return .None
+    let y = version(b) ?? return .None
+    for i in 0..3 { if x.numbers[i] != y.numbers[i] { return .Some(if x.numbers[i] < y.numbers[i] { -1 } else { 1 }) } }
+    // What comes before a release is less than the release.
+    if x.pre.is_empty() || y.pre.is_empty() { return .Some((if x.pre.is_empty() { 1 } else { 0 }) - (if y.pre.is_empty() { 1 } else { 0 })) }
+    for i in 0..x.pre.len() {
+        if i >= y.pre.len() { return .Some(1) }
+        if x.pre[i] == y.pre[i] { continue }
+        let less = match (digits(x.pre[i]), digits(y.pre[i])) {
+            (.Some(m), .Some(n)) => m < n
+            (.Some(_), .None) => true
+            (.None, .Some(_)) => false
+            _ => std.text.cmp(x.pre[i], y.pre[i]) is .Less
+        }
+        return .Some(if less { -1 } else { 1 })
+    }
+    .Some(if x.pre.len() < y.pre.len() { -1 } else { 0 })
+}
+priv fn version(text: str) -> Option<Version> {
+    let s = if text.starts_with("v") { text[1..].clone() } else { text.clone() }
+    if s.contains("+") { s = s.split("+")[0].clone() }
+    let pre: Vec<str> = []
+    let core = s.clone()
+    if s.contains("-") {
+        let at = s.find("-") catch { _ => return .None }
+        let rest = s[at + 1..].clone()
+        for p in rest.split(".") {
+            if p.is_empty() { return .None }
+            pre.push(p.clone())
+        }
+        core = s[..at].clone()
+    }
+    let numbers: Vec<u64> = []
+    for p in core.split(".") { numbers.push(digits(p) ?? return .None) }
+    if numbers.len() != 3 { return .None }
+    .Some(Version { numbers, pre })
+}
+priv fn digits(s: str) -> Option<u64> {
+    // With a zero in front it is no number of a version.
+    if s.is_empty() || (s.len() > 1 && s.byte(0) == '0') { return .None }
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return .None } }
+    let n = std.text.parse_u64(s) catch { _ => return .None }
+    .Some(n)
+}

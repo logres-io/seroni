@@ -2,7 +2,8 @@
 
 Status: accepted 2026-12-01 (owner rulings of 2026-12-01). Language-neutral where it says so; Go and
 Java names where the shape matters. Built in Go and Java, and in TypeScript 2026-12-17 (`@seroni/flags`,
-the four drivers, the admin section and the vectors of section 9).
+the four drivers, the admin section and the vectors of section 9). The
+experimental Blood port has the evaluation and the database driver ([`blood/README.md`](../../blood/README.md)).
 
 Builds on: [core](core.md) (`ClientId`, `Context`, `MonotonicClock`, `Metrics`, `Health`),
 [config and code](config-and-code.md) (definitions are code, values are data), [database and

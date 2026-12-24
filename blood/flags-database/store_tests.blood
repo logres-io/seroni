@@ -1,0 +1,62 @@
+/// The store on a real PostgreSQL (`SERONI_TEST_DATABASE_URL`).
+namespace seroni.flags.database.test
+
+test "the migration is the other languages' file, byte for byte" {
+    provide { std.sys.Host } {
+        assert seroni.flags.database.migrations()[0].sql == std.sys.Fs.read_text("../go/flags/flagsdb/migrations/V0001__create_feature_flags.sql")?
+    }
+}
+
+priv fn said(pool: sql.pg.Pool, statement: str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { pg.Error, sql.Error } {
+    let lease = pool.acquire()?
+    defer sql.pg.Pool.release(pool, move lease)
+    let _ = lease.conn.simple_query(statement)?
+}
+
+test "what operators change is read, and kept when the code is told again" {
+    provide { std.sys.Host, seroni.http.RequestLog.Quiet, seroni.metrics.Metrics.Memory(seroni.flags.metrics(), 100) } {
+        let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+        let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url)?)
+        config.max_size = 2
+        let pool = sql.pg.Pool.open(config)?
+        defer sql.pg.Pool.close(move pool)
+        said(pool, "SET client_min_messages = warning; DROP TABLE IF EXISTS fw_feature_flag_overrides, fw_feature_flags, fw_feature_flag_revisions")?
+        said(pool, seroni.flags.database.migrations()[0].sql)?
+        let picker = seroni.flags.toggle("picker", false).about("It's the \"new\" one.").review("2028-02-29")
+        let route = seroni.flags.choice("route", ["short", "fast"], "short").expose()
+        let all = seroni.flags.all_of([picker.clone(), route.clone()])
+        assert seroni.flags.problems(all) == []
+        let acme = seroni.flags.Who { client: "clt_1", tier: "CLIENT" }
+        let other = seroni.flags.Who { client: "clt_2" }
+        let bump = "; UPDATE fw_feature_flag_revisions SET revision = revision + 1"
+        provide { seroni.flags.database.Source(pool) } { provide { seroni.flags.Flags.Live(all) } {
+            assert seroni.flags.Flags.answer(picker, acme).reason == .CodeDefault
+            seroni.flags.database.sync(pool, all)?
+            seroni.flags.Flags.refresh()?
+            assert seroni.flags.Flags.revision() == "2" && !seroni.flags.on_for(acme, picker) && seroni.flags.chosen_for(acme, route) == "short"
+            said(pool, "INSERT INTO fw_feature_flag_overrides (flag_key, client_id, value) VALUES ('picker', 'clt_1', 'true'), ('tracing-capture', 'clt_1', 'true'); UPDATE fw_feature_flags SET default_override = '\"fast\"' WHERE flag_key = 'route'$bump")?
+            seroni.flags.Flags.refresh()?
+            assert seroni.flags.on_for(acme, picker) && !seroni.flags.on_for(other, picker) && seroni.flags.chosen_for(other, route) == "fast"
+            assert seroni.flags.exposed(other) == [("route", .Word("fast"))]
+            // A later version of the code has one flag less.
+            seroni.flags.database.sync(pool, [route.clone()])?
+            seroni.flags.Flags.refresh()?
+            assert seroni.flags.Flags.revision() == "4" && seroni.flags.on_for(acme, picker) && seroni.flags.chosen_for(acme, route) == "fast"
+            let rows = seroni.data.ask(pool, seroni.data.Statement.new("SELECT string_agg(flag_key || ' ' || in_code || ' ' || code_default || ' ' || coalesce(review_after::text, '-'), ', ' ORDER BY flag_key) FROM fw_feature_flags"))?
+            assert rows[0].text(0)? == "picker false false 2028-02-29, route true \"short\" -, tracing-capture false false -"
+            said(pool, "UPDATE fw_feature_flags SET killed = TRUE WHERE flag_key = 'picker'$bump")?
+            seroni.flags.Flags.refresh()?
+            assert !seroni.flags.on_for(acme, picker) && seroni.flags.Flags.answer(picker, acme).reason == .Killed
+            // Nothing was changed without a new revision, so nothing is read.
+            said(pool, "UPDATE fw_feature_flags SET killed = FALSE WHERE flag_key = 'picker'")?
+            seroni.flags.Flags.refresh()?
+            assert !seroni.flags.on_for(acme, picker)
+            // While it cannot be read, everything stays as it was.
+            said(pool, "DROP TABLE fw_feature_flag_overrides")?
+            said(pool, "UPDATE fw_feature_flag_revisions SET revision = revision + 1")?
+            assert (try seroni.flags.Flags.refresh()) is .Err(_) && seroni.flags.chosen_for(acme, route) == "fast"
+            let shown = seroni.metrics.Metrics.text() ?? ""
+            assert shown.contains("fw_flags_refresh_errors_total{driver=\"database\"} 1\n") && shown.contains("fw_tracing_capture_clients 1\n") && shown.contains("fw_tracing_capture_all 0\n")
+        } }
+    }
+}

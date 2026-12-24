@@ -1,0 +1,125 @@
+/// The rules, by the vectors that every language runs (`conformance/flags`), and the running flags.
+namespace seroni.flags
+
+priv fn text(c: std.json.Cursor) -> str fails { std.json.Bad } { std.text.from_utf8_lossy(c.raw()?) }
+priv fn flag_of(c: std.json.Cursor) -> Flag fails { std.json.Bad } {
+    let choices: Vec<str> = if c.opt_field("allowedValues")? is .Some(v) { v.decode<Vec<str>>()? } else { [] }
+    let d = c.field("defaultValue")?
+    Flag { key: c.field("key")?.as_str()?, choices, default: if d.kind()? == .Bool { .On(d.as_bool()?) } else { .Word(d.as_str()?) }, exposed: c.bool_or("exposeToClient", false)? }
+}
+priv fn who_of(c: std.json.Cursor) -> Who fails { std.json.Bad } {
+    let roles: Vec<str> = if c.opt_field("roles")? is .Some(v) { v.decode<Vec<str>>()? } else { [] }
+    let who = Who { client: c.str_or("client", "")?, principal: c.str_or("principal", "")?, kind: c.str_or("principalKind", "")?, tier: c.str_or("tier", "")?, roles }
+    if c.opt_field("attrs")? is .Some(found) {
+        let all = found
+        while all.next_field()? is .Some(a) { who = who.with(a.key_str()?, a.value.as_str()?) }
+    }
+    who
+}
+priv fn shown(v: Value) -> str { match v { .On(b) => "$b", .Word(w) => "\"$w\"" } }
+
+test "the shared vectors" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read_text("../conformance/flags/evaluation.json")?
+        let all = std.json.Cursor.new(file)
+        let n: u64 = 0
+        let keys = all.field("keyCases")?
+        while keys.next_elem()? is .Some(c) { assert (c.field("key")?.as_str()?, is_key(c.field("key")?.as_str()?)) == (c.field("key")?.as_str()?, c.field("valid")?.as_bool()?); n += 1 }
+        let words = all.field("enumValueCases")?
+        while words.next_elem()? is .Some(c) { assert (c.field("value")?.as_str()?, is_word(c.field("value")?.as_str()?)) == (c.field("value")?.as_str()?, c.field("valid")?.as_bool()?); n += 1 }
+        let cases = all.field("evalCases")?
+        while cases.next_elem()? is .Some(c) {
+            let state = text(c.field("state")?)?
+            let snapshot = Snapshot.parse(if state == "null" { "{\"flags\": []}" } else { "{\"revision\": \"1\", \"flags\": [$state]}" })?
+            let a = snapshot.decide(flag_of(c.field("flag")?)?, who_of(c.field("evalCtx")?)?)
+            let name = c.field("name")?.as_str()?
+            let e = c.field("expect")?
+            assert "$name ${shown(a.value)} ${a.reason.text()} ${a.rule}" == "$name ${text(e.field("value")?)?} ${e.field("reason")?.as_str()?} ${e.str_or("ruleId", "")?}"
+            n += 1
+        }
+        let told = all.field("exposedCases")?
+        while told.next_elem()? is .Some(c) {
+            let flags: Vec<Flag> = []
+            let list = c.field("flags")?
+            while list.next_elem()? is .Some(f) { flags.push(flag_of(f)?) }
+            provide { Canned(text(c.field("snapshot")?)?), seroni.metrics.Metrics.None, seroni.http.RequestLog.Quiet } { provide { Flags.Live(flags) } {
+                Flags.refresh()?
+                let got = [(k.clone(), shown(v)) for (k, v) in exposed(who_of(c.field("evalCtx")?)?)]
+                let want: Vec<(str, str)> = []
+                let e = c.field("expect")?
+                while e.next_field()? is .Some(x) { want.push((x.key_str()?, text(x.value)?)) }
+                assert got == want
+            } }
+            n += 1
+        }
+        assert n >= 46
+    }
+}
+
+/// A source that gives this snapshot, and is down when it is empty.
+priv layer Canned(json: str): Source {
+    fn load(_revision: str) -> Option<Snapshot> fails { Unavailable } {
+        if json.is_empty() { fail Unavailable { why: "it is down" } }
+        .Some(Snapshot.parse(json) catch { e => fail Unavailable { why: "$e" } })
+    }
+    fn driver() -> str { "canned" }
+}
+
+test "versions, in their order" {
+    let order = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "v1.0.1+x-y", "1.10.0", "2.0.0"]
+    for i in 0..order.len() { for j in 0..order.len() {
+        let c = compared(order[i], order[j]) ?? 9
+        assert "${order[i]} ${order[j]} ${c < 0} ${c == 0}" == "${order[i]} ${order[j]} ${i < j} ${i == j}"
+    } }
+    for bad in ["1.0", "1.0.0.0", "", "v", "01.0.0", "1.0.x", "1.0.0-", "1.0.0-a..b", "-1.0.0"] { assert "$bad ${compared(bad, "1.0.0") is .None}" == "$bad true" }
+}
+
+test "what is wrong with flags is said at the start" {
+    assert problems(all_of([toggle("a", true).review("2028-02-29"), choice("b", ["x", "y"], "y")])) == []
+    let wrong: Vec<Flag> = [toggle("A", true), toggle("a", true).review("2027-02-29"), toggle("a", false), choice("b", ["x", "x", "?"], "z"), tracing_capture()]
+    assert problems(all_of(wrong)).len() == 7
+}
+
+test "an override that is odd, and clients who share a name" {
+    // The id of one client is the identifier of another.
+    let s = Snapshot.parse("{\"flags\":[{\"key\":\"a\",\"clientOverrides\":{\"one\":{\"clientIdentifier\":\"two\",\"value\":true},\"two\":{\"value\":false}}},{\"key\":\"b\",\"defaultValue\":{\"x\":1},\"rules\":[{\"clauses\":[{\"attribute\":\"client\",\"op\":\"of-a-later-version\",\"values\":[\"one\"]}],\"value\":true}]}]}")?
+    assert s.decide(toggle("a", false), Who { client: "one" }).value == .On(true) && s.decide(toggle("a", true), Who { client: "two" }).value == .On(false)
+    assert s.decide(toggle("b", true), Who { client: "one" }) == Answer { value: .On(true), reason: .FallbackError }
+}
+
+test "without a source the code's defaults hold, and it is reported" {
+    provide { std.sys.Host, seroni.metrics.Metrics.None, seroni.http.RequestLog.Quiet } {
+        provide { Canned(""), seroni.Health.Unchecked } { provide { Flags.Live([toggle("a", true)]) } { provide { FlagsCheck } {
+            assert (try Flags.refresh()) is .Err(_) && on_for(Who {}, toggle("a", true)) && Flags.age_ms() is .None
+            assert seroni.Health.checks() == [seroni.Check { name: "flags", informational: true }]
+            assert (try seroni.Health.look("flags")) is .Err(e) && e.why == "the feature flags were never read"
+        } } }
+        provide { Source.Nowhere, seroni.Health.Unchecked } { provide { Flags.Live([]) } { provide { FlagsCheck } {
+            Flags.refresh()?
+            assert (try seroni.Health.look("flags")) is .Ok(_)
+        } } }
+    }
+    provide { Flags.Pinned([("a", .On(true)), ("b", .Word("x"))]) } {
+        assert on_for(Who {}, toggle("a", false)) && !on_for(Who {}, toggle("b", false)) && chosen_for(Who {}, choice("b", ["x", "y"], "y")) == "x"
+    }
+}
+
+test "tracing-capture keeps every part of the clients it is on for" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.metrics.Metrics.None, seroni.http.RequestLog.Quiet, seroni.trace.Outbound.Memory(10) } {
+        provide { Canned("{\"flags\":[{\"key\":\"tracing-capture\",\"clientOverrides\":{\"clt_1\":{\"value\":true}}}]}") } { provide { Flags.Live(all_of([])) } { provide { Capturing } {
+            Flags.refresh()?
+            for record in [true, false] {
+                provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 0.0, record }) } {
+                    for client in ["clt_1", "clt_2"] {
+                        let cx = seroni.Context { client: client.clone(), correlation: "c", trace: .Some(seroni.trace.Spans.root(.Server, client, .New)) }
+                        seroni.trace.describe(mut cx)
+                        let said = cx.trace is .Some(t) && t.sampled
+                        assert said == (record && client == "clt_1")
+                        seroni.trace.Spans.end(cx.trace)
+                    }
+                }
+            }
+            assert [s.name.clone() for s in seroni.trace.Outbound.take(9)] == ["clt_1"]
+        } } }
+    }
+}

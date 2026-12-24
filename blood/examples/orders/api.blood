@@ -44,7 +44,8 @@ pub fn routes() -> Vec<seroni.http.Route> {
             .takes(seroni.http.model<NewOrder>()).answers(201, seroni.http.model<OrderView>())
             .rate(seroni.http.Limit { name: "place-order", policy: seroni.http.per_minute(300).with_burst(50), by: .Client }).once(),
         order.post("addPhoto", "/photo", .Permission(PLACE)).describe("Get a link to upload the parcel's photo")
-            .takes(seroni.http.model<NewPhoto>()).answers(201, seroni.http.model<UploadView>()),
+            .takes(seroni.http.model<NewPhoto>()).answers(201, seroni.http.model<UploadView>())
+            .error(409, "PHOTOS_OFF", "photos of parcels are switched off for this client"),
         seroni.http.get("photo", "/orders/{id}/photo", .Permission(READ)),
         order.post("courierLink", "/courier-link", .Permission(PLACE)).describe("Get the address where the courier reports the parcel")
             .answers(201, seroni.http.model<CourierView>()),
@@ -59,7 +60,7 @@ priv fn view_of(o: Order) -> OrderView {
 }
 
 pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, webhooks: seroni.workflow.Webhooks, chasing: seroni.workflow.Workflows): seroni.http.Api needs {
-    seroni.pages.Frame, seroni.objectstore.Objects, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
+    seroni.flags.Flags, seroni.pages.Frame, seroni.objectstore.Objects, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
     seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> { routes() }
@@ -85,6 +86,7 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, w
             // The caller may see the order: only then a link is signed. It is short, because whoever has it can use it.
             "addPhoto" => {
                 let o = one(mut lease.conn, call.param("id")?, cx)?
+                if !seroni.flags.on(cx, photos_wanted()) { fail seroni.business_rule("PHOTOS_OFF", "photos of parcels are switched off for this client") }
                 let body: NewPhoto = call.json()?
                 let link = seroni.objectstore.Objects.write_url(photo_key(o), seroni.objectstore.Upload { size: body.size.to_u64(), content_type: body.contentType.clone(), seconds: 300 }) catch { e => fail e.error() }
                 http.Response.json(201, UploadView { method: link.method.clone(), url: link.url.clone(), contentType: body.contentType.clone(), expiresAt: std.time.format_rfc3339(link.until) })

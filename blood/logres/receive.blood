@@ -126,7 +126,7 @@ pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.b
     let client = match d.client { .Some(c) => c.code.clone(), .None => "_platform" }
     let cx = context_of(r, client, d.job, cause ?? "", correlation)?
     cx.trace = seroni.trace.Spans.start(around, .Consumer, "dispatch ${if endpoint.is_empty() { "" } else { "$endpoint " }}${d.pattern}")
-    seroni.trace.describe(cx)
+    seroni.trace.describe(mut cx)
     seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.dispatch.job_id", d.job), seroni.trace.text("fw.dispatch.event_type", d.event_type)])
     let outcome = try { Handlers.receive(cx, d)? } catch {
         seroni.Error { kind, code, message, details, cause } => {

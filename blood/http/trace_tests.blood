@@ -39,7 +39,7 @@ priv fn ask(target: str, headers: [str]) -> str
 
 test "a request is one span, kept for the callers that may ask" {
     provide { std.sys.Host, seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.http.KeptAnswers.Nowhere, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), seroni.metrics.Metrics.None, Known, Asked } {
-        provide { seroni.trace.Outbound.Memory(100) } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 0.0 }) } {
+        provide { seroni.trace.Outbound.Memory(100), seroni.trace.Capture.Off } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 0.0 }) } {
             let from = "traceparent: 00-$T-00f067aa0ba902b7-01"
             assert ask("GET /orders/1", []) == "204 not"
             // Anyone may say that a trace is kept: that alone keeps nothing. A service that is known may.
@@ -52,14 +52,14 @@ test "a request is one span, kept for the callers that may ask" {
             assert ask("GET /bad?key=canary", ["X-Trace-Keep: 1"]) == "500 not [GET /bad /bad FAILED answered 500]"
             assert ask("GET /canary", []) == "404 not"
         } }
-        provide { seroni.trace.Outbound.Memory(100) } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0 }) } {
+        provide { seroni.trace.Outbound.Memory(100), seroni.trace.Capture.Off } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0 }) } {
             assert ask("GET /canary", []) == "404 kept [GET <unmatched> <unmatched>]"
         } }
     }
 }
 
 test "a call to another service is a step that carries the trace on" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.metrics.Metrics.None, seroni.trace.Outbound.Memory(100) } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0 }) } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.metrics.Metrics.None, seroni.trace.Outbound.Memory(100), seroni.trace.Capture.Off } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0 }) } {
         let stub = http.ClientStubConfig.empty()
         provide { http.Client.Stub(move stub) } {
             http.ClientStubCtrl.on_get("/invoices/canary", 200, "")

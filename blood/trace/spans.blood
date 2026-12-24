@@ -34,7 +34,14 @@ pub shareable service Spans default Spans.None {
     fn statements() -> bool
     /// The permission that lets a caller have its request kept, with `X-Trace-Keep: 1`.
     fn may_ask() -> Option<str>
+    /// Whether somebody wants to see everything that is done for this client (`Capture`).
+    fn watched(cx: seroni.Context) -> bool
 }
+
+/// The switch that keeps all spans of a client. `seroni.flags.Capturing` answers from the flag
+/// `tracing-capture`; provide `Capture.Off` in a service without flags.
+pub shareable service Capture { fn on(cx: seroni.Context) -> bool }
+pub layer Capture.Off: Capture { fn on(_cx: seroni.Context) -> bool { false } }
 
 /// A span of your own inside `cx`: use the context it gives for the work, and end it with `end_step`.
 ///
@@ -55,8 +62,10 @@ pub fn failed_by(span: Option<seroni.Trace>, e: seroni.Error) needs { Spans } {
     if e.kind == .Internal { Spans.fail(span, e.code, "Internal") } else { Spans.set(span, [text("fw.error.code", e.code)]) }
 }
 
-/// Says who is at work, on a request's or a delivery's span. Ids only, never a name.
-pub fn describe(cx: seroni.Context) needs { Spans } {
+/// Says who is at work, on a request's or a delivery's span. Ids only, never a name. Whoever is watched has the spans
+/// kept, and `cx.trace` then says so to the services that are called.
+pub fn describe(mut cx: seroni.Context) needs { Spans } {
+    if Spans.watched(cx) { cx.trace = Spans.keep(cx.trace, .Capture) }
     let about: Vec<Attr> = [text("fw.client", cx.client), text("fw.correlation_id", cx.correlation)]
     if cx.principal is .Some(p) { about.push(text("fw.principal", p)) }
     if cx.application is .Some(a) { about.push(text("fw.application", a)) }
@@ -77,6 +86,7 @@ pub layer Spans.None: Spans needs { seroni.Ids } {
     fn end(_span: Option<seroni.Trace>) {}
     fn statements() -> bool { false }
     fn may_ask() -> Option<str> { .None }
+    fn watched(_cx: seroni.Context) -> bool { false }
 }
 
 /// A step of its own that is recorded nowhere.
@@ -182,7 +192,7 @@ priv struct State { next: u64 = 1, parts: Vec<Part> = [] }
 priv struct Decided { why: Kept, spans: Vec<Span>, dropped: u64 }
 
 /// Records the spans of this process, and offers those worth keeping to `Outbound`.
-pub layer Spans.Recorded(rules: Rules): Spans needs { Outbound, seroni.metrics.Metrics, seroni.Ids, std.sys.Clock } {
+pub layer Spans.Recorded(rules: Rules): Spans needs { Outbound, Capture, seroni.metrics.Metrics, seroni.Ids, std.sys.Clock } {
     let all: std.sync.Shared<std.sync.Mutex<State>> = std.sync.Shared.new_mutex<State>(State {})
 
     fn root(kind: Kind, name: str, origin: seroni.Origin) -> seroni.Trace {
@@ -286,6 +296,7 @@ pub layer Spans.Recorded(rules: Rules): Spans needs { Outbound, seroni.metrics.M
     }
     fn statements() -> bool { rules.record && rules.statements }
     fn may_ask() -> Option<str> { .Some("${rules.application}:admin:tracing:capture") }
+    fn watched(cx: seroni.Context) -> bool { rules.record && Capture.on(cx) }
 }
 
 priv fn since(from: u64, now: u64) -> i64 { if now > from { (now - from).to_i64() } else { 0 } }

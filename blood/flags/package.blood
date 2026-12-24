@@ -1,0 +1,13 @@
+/// Feature flags: capabilities that are switched on and off, or to one of a few variants, while the service runs.
+Package {
+    name: "seroni.flags"
+    version: "0.1.0"
+    caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni.trace", caps: [.Clock, .Random] }
+        Dep { name: "seroni.metrics", caps: [] }
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
+    ]
+}

@@ -109,7 +109,7 @@ priv fn serve(tools: Toolset, e: Endpoint, call: seroni.http.Call) -> http.Respo
     } }
     cx.correlation = call.correlation.clone()
     cx.trace = .Some(call.trace.clone())
-    seroni.trace.describe(cx)
+    seroni.trace.describe(mut cx)
     let limits = seroni.http.check_limit(e.limit, seroni.http.limit_key(e.limit.by, call.head, .Some(cx.clone())), .Default)?
     if !cx.may(tools.door()) { count("-", "refused"); fail insufficient(e, tools.door()) }
     let ask = Ask { cx, call: call.clone() }

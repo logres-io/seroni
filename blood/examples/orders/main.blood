@@ -113,6 +113,8 @@ priv fn start(args: [str]) -> u8 needs {
     if live.warning is .Some(w) { seroni.http.RequestLog.line("warning $w") }
     let site = seroni.pages.Site { gateway: live.gateway, styles: [seroni.kit.STYLE] }
     for p in site.problems() { problems.push(p.clone()) }
+    let flags = seroni.flags.all_of([photos_wanted()])
+    for p in seroni.flags.problems(flags) { problems.push(p.clone()) }
     if !problems.is_empty() { fail not_started(std.text.join(problems, "\n  ")) }
     let .Ok(tools) = move checked else { fail not_started("the tools are wrong") }
     let .Ok(endpoint) = move agents else { fail not_started("the MCP settings are wrong") }
@@ -151,7 +153,10 @@ priv fn start(args: [str]) -> u8 needs {
     defer sql.pg.Pool.close(move pool)
     migrate_all(pool)?
 
-    provide { seroni.metrics.Metrics.Memory(families(), metrics_set.max_series), seroni.trace.Outbound.Memory(tracing.room), seroni.trace.Spans.Recorded(tracing.rules) } {
+    provide { seroni.metrics.Metrics.Memory(families(), metrics_set.max_series), seroni.trace.Outbound.Memory(tracing.room), seroni.flags.database.Source(pool), seroni.flags.Flags.Live(flags), seroni.flags.Capturing, seroni.trace.Spans.Recorded(tracing.rules) } {
+    // Without them the service runs, with the flags as the code has them.
+    seroni.flags.database.sync(pool, flags) catch { e => seroni.http.RequestLog.line("warning the feature flags were not declared: ${e.why}") }
+    seroni.flags.Flags.refresh() catch { e => seroni.http.RequestLog.line("warning the feature flags were not read: ${e.why}") }
     provide { http.DnsLookup, seroni.workflow.Steps(chasing), Chasing, seroni.logres.workflows.Logged, seroni.mail.senders.Smtp(mail_set.server), seroni.mail.senders.Mail(mail_set.way, [CONFIRMATION]), seroni.http.CrossOrigin.Allow(cors), seroni.http.Limiters.Memory(100000) } {
         provide { http.ClientFetch(client) } {
             provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), seroni.auth.database.FieldReplay(pool), seroni.auth.FieldPermissions.ByMode(field_grants()), Parcels(pool), Jobs(pool), seroni.locks.database.Store(pool), seroni.logres.JobQueue.Memory(100) } {
@@ -160,7 +165,7 @@ priv fn start(args: [str]) -> u8 needs {
                     provide { seroni.objectstore.Objects.Memory(photo_links), Around, OrdersApi(pool, issuer.clone(), site, webhooks, chasing), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
                         provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.kit.WithKit, seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.mcp.WithTools(tools, endpoint) } {
-                            provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)) } {
+                            provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.flags.FlagsCheck, seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)) } {
                             // The platform is not needed to serve: a sync that fails is only said.
                             if on_boot && seroni.logres.sync(issuer, told, "orders", reach, false, .Some(topics.clone())) != 0 {
                                 seroni.http.RequestLog.line("warning the definitions were not all sent at start-up; the service continues")
@@ -174,10 +179,12 @@ priv fn start(args: [str]) -> u8 needs {
                             scope {
                                 let sending = fork { seroni.trace.export.keep_sending(tracing.target, stop) }
                                 let cleaner = fork { seroni.objectstore.keep_cleaning(cleaning, stop) }
+                                let flagging = fork { seroni.flags.keep_fresh(FLAGS_EVERY_MS, stop) }
                                 ended = try seroni.logres.workflows.serve(seroni.http.Listen { port, workers, public, health: seroni.http.settings.health_of(values) }, times, chasing, pool, repairs)
                                 stop.notify_all()
                                 std.tasks.Task.join_ok(move sending)
                                 std.tasks.Task.join_ok(move cleaner)
+                                std.tasks.Task.join_ok(move flagging)
                             }
                             std.sync.WaitFlag.close(move stop)
                             if ended is .Err(e) { fail not_started(std.text.join(e.problems, "\n  ")) }
@@ -192,12 +199,20 @@ priv fn start(args: [str]) -> u8 needs {
     0
 }
 
+/// Whether a client's couriers take photos of its parcels. Pages and apps may know.
+pub fn photos_wanted() -> seroni.flags.Flag {
+    seroni.flags.toggle("orders.parcel-photos", true).about("Photos of parcels can be added to orders.").for_clients_to_manage().expose()
+}
+/// A change by an operator holds within this time.
+priv const FLAGS_EVERY_MS: i64 = 5000
+
 /// What the service measures: Seroni's own, and orders by how many pieces they are for.
 priv fn families() -> Vec<seroni.metrics.Family> {
     let all = seroni.http.metrics()
     for f in seroni.data.metrics() { all.push(f.clone()) }
     for f in seroni.mail.metrics() { all.push(f.clone()) }
     for f in seroni.trace.metrics() { all.push(f.clone()) }
+    for f in seroni.flags.metrics() { all.push(f.clone()) }
     for f in seroni.workflow.metrics() { all.push(f.clone()) }
     for f in seroni.mcp.metrics() { all.push(f.clone()) }
     all.push(seroni.metrics.counter("orders_pieces_total", "Pieces ordered.", []))
@@ -234,6 +249,7 @@ priv fn migrate_all(pool: sql.pg.Pool) needs {
     for m in seroni.auth.database.migrations() { all.push(m.clone()) }
     for m in seroni.auth.database.field_replay_migrations() { all.push(m.clone()) }
     for m in seroni.locks.database.migrations() { all.push(m.clone()) }
+    for m in seroni.flags.database.migrations() { all.push(m.clone()) }
     for m in seroni.logres.migrations() { all.push(m.clone()) }
     for m in seroni.idempotency.database.migrations() { all.push(m.clone()) }
     for m in seroni.workflow.migrations() { all.push(m.clone()) }

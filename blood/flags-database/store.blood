@@ -1,0 +1,106 @@
+/// Feature flags in PostgreSQL (flags contract section 6): the tables of Go, Java and TypeScript, so that what one of them
+/// changes holds here too.
+namespace seroni.flags.database
+
+/// The tables, under the module name that every language records.
+pub fn migrations() -> Vec<seroni.data.Migration> {
+    [seroni.data.Migration { module: "flags", file: "V0001__create_feature_flags.sql", sql: r"-- Feature flags: code-declared metadata + runtime kill switch, global default and targeting rules.
+-- Shared byte-for-byte between framework-flags-database (Java) and go/flags/flagsdb (Go).
+CREATE TABLE fw_feature_flags (
+    flag_key         TEXT        PRIMARY KEY,
+    value_type       TEXT        NOT NULL CHECK (value_type IN ('BOOL', 'ENUM')),
+    allowed_values   JSONB       NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(allowed_values) = 'array'),
+    code_default     JSONB       NOT NULL,
+    description      TEXT        NOT NULL DEFAULT '',
+    lifecycle        TEXT        NOT NULL DEFAULT 'RELEASE' CHECK (lifecycle IN ('RELEASE', 'EXPERIMENT', 'KILL_SWITCH', 'PERMANENT')),
+    governance       TEXT        NOT NULL DEFAULT 'OPERATORS_ONLY' CHECK (governance IN ('OPERATORS_ONLY', 'CLIENT_MANAGED')),
+    expose_to_client BOOLEAN     NOT NULL DEFAULT FALSE,
+    review_after     DATE,
+    in_code          BOOLEAN     NOT NULL DEFAULT TRUE,
+    killed           BOOLEAN     NOT NULL DEFAULT FALSE,
+    default_override JSONB,
+    rules            JSONB       NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(rules) = 'array'),
+    salt             TEXT        NOT NULL,
+    version          BIGINT      NOT NULL DEFAULT 1,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE fw_feature_flag_overrides (
+    flag_key   TEXT        NOT NULL REFERENCES fw_feature_flags(flag_key) ON DELETE CASCADE,
+    client_id  TEXT        NOT NULL,
+    value      JSONB,
+    sub_rules  JSONB       NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(sub_rules) = 'array'),
+    locked     BOOLEAN     NOT NULL DEFAULT FALSE,
+    version    BIGINT      NOT NULL DEFAULT 1,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (flag_key, client_id)
+);
+
+CREATE TABLE fw_feature_flag_revisions (
+    singleton  SMALLINT    PRIMARY KEY CHECK (singleton = 1),
+    revision   BIGINT      NOT NULL DEFAULT 1,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO fw_feature_flag_revisions (singleton, revision, updated_at)
+VALUES (1, 1, NOW())
+ON CONFLICT (singleton) DO NOTHING;
+" }]
+}
+
+/// Writes what the code declares, and leaves alone what operators changed. A flag that the code no longer has stays, marked
+/// as such. Run it at every start, after the migrations. It is one statement, so it is done as a whole or not at all.
+pub fn sync(pool: sql.pg.Pool, flags: Vec<seroni.flags.Flag>) needs {
+    seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.flags.Unavailable } {
+    let told: Vec<Told> = []
+    for f in flags {
+        told.push(Told {
+            key: f.key.clone(), kind: if f.choices.is_empty() { "BOOL" } else { "ENUM" }, choices: f.choices.clone(),
+            code: match f.default { .On(b) => std.json.encode(b), .Word(w) => std.json.encode(w) }, description: f.description.clone(), lifecycle: f.lifecycle.text(),
+            governance: if f.client_managed { "CLIENT_MANAGED" } else { "OPERATORS_ONLY" }, exposed: f.exposed, review: f.review_after.clone(),
+        })
+    }
+    let _ = run(pool, seroni.data.Statement.new(r"WITH told AS (
+    SELECT * FROM jsonb_to_recordset($1::jsonb) AS t(key text, kind text, choices jsonb, code text, description text, lifecycle text, governance text, exposed boolean, review text)
+), written AS (
+    INSERT INTO fw_feature_flags AS f (flag_key, value_type, allowed_values, code_default, description, lifecycle, governance, expose_to_client, review_after, in_code, salt, updated_at)
+    SELECT key, kind, choices, code::jsonb, description, lifecycle, governance, exposed, NULLIF(review, '')::date, TRUE, key, now() FROM told ORDER BY key
+    ON CONFLICT (flag_key) DO UPDATE SET
+        value_type = EXCLUDED.value_type, allowed_values = EXCLUDED.allowed_values, code_default = EXCLUDED.code_default,
+        description = EXCLUDED.description, lifecycle = EXCLUDED.lifecycle, governance = EXCLUDED.governance,
+        expose_to_client = EXCLUDED.expose_to_client, review_after = EXCLUDED.review_after, in_code = TRUE, updated_at = EXCLUDED.updated_at
+), gone AS (
+    UPDATE fw_feature_flags SET in_code = FALSE, updated_at = now() WHERE in_code AND flag_key NOT IN (SELECT key FROM told)
+), revised AS (
+    INSERT INTO fw_feature_flag_revisions AS r (singleton, revision, updated_at) VALUES (1, 1, now())
+    ON CONFLICT (singleton) DO UPDATE SET revision = r.revision + 1, updated_at = EXCLUDED.updated_at
+    RETURNING revision
+)
+SELECT pg_notify('fw_flags_changed', revision::text) FROM revised").bind(std.json.encode(told)))?
+}
+@derive(std.Json)
+priv struct Told { key: str, kind: str, choices: Vec<str>, code: str, description: str, lifecycle: str, governance: str, exposed: bool, review: str }
+
+/// Reads the snapshot in one statement, so that it is of one moment, and only when its revision is another one.
+pub layer Source(pool: sql.pg.Pool): seroni.flags.Source needs {
+    seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn load(revision: str) -> Option<seroni.flags.Snapshot> fails { seroni.flags.Unavailable } {
+        let rows = run(pool, seroni.data.Statement.new(r"SELECT jsonb_build_object('revision', n.revision, 'flags', (
+    SELECT jsonb_agg(jsonb_build_object('key', f.flag_key, 'killed', f.killed, 'defaultValue', f.default_override, 'rules', f.rules, 'salt', f.salt, 'clientOverrides', (
+        SELECT jsonb_object_agg(o.client_id, jsonb_build_object('value', o.value, 'subRules', o.sub_rules)) FROM fw_feature_flag_overrides o WHERE o.flag_key = f.flag_key
+    ))) FROM fw_feature_flags f
+))
+FROM (SELECT COALESCE((SELECT revision FROM fw_feature_flag_revisions WHERE singleton = 1), 1)::text AS revision) n WHERE n.revision <> $1").bind(revision))?
+        if rows.is_empty() { return .None }
+        .Some(seroni.flags.Snapshot.parse(rows[0].text(0) catch { e => fail down("$e") }) catch { _ => fail down("a stored rule is not one that this version can read") })
+    }
+    fn driver() -> str { "database" }
+}
+
+priv fn down(why: str) -> seroni.flags.Unavailable { seroni.flags.Unavailable { why: why.clone() } }
+priv fn run(pool: sql.pg.Pool, s: seroni.data.Statement) -> Vec<seroni.data.Row>
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.flags.Unavailable } {
+    seroni.data.ask(pool, s) catch { e => fail down(e.why) }
+}
