@@ -172,6 +172,13 @@ export interface RequestParts {
   readonly abort: RequestAbort;
 }
 
+const ABORT = Symbol("abort");
+
+/** One getter for every request: a function of its own would give each a hidden class of its own, which is slow and holds memory. */
+function signalOf(this: Request): AbortSignal {
+  return (this as unknown as { readonly [ABORT]: RequestAbort })[ABORT].signal;
+}
+
 /** The request and its raw target, or undefined when the target or the Host header is no URL. */
 export function webRequest(p: RequestParts): { readonly request: Request; readonly rawTarget: string } | undefined {
   let url: string;
@@ -201,7 +208,8 @@ export function webRequest(p: RequestParts): { readonly request: Request; readon
   }
   // `Request` writes "get" as "GET", where a method is case sensitive
   const renamed = request.method !== p.method;
-  Object.defineProperty(request, "signal", { get: () => p.abort.signal, configurable: true });
+  Object.defineProperty(request, ABORT, { value: p.abort, configurable: true });
+  Object.defineProperty(request, "signal", { get: signalOf, configurable: true });
   if (renamed) Object.defineProperty(request, "method", { value: p.method, configurable: true });
   return { request, rawTarget };
 }
@@ -240,7 +248,7 @@ export interface Sink {
   /** Called at once when the client goes away. */
   onGone(listener: () => void): void;
   /** See `leftTooMuch`. */
-  leftTooMuch(): Promise<boolean>;
+  leftTooMuch(): boolean | Promise<boolean>;
 }
 
 /**
@@ -262,8 +270,12 @@ export async function sendResponse(method: string, res: Response, draining: bool
   if (cookies) for (const c of res.headers.getSetCookie()) headers.push(["set-cookie", c]);
   const status = res.status;
   const head: Head = { status, headers, close };
-  // asked when the answer begins, as Go does
-  const headOf = async (): Promise<Head> => (!close && (await sink.leftTooMuch()) ? { ...head, close: true } : head);
+  // asked when the answer begins, as Go does; a request without a body, as most are, has nothing to wait for
+  const headOf = (): Head | Promise<Head> => {
+    if (close) return head;
+    const left = sink.leftTooMuch();
+    return left === false ? head : Promise.resolve(left).then((tooMuch) => (tooMuch ? { ...head, close: true } : head));
+  };
 
   const bodiless = method === "HEAD" || status === 204 || status === 304;
   if (bodiless || res.body === null) {
@@ -273,7 +285,8 @@ export async function sendResponse(method: string, res: Response, draining: bool
   }
   const fast = res.bodyUsed ? undefined : (res as unknown as Record<symbol, unknown>)[FAST_TEXT_BODY];
   if (typeof fast === "string") {
-    await sink.whole(await headOf(), fast, undefined);
+    const now = headOf();
+    await sink.whole(now instanceof Promise ? await now : now, fast, undefined);
     return;
   }
 

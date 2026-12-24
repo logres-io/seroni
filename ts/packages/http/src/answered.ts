@@ -23,8 +23,10 @@ export function isWatched(res: Response): boolean {
  * Calls `done` once, when the body of `res` was handed to the server to its end, failed, or lost its client
  * (it was cancelled, or `signal` aborted). It is called at once for an answer without a body or with one the
  * framework made whole (`json`, `text`, `problem`). Send the response it returns.
+ *
+ * A request's signal is made when it is first read, so give it as a function: only a body that is watched needs it.
  */
-export function whenAnswered(res: Response, signal: AbortSignal | undefined, done: Listener): Response {
+export function whenAnswered(res: Response, abort: AbortSignal | (() => AbortSignal) | undefined, done: Listener): Response {
   const present = (res as { readonly [LISTENERS]?: Listener[] })[LISTENERS];
   if (present !== undefined) {
     present.push(done);
@@ -34,6 +36,7 @@ export function whenAnswered(res: Response, signal: AbortSignal | undefined, don
     done(undefined);
     return res;
   }
+  const signal = typeof abort === "function" ? abort() : abort;
   const listeners: Listener[] = [done];
   const finish = (failure?: BodyFailure): void => {
     signal?.removeEventListener("abort", gone);

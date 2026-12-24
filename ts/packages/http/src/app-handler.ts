@@ -54,6 +54,7 @@ import {
   type AppHandler,
   type ConnInfo,
   type ContextResolver,
+  type HandlerContext,
   type HttpBodyInit,
   type HttpHeadersInit,
   type HttpMethod,
@@ -133,6 +134,8 @@ function clientGone(request: Request, failure: unknown): boolean {
 
 /** What the access log records for a request the client abandoned. */
 const STATUS_CLIENT_GONE = 499;
+
+const PENDING = CorrelationId.of("pending");
 
 const ALL_METHODS: ReadonlySet<string> = new Set(HTTP_METHODS);
 
@@ -355,7 +358,8 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
       }
 
       // Without a schema the query is decoded when it is read: a handler that does not read it ignores a malformed one.
-      let validatedQuery: unknown;
+      // Without a query there is nothing to refuse, and a plain property is much cheaper than a getter for each request.
+      let validatedQuery: unknown = routeDef.query === undefined && s.rawQuery === "" ? {} : undefined;
       if (routeDef.query) {
         const raw = parseQuery(s.rawQuery);
         if (!raw.ok) return problem(raw.error);
@@ -386,20 +390,20 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
         validatedBody = decoded.value;
       }
 
-      const out = await routeDef.handler(s.request, {
+      const c: { -readonly [K in keyof HandlerContext<unknown, unknown, unknown>]: HandlerContext<unknown, unknown, unknown>[K] } = {
         params: validatedParams,
-        get query() {
-          return readQuery();
-        },
+        query: validatedQuery,
         body: validatedBody,
         rawQuery: s.rawQuery,
         maxBodyBytes: limit,
         drainSignal: drainController.signal,
         correlation: s.correlationId,
-        ...(s.traceParent !== undefined ? { traceParent: s.traceParent } : {}),
-        ...(s.remoteAddress !== undefined ? { remote: s.remoteAddress } : {}),
         ctx: s.context,
-      });
+      };
+      if (s.traceParent !== undefined) c.traceParent = s.traceParent;
+      if (s.remoteAddress !== undefined) c.remote = s.remoteAddress;
+      if (validatedQuery === undefined) Object.defineProperty(c, "query", { get: readQuery, enumerable: true, configurable: true });
+      const out = await routeDef.handler(s.request, c);
 
       return !isResultResponse(out) ? out : out.ok ? out.value : answerFailure(logger, s, out.error);
     };
@@ -448,7 +452,7 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
     const res = await next(state);
     const status = res.status;
     const failure = failureOf(res);
-    return whenAnswered(res, state.request.signal, (broken) => {
+    return whenAnswered(res, () => state.request.signal, (broken) => {
       const tookMs = clock.monotonicMs() - startMs;
       reqCounter.labels(state.method, state.matchedRoute, String(status)).inc();
       reqDuration.labels(state.method, state.matchedRoute).recordMs(tookMs);
@@ -524,26 +528,21 @@ export function compileApp(opts: CompileAppOptions): Result<CompiledHttpApp, Sta
       return outside;
     }
 
-    let limit = maxBodyBytes;
-    const limited = limitUndeclaredBody(request, () => limit);
+    // asked when the body is read, by which time the route's own limit is in force
+    const limited = limitUndeclaredBody(request, () => state.maxBodyBytes ?? maxBodyBytes);
     bindDrain(limited, drainController.signal);
     const state: HttpRequestState = {
       request: limited,
       method: method as HttpMethod,
       rawPath,
       rawQuery,
-      ...(info.remoteAddress !== undefined ? { remoteAddress: info.remoteAddress } : {}),
       drainSignal: drainController.signal,
-      correlationId: CorrelationId.of("pending"),
+      correlationId: PENDING,
       matchedRoute: "<unmatched>",
       params: {},
-      get maxBodyBytes() {
-        return limit;
-      },
-      set maxBodyBytes(n) {
-        limit = n;
-      },
+      maxBodyBytes,
     };
+    if (info.remoteAddress !== undefined) (state as { remoteAddress?: string }).remoteAddress = info.remoteAddress;
     return pipeline(state);
   };
 

@@ -162,6 +162,21 @@ describe("whenAnswered", () => {
     ac.abort();
     assert.equal(calls, 1);
   });
+
+  // A request's signal is made when it is first read, which costs more than the rest of a small answer.
+  it("asks for the signal only when it has a body to watch", async () => {
+    const ac = new AbortController();
+    let asked = 0;
+    let calls = 0;
+    const signal = (): AbortSignal => (asked++, ac.signal);
+    whenAnswered(json(200, {}), signal, () => void calls++);
+    whenAnswered(new Response(null), signal, () => void calls++);
+    assert.deepEqual([asked, calls], [0, 2]);
+    whenAnswered(new Response(fed().body), signal, () => void calls++);
+    assert.deepEqual([asked, calls], [1, 2]);
+    ac.abort();
+    assert.equal(calls, 3);
+  });
 });
 
 describe("route options", () => {

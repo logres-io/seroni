@@ -194,8 +194,8 @@ class UwsExchange implements Sink {
     return body.stream;
   }
 
-  leftTooMuch(): Promise<boolean> {
-    return this.#over ? Promise.resolve(false) : leftTooMuch(this.#body, this.#uploadLength);
+  leftTooMuch(): boolean | Promise<boolean> {
+    return this.#over || this.#body === undefined ? false : leftTooMuch(this.#body, this.#uploadLength);
   }
 
   onGone(listener: () => void): void {

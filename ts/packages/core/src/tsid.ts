@@ -23,13 +23,14 @@ const NODE_MASK = 0x3ffn;
  * Encodes an unsigned 64-bit value into its 13-character Crockford Base32 TSID string.
  */
 export function encodeTsid(value: bigint): string {
-  let v = value & UINT64_MASK;
-  const chars = new Array<string>(TSID_LENGTH);
-  for (let i = TSID_LENGTH - 1; i >= 0; i--) {
-    chars[i] = TSID_ALPHABET[Number(v & 0x1fn)] ?? "0";
-    v >>= 5n;
-  }
-  return chars.join("");
+  const v = value & UINT64_MASK;
+  return TSID_ALPHABET.charAt(Number(v >> 60n)) + sixDigits(Number((v >> 30n) & 0x3fffffffn)) + sixDigits(Number(v & 0x3fffffffn));
+}
+
+/** 30 bits: a bigint operation for each digit would cost several times as much. */
+function sixDigits(n: number): string {
+  const at = (shift: number): string => TSID_ALPHABET.charAt((n >>> shift) & 31);
+  return at(25) + at(20) + at(15) + at(10) + at(5) + at(0);
 }
 
 /**

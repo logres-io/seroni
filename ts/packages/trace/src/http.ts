@@ -82,7 +82,7 @@ export function traceMiddleware(
       const tp = formatTraceparent(rootSpan.context());
       const out = withHeaders(response, (h) => h.set(HEADER_TRACEPARENT, tp));
       // the span lasts as long as the answer: a stream's ends with the stream
-      return whenAnswered(out, state.request.signal, (failure) => {
+      return whenAnswered(out, () => state.request.signal, (failure) => {
         if (failure !== undefined && !state.request.signal.aborted) {
           rootSpan.failWithType("the handler failed", typeOf(failure.error));
         }
