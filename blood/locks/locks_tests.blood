@@ -19,3 +19,14 @@ test "a bad key or lease is refused" {
     assert seroni.locks.refusal("svc:a", 99) is .Some(_)
     assert seroni.locks.refusal("svc:a", 86400001) is .Some(_)
 }
+
+test "a funnel lets in as many as it has slots" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { seroni.locks.Locks.Memory } {
+        assert seroni.locks.check_funnel()? == []
+        let got = std.tasks.run_workers<bool>(50, |_k: u64| -> bool { (seroni.locks.take_slot("svc:many", 7, 60000) catch { _ => .None }) is .Some(_) })
+        assert [g for g in got if g].len() == 7
+        let long = "svc:${"a".repeat(193)}"
+        assert seroni.locks.take_slot(long, 10, 60000)? is .Some(_) && (try seroni.locks.take_slot(long, 11, 60000)) is .Err(_) && seroni.locks.take_slot("client:acme:x", 100, 60000)? is .Some(_)
+        for n in [0i64, 101] { assert (try seroni.locks.take_slot("svc:a", n, 60000)) is .Err(_) }
+    } }
+}

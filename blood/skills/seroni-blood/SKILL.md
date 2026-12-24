@@ -58,6 +58,11 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
 - For a route that only field workers use, call `seroni.auth.field_worker(call)?`. Before something that cannot be
   undone, call `seroni.logres.require_live_field(issuer, call)?`, which asks the platform whether the device still counts.
 
+- Slow work that a person starts (an export, a report) gets `WithAtOnce`, with `most` below `http.workers`, or it takes every worker.
+- Call another service with `send_out`, with a time-out, and provide `Circuits.Memory`. Handle its failure: `catch { e => fail e.refused() }` when the
+  request cannot do without it. Never call it while you hold a database connection.
+- "At most N at once, over all instances" is `seroni.locks.take_slot`, not a counter in a table.
+
 ## Events and jobs from the platform
 
 - Wrap the work of an event in `seroni.logres.run_once`: the platform may send it more than once.

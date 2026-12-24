@@ -1,0 +1,271 @@
+/// Circuit breakers for calls to other services (resilience contract, section 1): when a service keeps failing, `send_out`
+/// refuses at once for a while instead of waiting for it, and then tries it with one call.
+namespace seroni.http
+
+/// When to stop calling a service. Times are in milliseconds.
+@derive(Eq, Show)
+pub struct CircuitPolicy {
+    /// The percentage of failed calls that opens the breaker.
+    pub failure_rate: i64 = 50,
+    /// It never opens on fewer calls than this.
+    pub least_calls: i64 = 10,
+    /// How many of the last calls count.
+    pub window: i64 = 50,
+    /// Older calls do not count.
+    pub window_ms: i64 = 60000,
+    /// The first pause. It doubles each time the service fails again, up to the longest.
+    pub open_ms: i64 = 10000,
+    pub longest_open_ms: i64 = 120000,
+    /// How many calls at once try a service after a pause.
+    pub probes: i64 = 1,
+    /// How many of them must succeed in a row.
+    pub to_close: i64 = 3,
+    pub failures: Vec<i64> = [500, 502, 503, 504],
+}
+
+/// What is wrong with the policy, or an empty text.
+pub fn CircuitPolicy.problem(p: CircuitPolicy) -> str {
+    for (name, value, low, high) in [
+        ("failure_rate", p.failure_rate, 1i64, 100i64), ("least_calls", p.least_calls, 1, 1000), ("window", p.window, p.least_calls, 1000), ("window_ms", p.window_ms, 1000, 3600000),
+        ("open_ms", p.open_ms, 100, 3600000), ("longest_open_ms", p.longest_open_ms, p.open_ms, 3600000), ("probes", p.probes, 1, 100), ("to_close", p.to_close, 1, 100),
+    ] { if value < low || value > high { return "$name must be from $low to $high, not $value" } }
+    for s in p.failures { if s < 500 || s > 599 { return "failures must be statuses from 500 to 599, not $s" } }
+    ""
+}
+
+/// The services with a policy of their own; every other one has the usual one.
+@derive(Eq, Show)
+pub struct CircuitRules { priv usual: CircuitPolicy = CircuitPolicy {}, priv own: Map<str, CircuitPolicy> = Map.new() }
+
+/// The usual policy for every service.
+pub fn CircuitRules.default() -> CircuitRules { CircuitRules {} }
+pub fn CircuitRules.usual(policy: CircuitPolicy) -> CircuitRules fails { seroni.Error } { CircuitRules { usual: checked("every service", policy)? } }
+/// `service` is the name that `send_out` is given.
+pub fn CircuitRules.with(r: CircuitRules, service: str, policy: CircuitPolicy) -> CircuitRules fails { seroni.Error } {
+    let own = r.own.clone()
+    own.insert(service.clone(), checked(service, policy)?)
+    CircuitRules { usual: r.usual.clone(), own: move own }
+}
+priv fn checked(service: str, p: CircuitPolicy) -> CircuitPolicy fails { seroni.Error } {
+    if !p.problem().is_empty() { fail seroni.validation("CIRCUIT_POLICY", "the circuit breaker of $service: ${p.problem()}") }
+    p.clone()
+}
+priv fn CircuitRules.of(r: CircuitRules, service: str) -> CircuitPolicy { r.own.lookup(service) ?? r.usual.clone() }
+
+@derive(Copy, Eq, Show)
+pub enum CircuitState { Closed, Open, HalfOpen }
+
+/// May this call be made? The number says between which changes of the breaker it was asked.
+@derive(Copy, Eq, Show)
+pub enum Leave {
+    Normal(u64),
+    Probe(u64),
+    /// How long to wait. It is not known while others try the service.
+    Refused(Option<i64>),
+}
+@derive(Copy, Eq, Show)
+pub enum CallEnd {
+    Success,
+    Failure,
+    /// It says nothing about the service.
+    Neutral,
+}
+
+/// A call without an answer.
+@derive(Eq)
+pub enum CallError {
+    /// It was not made, because the service has been failing. How long until it is tried again, when that is known.
+    CircuitOpen { service: str, wait_ns: Option<i64> },
+    Failed(http.ClientError),
+}
+impl std.Show for CallError {
+    fn show(x: Self, mut s: str) { match x { .CircuitOpen { service, .. } => s.push("$service: circuit open"), .Failed(e) => s.push("$e") } }
+}
+/// For a route that cannot do without the service: `503` with `Retry-After` when the breaker is open, else a plain `500`.
+pub fn CallError.refused(e: CallError) -> Refused {
+    match e {
+        .CircuitOpen { wait_ns, .. } => unavailable("a service this request needs is unavailable").with_header("Retry-After", "${std.num.max(seconds(wait_ns ?? 0), 1)}")
+        .Failed(_) => Refused.new(500, "INTERNAL", "internal error")
+    }
+}
+
+pub shareable service Circuits default Circuits.Off {
+    fn ask(service: str) -> Leave
+    fn told(service: str, leave: Leave, end: CallEnd)
+    /// How a call ended that was answered with this status.
+    fn meaning(service: str, status: i64) -> CallEnd
+    /// An open breaker stays open until a call finds its pause over.
+    fn state(service: str) -> CircuitState
+    /// Closes it and forgets what it knows: for operators and tests.
+    fn reset(service: str)
+}
+/// Every call is made.
+pub layer Circuits.Off: Circuits {
+    fn ask(_service: str) -> Leave { .Normal(0) }
+    fn told(_service: str, _leave: Leave, _end: CallEnd) {}
+    fn meaning(_service: str, _status: i64) -> CallEnd { .Neutral }
+    fn state(_service: str) -> CircuitState { .Closed }
+    fn reset(_service: str) {}
+}
+/// A breaker for each service, in this process only.
+pub layer Circuits.Memory(rules: CircuitRules): Circuits needs { seroni.metrics.Metrics, RequestLog, std.sys.Clock } {
+    let all: std.sync.Shared<std.sync.Mutex<Map<str, Circuit>>> = std.sync.Shared.new_mutex<Map<str, Circuit>>(Map.new())
+
+    fn ask(service: str) -> Leave {
+        let now = std.sys.Clock.now().to_i64()
+        let leave = std.sync.Shared.with_mutex(all, { mut m => {
+            let c = m.lookup(service) ?? Circuit {}
+            let before = c.state
+            let leave = ask_of(mut c, rules.of(service), now)
+            show_state(service, before, c.state)
+            m.insert(service.clone(), c)
+            leave
+        } })
+        if leave is .Refused(_) { seroni.metrics.Metrics.count("fw_http_client_circuit_rejected_total", [service.clone()], 1) }
+        leave
+    }
+    fn told(service: str, leave: Leave, end: CallEnd) {
+        let now = std.sys.Clock.now().to_i64()
+        let (before, opened, after) = std.sync.Shared.with_mutex(all, { mut m => {
+            let c = m.lookup(service) ?? Circuit {}
+            let before = c.state
+            let opened = tell(mut c, rules.of(service), leave, end, now)
+            let after = c.state
+            show_state(service, before, after)
+            m.insert(service.clone(), c)
+            (before, opened, after)
+        } })
+        if opened is .Some(o) {
+            seroni.metrics.Metrics.count("fw_http_client_circuit_opened_total", [service.clone()], 1)
+            RequestLog.line("warning $service is not called for ${o.ms} ms: ${if o.calls == 0 { "it failed again" } else { "${o.failed} of the last ${o.calls} calls failed" }}")
+        } else if before != after && after == .Closed { RequestLog.line("$service is called again") }
+    }
+    fn meaning(service: str, status: i64) -> CallEnd { meaning_of(rules.of(service), status) }
+    fn state(service: str) -> CircuitState { std.sync.Shared.with_mutex(all, { mut m => (m.lookup(service) ?? Circuit {}).state }) }
+    fn reset(service: str) {
+        std.sync.Shared.with_mutex(all, { mut m => {
+            let c = m.lookup(service) ?? Circuit {}
+            close(mut c)
+            show_state(service, .Open, .Closed)
+            m.insert(service.clone(), c)
+        } })
+    }
+}
+priv fn show_state(service: str, before: CircuitState, after: CircuitState) needs { seroni.metrics.Metrics } {
+    if before == after && after != .Closed { return }
+    seroni.metrics.Metrics.set("fw_http_client_circuit_state", [service.clone()], match after { .Closed => 0.0, .Open => 1.0, .HalfOpen => 2.0 })
+}
+
+priv struct Circuit {
+    state: CircuitState = .Closed,
+    /// Which change of the state this is.
+    change: u64 = 0,
+    open_until: i64 = 0,
+    opens: i64 = 0,
+    probes: i64 = 0,
+    successes: i64 = 0,
+    /// When each of the last calls ended, and whether it failed.
+    window: Vec<(i64, bool)> = [],
+}
+priv struct Opened { calls: i64, failed: i64, ms: i64 }
+
+priv fn turn(mut c: Circuit, to: CircuitState) {
+    c.state = to
+    c.change += 1
+    c.probes = 0
+    c.successes = 0
+}
+priv fn close(mut c: Circuit) {
+    c.opens = 0
+    c.window = []
+    turn(mut c, .Closed)
+}
+priv fn open(mut c: Circuit, p: CircuitPolicy, now: i64) -> i64 {
+    c.opens += 1
+    let ms = p.open_ms
+    let n: i64 = 1
+    while n < c.opens && ms < p.longest_open_ms { ms *= 2; n += 1 }
+    ms = std.num.min(ms, p.longest_open_ms)
+    c.open_until = now + ms * 1000000
+    c.window = []
+    turn(mut c, .Open)
+    ms
+}
+priv fn ask_of(mut c: Circuit, p: CircuitPolicy, now: i64) -> Leave {
+    if c.state == .Open && now >= c.open_until { turn(mut c, .HalfOpen) }
+    match c.state {
+        .Closed => .Normal(c.change)
+        .Open => .Refused(.Some(c.open_until - now))
+        .HalfOpen => {
+            if c.probes >= p.probes { return .Refused(.None) }
+            c.probes += 1
+            .Probe(c.change)
+        }
+    }
+}
+/// Gives what opened it, when it did.
+priv fn tell(mut c: Circuit, p: CircuitPolicy, leave: Leave, end: CallEnd, now: i64) -> Option<Opened> {
+    match leave {
+        .Probe(change) => {
+            // One of before the last change says nothing any more.
+            if change != c.change || c.state != .HalfOpen { return .None }
+            c.probes -= 1
+            if end == .Failure { return .Some(Opened { calls: 0, failed: 0, ms: open(mut c, p, now) }) }
+            if end == .Success {
+                c.successes += 1
+                if c.successes >= p.to_close { close(mut c) }
+            }
+            .None
+        }
+        .Normal(change) => {
+            if change != c.change || c.state != .Closed || end == .Neutral { return .None }
+            let skip = if c.window.len() >= p.window.to_u64() { 1u64 } else { 0u64 }
+            c.window = [c.window[i] for i in skip..c.window.len()]
+            c.window.push((now, end == .Failure))
+            if end != .Failure { return .None }
+            let (calls, failed) = (0i64, 0i64)
+            for (at, bad) in c.window {
+                if at <= now - p.window_ms * 1000000 { continue }
+                calls += 1
+                if bad { failed += 1 }
+            }
+            if calls < p.least_calls || failed * 100 < p.failure_rate * calls { return .None }
+            .Some(Opened { calls, failed, ms: open(mut c, p, now) })
+        }
+        .Refused(_) => .None
+    }
+}
+priv fn meaning_of(p: CircuitPolicy, status: i64) -> CallEnd { if status == 429 { .Neutral } else if p.failures.contains(status) { .Failure } else { .Success } }
+/// How a call ended that has no answer to give.
+priv fn end_of(service: str, e: http.ClientError) -> CallEnd needs { Circuits } {
+    match e {
+        .Request { kind, .. } => match kind {
+            .Connect { .. } | .Dns { .. } | .Tls { .. } | .Timeout { .. } | .Transport { .. } | .BodyRead { .. } => .Failure
+            // It answered.
+            .BadRedirect { .. } | .TooManyRedirects { .. } => .Success
+            // The caller gave up, or asked something that cannot be asked.
+            _ => .Neutral
+        }
+        .Response { status, kind, .. } => match kind {
+            .Status => Circuits.meaning(service, status.to_i64())
+            .Malformed { .. } => .Failure
+            _ => .Success
+        }
+    }
+}
+
+/// Adds a check `http-client:{name}` for each service, which only reports: another copy of this service would find it down too.
+pub layer CircuitsCheck(services: Vec<str>): seroni.Health needs { seroni.Health, Circuits } {
+    fn checks() -> Vec<seroni.Check> {
+        let all = seroni.other_checks()
+        for s in services { all.push(seroni.Check { name: "http-client:$s", informational: true }) }
+        all
+    }
+    fn look(name: str) fails { seroni.Unwell } {
+        for s in services {
+            if name != "http-client:$s" { continue }
+            match Circuits.state(s) { .Closed => return, .Open => fail seroni.Unwell { why: "circuit open" }, .HalfOpen => fail seroni.Unwell { why: "circuit half-open" } }
+        }
+        seroni.other_look(name)?
+    }
+}

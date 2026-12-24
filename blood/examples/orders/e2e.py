@@ -544,6 +544,17 @@ try:
         return subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER", "-inkey", "pub.der", "-in", "said", "-sigfile", "sig"], cwd=work.name, capture_output=True).returncode == 0
     check("and openssl accepts its signature", (signed(unb64(manifest["payloadCanonical"])), signed(unb64(manifest["payloadCanonical"]) + b" ")), (True, False))
     check("nobody exports without a sign-in", raw("GET", "/orders/export").status, 401)
+    # While the orders are locked an export waits for them, and the client's next one is refused at once.
+    with ThreadPoolExecutor(2) as pool:
+        lock = pool.submit(rows, "BEGIN; LOCK TABLE orders IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(2); COMMIT")
+        time.sleep(0.7)
+        first = pool.submit(raw, "GET", "/orders/export", Authorization=other)
+        time.sleep(0.4)
+        second = raw("GET", "/orders/export", Authorization=other)
+        lock.result()
+        check("a client makes one export at a time", (second.status, json.loads(second.text)["error"], second.headers["Retry-After"], first.result().status), (429, "CONCURRENCY_LIMITED", "1", 200))
+    check("and the next one after that", raw("GET", "/orders/export", Authorization=other).status, 200)
+    check("the breaker of the platform is reported", json.loads(raw("GET", "/health/ready").text)["checks"]["http-client:flowcatalyst"]["informational"], True)
 
     # A receipt goes to somebody without an account, as a link in a mail.
     def receipt(order, to, bearer=other): return raw("POST", f"/orders/{order}/receipt", json.dumps({"email": to}), Authorization=bearer, Content_Type="application/json")
@@ -854,6 +865,7 @@ try:
     checks = {"database:main": up, "flowcatalyst": {**up, **info}, "outbox": {**up, **info}, "flags": {**up, **info}, "tracing": {**up, **info}, "background:object-stores-upload-cleanup": {**up, **info}, "background:fw-workflows-repair": {**up, **info}, "background:partitions": {**up, **info}, "background:long-runs-repair": {**up, **info}, "background:metering-refusals": {**up, **info}, "partitions:fw_long_runs": up,
               **{f"partitions:fw_workflow_{t}": up for t in ("runs", "transitions", "resumes", "attributes")}, "partitions:fw_document_links": up}
     check("the service lives", (raw("GET", "/health/live").status, raw("GET", "/health/live").text), (200, '{"status":"UP"}'))
+    checks["http-client:flowcatalyst"] = {"status": "UP", "informational": True}
     check("it is ready, and says of what", until((200, {"status": "UP", "checks": checks})), (200, {"status": "UP", "checks": checks}))
     rows("UPDATE outbox_messages SET created_at = created_at - interval '1 hour' WHERE status = 0")
     for _ in range(80):

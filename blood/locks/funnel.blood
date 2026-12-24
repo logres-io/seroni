@@ -1,0 +1,36 @@
+/// At most so many holders at once, across every copy of a service (resilience contract, section 2a): three exports at a time, or
+/// two calls to a partner that allows two. It limits load. For work that only one may do, take a plain lock.
+namespace seroni.locks
+
+/// The key of slot `n` of the funnel `key`. No other lock may have a name that ends so.
+pub fn slot_key(key: str, n: i64) -> str { "$key:slot:$n" }
+
+/// One of `slots` (1 to 100) places, or `.None` when all are taken. The lease is like any other: refresh it in time and release it.
+/// Everybody must use the same number for a key.
+pub fn take_slot(key: str, slots: i64, ms: i64) -> Option<Lease> needs { Locks, std.sys.Random } fails { Unavailable } {
+    if slots < 1 || slots > 100 { fail Unavailable { why: "a funnel has 1 to 100 slots, not $slots" } }
+    if refusal(slot_key(key, slots - 1), ms) is .Some(why) { fail Unavailable { why } }
+    // From any of them on, so that the holders spread.
+    let from = chance()?.to_i64()
+    for i in 0..slots { if Locks.take(slot_key(key, (from + i) % slots), ms)? is .Some(l) { return .Some(l) } }
+    .None
+}
+
+/// The same, trying for at most `wait_ms`. Those who wait have no order.
+pub fn wait_for_slot(key: str, slots: i64, ms: i64, wait_ms: i64) -> Option<Lease> needs { Locks, std.sys.Random, std.sys.Clock } fails { Unavailable } {
+    let end = std.sys.Clock.now() + std.num.max(wait_ms, 0).to_u64() * 1000000
+    let pause: u64 = 10000000
+    loop {
+        if take_slot(key, slots, ms)? is .Some(l) { return .Some(l) }
+        let now = std.sys.Clock.now()
+        if now >= end { return .None }
+        // Half of it by chance, so that they do not all come at once.
+        let sleep = pause / 2 + chance()? * 1000000 % (pause / 2)
+        std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(sleep, end - now).to_i64() })
+        pause = std.num.min(pause * 2, 250000000)
+    }
+}
+priv fn chance() -> u64 needs { std.sys.Random } fails { Unavailable } {
+    let b = std.sys.Random.bytes(2) catch { _ => fail Unavailable { why: "no system randomness" } }
+    b[0].to_u64() * 256 + b[1].to_u64()
+}

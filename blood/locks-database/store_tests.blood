@@ -22,6 +22,7 @@ test "the database store does what every store does, for many at once too" {
         }
         provide { seroni.locks.database.Store(pool) } {
             assert seroni.locks.check_locks(|ms: i64| { std.sys.Clock.sleep(std.time.millis(ms)) })? == []
+            assert seroni.locks.check_funnel()? == []
             let got = std.tasks.run_workers<bool>(8, |_k: u64| -> bool { (seroni.locks.Locks.take("svc:one", 60000) catch { _ => .None }) is .Some(_) })
             assert [g for g in got if g].len() == 1
         }

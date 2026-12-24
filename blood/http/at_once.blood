@@ -1,0 +1,118 @@
+/// How many requests may run at once (resilience contract, section 2). A handler has a worker of `Listen.workers` to itself, so a
+/// request that waited for its turn would keep a worker busy: nothing waits here, and what is too much is refused at once.
+namespace seroni.http
+
+/// A limit for some routes, which share it.
+pub struct AtOnce {
+    /// In the metrics and the log.
+    pub name: str,
+    pub most: i64,
+    /// The ids of the routes. None means all of the service, except its metrics; health is never limited.
+    pub routes: Vec<str> = [],
+    /// How many of them one caller may have, so that one cannot take them all.
+    pub each: Option<Each> = .None,
+}
+pub struct Each { pub by: KeyBy, pub most: i64 }
+
+/// Keeps to the limits, in this process. Put it after the layers whose routes it names.
+pub layer WithAtOnce(limits: Vec<AtOnce>): Api needs { Api, seroni.metrics.Metrics, RequestLog, std.sys.Clock } {
+    let all: std.sync.Shared<std.sync.Mutex<Map<str, Running>>> = std.sync.Shared.new_mutex<Map<str, Running>>(Map.new())
+
+    fn routes() -> Vec<Route> {
+        let known = unlimited_routes()
+        let ids: Vec<str> = [r.id.clone() for r in known]
+        let wrong = at_once_problems(limits, ids)
+        let out: Vec<Route> = []
+        for r in known {
+            let x = r.clone()
+            for l in limits {
+                if !covers(l, x.id) || x.operation is .None { continue }
+                x = x.error(503, "OVERLOADED", BUSY)
+                if l.each is .Some(_) { x = x.error(429, "CONCURRENCY_LIMITED", TOO_MANY) }
+            }
+            if out.is_empty() { for p in wrong { x.problems.push(p.clone()) } }
+            out.push(x)
+        }
+        out
+    }
+    fn handle(call: Call) -> http.Response fails { seroni.Error, Refused } {
+        let taken: Vec<(str, str)> = []
+        // However it ends.
+        defer { for (name, k) in taken.clone() { give_back(all, name, k) } }
+        for l in limits {
+            if !covers(l, call.route) { continue }
+            let key = match l.each { .Some(e) => bucket_key(limit_key(e.by, call.head, call.context)), .None => "" }
+            let now = std.sys.Clock.now()
+            let (reason, told) = std.sync.Shared.with_mutex(all, { mut m => {
+                let (reason, running, told) = begin(mut m, l, key, now)
+                // Said while nobody else changes it, or the last to say it might not be the last.
+                if reason.is_empty() { seroni.metrics.Metrics.set("fw_http_concurrency_in_flight", [l.name.clone()], running.to_f64()) }
+                (reason, told)
+            } })
+            if reason.is_empty() {
+                taken.push((l.name.clone(), key))
+                continue
+            }
+            seroni.metrics.Metrics.count("fw_http_concurrency_rejected_total", [l.name.clone(), reason.clone()], 1)
+            if told > 0 { RequestLog.line("warning ${l.name} has ${l.most} requests at once: $told refused since the last warning") }
+            fail (if reason == PER_KEY { Refused.new(429, "CONCURRENCY_LIMITED", TOO_MANY) } else { Refused.new(503, "OVERLOADED", BUSY) }).with_header("Retry-After", "1")
+        }
+        unlimited_handle(call)?
+    }
+}
+priv const BUSY: str = "the service is busy, try again shortly"
+priv const TOO_MANY: str = "too many concurrent requests"
+priv const PER_KEY: str = "per_key"
+priv const WARN_EVERY: u64 = 60000000000
+
+priv fn unlimited_routes() -> Vec<Route> needs { Api } { Api.routes() }
+priv fn unlimited_handle(call: Call) -> http.Response needs { Api } fails { seroni.Error, Refused } { Api.handle(call)? }
+priv fn covers(l: AtOnce, route: str) -> bool { if l.routes.is_empty() { route != METRICS } else { l.routes.contains(route) } }
+
+priv fn at_once_problems(limits: Vec<AtOnce>, ids: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let names: Vec<str> = []
+    for l in limits {
+        if !matches("[a-z][a-z0-9_-]{0,62}", l.name) { out.push("the limit ${l.name} must be a lower-case letter, then lower-case letters, digits, _ and -") }
+        if names.contains(l.name) { out.push("there are two limits ${l.name}") }
+        names.push(l.name.clone())
+        if l.most < 1 || l.most > 100000 { out.push("the limit ${l.name} must be from 1 to 100000 requests at once") }
+        if l.each is .Some(e) && (e.most < 1 || e.most > l.most) { out.push("the limit ${l.name} must allow each caller from 1 to ${l.most} requests at once") }
+        if l.each is .Some(e) && e.by is .Address { proxies } && (proxies < 1 || proxies > 10) { out.push("the limit ${l.name}: the number of proxies must be from 1 to 10") }
+        for r in l.routes { if !ids.contains(r) { out.push("the limit ${l.name} is for a route $r, which there is not") } }
+    }
+    out
+}
+
+/// What runs under one limit now.
+priv struct Running { n: i64 = 0, by_key: Map<str, i64> = Map.new(), refused: i64 = 0, warned: Option<u64> = .None }
+
+/// Why not, or an empty text; how many run now; and how many refusals to tell of, when it is time to.
+priv fn begin(mut m: Map<str, Running>, l: AtOnce, key: str, now: u64) -> (str, i64, i64) {
+    let r = m.lookup(l.name) ?? Running {}
+    let own = r.by_key.lookup(key) ?? 0
+    let reason = ""
+    if l.each is .Some(e) && own >= e.most { reason = PER_KEY } else if r.n >= l.most { reason = "queue_full" }
+    let told: i64 = 0
+    if reason.is_empty() {
+        r.n += 1
+        if l.each is .Some(_) { r.by_key.insert(key.clone(), own + 1) }
+    } else {
+        r.refused += 1
+        let due = match r.warned { .Some(at) => now - at >= WARN_EVERY, .None => true }
+        if due { told = r.refused; r.refused = 0; r.warned = .Some(now) }
+    }
+    let n = r.n
+    m.insert(l.name.clone(), r)
+    (reason, n, told)
+}
+priv fn give_back(all: std.sync.Shared<std.sync.Mutex<Map<str, Running>>>, name: str, key: str) needs { seroni.metrics.Metrics } {
+    std.sync.Shared.with_mutex(all, { mut m => {
+        let r = m.lookup(name) ?? Running { n: 1 }
+        r.n -= 1
+        // A caller is known only while it has something.
+        if r.by_key.lookup(key) is .Some(own) { if own > 1 { r.by_key.insert(key.clone(), own - 1) } else { let _ = r.by_key.remove(key) } }
+        seroni.metrics.Metrics.set("fw_http_concurrency_in_flight", [name.clone()], r.n.to_f64())
+        m.insert(name.clone(), r)
+    } })
+}

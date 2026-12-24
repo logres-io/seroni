@@ -1,0 +1,177 @@
+/// Circuit breakers and the limit of requests at once.
+namespace seroni.http
+
+priv fn number(c: std.json.Cursor, name: str, usual: i64) -> i64 fails { std.json.Bad } { c.opt_i64(name)? ?? usual }
+priv fn policy_of(c: std.json.Cursor) -> CircuitPolicy fails { std.json.Bad } {
+    let d = CircuitPolicy {}
+    CircuitPolicy {
+        failure_rate: number(c, "failureRateThreshold", d.failure_rate)?, least_calls: number(c, "minimumAttempts", d.least_calls)?, window: number(c, "windowSize", d.window)?, window_ms: number(c, "windowAgeMs", d.window_ms)?,
+        open_ms: number(c, "openDurationMs", d.open_ms)?, longest_open_ms: number(c, "maxOpenDurationMs", d.longest_open_ms)?, probes: number(c, "halfOpenProbes", d.probes)?, to_close: number(c, "successesToClose", d.to_close)?,
+        failures: match c.opt_field("failureStatuses")? { .Some(f) => f.decode<Vec<i64>>()?, .None => d.failures.clone() },
+    }
+}
+priv fn client_error(move kind: http.RequestError) -> http.ClientError { http.ClientError.Request { method: .Get, url: "https://billing.test", kind: move kind } }
+
+test "conformance httpclient/circuit-breaker.json" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("../conformance/httpclient/circuit-breaker.json")?
+        let file = std.json.Cursor.new(text)
+        // Every member is there, so none of it is this language's own default.
+        assert policy_of(file.field("defaults")?)? == CircuitPolicy {} && [k.clone() for k in ["failureRateThreshold", "windowAgeMs", "failureStatuses"] if file.field("defaults")?.opt_field(k)? is .None] == []
+        let checks = file.field("policyChecks")?
+        let n: u64 = 0
+        while checks.next_elem()? is .Some(c) {
+            let p = policy_of(c.field("policy")?)?
+            assert "${p.problem().is_empty()} $p" == "${c.field("accepted")?.as_bool()?} $p"
+            n += 1
+        }
+        let ends = file.field("outcomes")?
+        while ends.next_elem()? is .Some(o) {
+            let p = match o.opt_field("policy")? { .Some(c) => policy_of(c)?, .None => CircuitPolicy {} }
+            let end: CallEnd = match o.opt_i64("status")? {
+                .Some(status) => meaning_of(p, status)
+                .None => provide { Circuits.Off } { match o.field("kind")?.as_str()? {
+                    "connect" => end_of("x", client_error(.Connect { detail: "" }))
+                    "timeout" => end_of("x", client_error(.Timeout { phase: .Connect }))
+                    "io" => end_of("x", client_error(.Transport { detail: "" }))
+                    "canceled" => end_of("x", client_error(.Cancelled))
+                    // Blood's client has no end of its own.
+                    "closed" => .Neutral
+                    _ => end_of("x", http.ClientError.Response { method: .Get, url: "", status: 200, headers: http.ClientHeaders.new(), body: [], kind: .BodyTooLarge { seen: 2, max: 1 } })
+                } }
+            }
+            assert std.text.ascii_lower_str("$end").ends_with(o.field("outcome")?.as_str()?)
+            n += 1
+        }
+        assert n == 68
+        let cases = file.field("cases")?
+        n = 0
+        while cases.next_elem()? is .Some(case) {
+            let p = policy_of(case.field("policy")?)?
+            let c = Circuit {}
+            let given: Map<str, Leave> = Map.new()
+            let steps = case.field("steps")?
+            while steps.next_elem()? is .Some(s) {
+                let now = s.field("at")?.as_i64()? * 1000000
+                let want = s.field("expect")?
+                let expected = "${case.field("name")?.as_str()?} at ${s.field("at")?.as_i64()?}: ${want.field("state")?.as_str()?}"
+                let got = ""
+                match s.field("op")?.as_str()? {
+                    "acquire" => {
+                        let leave = ask_of(mut c, p, now)
+                        given.insert(s.field("as")?.as_str()?, leave)
+                        got = match leave { .Normal(_) => " normal", .Probe(_) => " probe", .Refused(.Some(ns)) => " refused ${ns / 1000000}", .Refused(.None) => " refused" }
+                        expected = "$expected ${want.field("permit")?.as_str()?}"
+                        if want.opt_i64("retryAfterMs")? is .Some(ms) { expected = "$expected $ms" }
+                    }
+                    "record" => { let _ = tell(mut c, p, given.lookup(s.field("permit")?.as_str()?) ?? .Refused(.None), match s.field("outcome")?.as_str()? { "success" => .Success, "failure" => .Failure, _ => .Neutral }, now) }
+                    _ => close(mut c)
+                }
+                assert "${case.field("name")?.as_str()?} at ${s.field("at")?.as_i64()?}: ${match c.state { .Closed => "CLOSED", .Open => "OPEN", .HalfOpen => "HALF_OPEN" }}$got" == expected
+            }
+            n += 1
+        }
+        assert n == 31
+    }
+}
+
+priv fn call_billing(path: str) -> str needs { http.Client, seroni.trace.Spans, Circuits } {
+    let r: Result<http.ClientResponse, CallError> = try send_out(seroni.Context { client: "acme", correlation: "c" }, "billing", "/x", http.ClientRequest.get("https://billing.test$path"))
+    match r { .Ok(a) => "${a.status}", .Err(e) => "$e, ${e.refused().status} ${e.refused().code} ${[v.clone() for (k, v) in e.refused().headers if k == "Retry-After"]}" }
+}
+
+test "a service that keeps failing is not called for a while" {
+    provide { std.sys.Host, RequestLog.Quiet, seroni.Ids.Live, seroni.trace.Spans.None, seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { StoppedClock(std.time.parse_rfc3339("2026-01-01T00:00:00Z")?) } {
+        let rules = CircuitRules.default().with("billing", CircuitPolicy { least_calls: 2, open_ms: 1500, to_close: 1 })?
+        assert (try rules.with("x", CircuitPolicy { failure_rate: 0 })) is .Err(_)
+        provide { http.Client.Stub(http.ClientStubConfig.empty()), Circuits.Memory(rules), seroni.Health.Unchecked } { provide { CircuitsCheck(["billing"]) } {
+            http.ClientStubCtrl.on_get("/ok", 200, "")
+            http.ClientStubCtrl.on_get("/busy", 429, "")
+            http.ClientStubCtrl.on_get("/down", 503, "")
+            assert [c.informational for c in seroni.Health.checks()] == [true]
+            for _ in 0..5 { assert call_billing("/busy") == "429" }
+            assert call_billing("/down") == "503" && (try seroni.Health.look("http-client:billing")) is .Ok(_)
+            assert call_billing("/down") == "503"
+            let made = http.ClientStubCtrl.requests().len()
+            // The wait in whole seconds, rounded up.
+            assert call_billing("/ok") == "billing: circuit open, 503 UNAVAILABLE [2]" && http.ClientStubCtrl.requests().len() == made
+            let .Err(why) = try seroni.Health.look("http-client:billing") else { assert false; return }
+            assert why.why == "circuit open"
+            // Other services go on.
+            assert Circuits.state("other") == .Closed
+            Hands.turn(1500)
+            assert call_billing("/down") == "503" && call_billing("/ok") == "billing: circuit open, 503 UNAVAILABLE [3]"
+            Hands.turn(3000)
+            assert call_billing("/ok") == "200" && Circuits.state("billing") == .Closed
+            let shown = seroni.metrics.Metrics.text() ?? ""
+            for line in ["fw_http_client_circuit_state{service=\"billing\"} 0\n", "fw_http_client_circuit_opened_total{service=\"billing\"} 2\n", "fw_http_client_circuit_rejected_total{service=\"billing\"} 2\n"] { assert shown.contains(line) }
+        } }
+    } }
+}
+
+/// Holds its requests until the gate opens.
+priv shareable service Gate { fn come(); fn inside() -> i64; fn open() }
+priv layer Gate.Shut: Gate needs { std.sys.Clock } {
+    let n: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
+    let free: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+    fn come() { let _ = n.fetch_add(1, .AcqRel); while !free.load(.Acquire) { std.sys.Clock.sleep(std.time.millis(1)) } }
+    fn inside() -> i64 { n.load(.Acquire) }
+    fn open() { free.store(true, .Release) }
+}
+priv layer Slow: Api needs { Gate } {
+    fn routes() -> Vec<Route> { [get("slow", "/slow", .Public).describe("Slow").answers_nothing(), get("fast", "/fast", .Public), get("bad", "/bad", .Public)] }
+    fn handle(call: Call) -> http.Response fails { seroni.Error, Refused } {
+        if call.route == "slow" { Gate.come() }
+        if call.route == "bad" { fail seroni.internal("BAD", "no") }
+        http.Response.no_content()
+    }
+}
+priv fn visit(path: str, who: str) -> str needs { Api, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, seroni.Ids, std.sys.Clock } {
+    let a = read_answer(send("GET $path HTTP/1.1\r\nHost: x\r\nX-Key: $who\r\n\r\n") ?? "")
+    if a.status == 204 { return "204" }
+    "${a.status} ${(std.json.Cursor.new(a.body).opt_str("error") ?? .None) ?? ""} ${a.header("retry-after")}"
+}
+
+test "only so many requests of a route run at once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, RequestLog.Quiet, KeptAnswers.Nowhere, CrossOrigin.Off, Limiters.Memory(10), seroni.trace.Spans.None, Callers.Nobody, seroni.metrics.Metrics.Memory(metrics(), 100), Gate.Shut } { provide { Slow } {
+        let limit = AtOnce { name: "slow", most: 3, routes: ["slow", "bad"], each: .Some(Each { by: .Header("X-Key"), most: 2 }) }
+        provide { WithAtOnce([limit]) } {
+            let got: Vec<str> = scope {
+                let first = fork { std.tasks.run_workers<str>(3, |k: u64| -> str { visit("/slow", if k < 2 { "a" } else { "b" }) }) }
+                while Gate.inside() < 3 { std.sys.Clock.sleep(std.time.millis(1)) }
+                assert visit("/slow", "a") == "429 CONCURRENCY_LIMITED 1" && visit("/slow", "c") == "503 OVERLOADED 1" && visit("/fast", "a") == "204"
+                assert (seroni.metrics.Metrics.text() ?? "").contains("fw_http_concurrency_in_flight{limiter=\"slow\"} 3\n")
+                Gate.open()
+                std.tasks.Task.join_ok(move first)
+            }
+            assert got == ["204", "204", "204"]
+            // A handler that fails gives its place back.
+            for _ in 0..5 { assert visit("/bad", "a") == "500 BAD " }
+            assert visit("/slow", "a") == "204"
+            let shown = seroni.metrics.Metrics.text() ?? ""
+            for line in ["fw_http_concurrency_in_flight{limiter=\"slow\"} 0\n", "{limiter=\"slow\",reason=\"per_key\"} 1\n", "{limiter=\"slow\",reason=\"queue_full\"} 1\n"] { assert shown.contains(line) }
+            assert operation_problems(Api.routes()) == []
+            let .Some(o) = Api.routes()[0].operation else { assert false; return }
+            assert [e.status for e in o.errors] == [503, 429] || [e.status for e in o.errors] == [429, 503]
+            assert Api.routes()[1].operation is .None
+        }
+        provide { WithAtOnce([AtOnce { name: "Bad", most: 0, routes: ["other"] }]) } { assert operation_problems(Api.routes()).len() == 3 }
+    } }
+}
+
+test "a call that began before the breaker changed does not count after it" {
+    let p = CircuitPolicy { least_calls: 1, probes: 2, to_close: 2 }
+    let c = Circuit {}
+    let early = ask_of(mut c, p, 0)
+    close(mut c)
+    assert tell(mut c, p, early, .Failure, 1) is .None && c.state == .Closed
+    let late = ask_of(mut c, p, 2)
+    let _ = tell(mut c, p, ask_of(mut c, p, 2), .Failure, 2)
+    assert c.state == .Open && tell(mut c, p, late, .Failure, 3) is .None && c.opens == 1
+    // Two try it: the one that fails opens it again, and the other says nothing about the next try.
+    let at = c.open_until
+    let (one, two) = (ask_of(mut c, p, at), ask_of(mut c, p, at))
+    let _ = tell(mut c, p, one, .Failure, at)
+    let _ = ask_of(mut c, p, c.open_until)
+    assert c.state == .HalfOpen && tell(mut c, p, two, .Success, c.open_until) is .None && (c.probes, c.successes) == (1, 0)
+}

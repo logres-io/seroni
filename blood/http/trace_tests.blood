@@ -61,7 +61,7 @@ test "a request is one span, kept for the callers that may ask" {
 test "a call to another service is a step that carries the trace on" {
     provide { std.sys.Host, seroni.Ids.Live, seroni.metrics.Metrics.None, seroni.trace.Outbound.Memory(100), seroni.trace.Capture.Off } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0 }) } {
         let stub = http.ClientStubConfig.empty()
-        provide { http.Client.Stub(move stub) } {
+        provide { http.Client.Stub(move stub), seroni.http.Circuits.Off } {
             http.ClientStubCtrl.on_get("/invoices/canary", 200, "")
             http.ClientStubCtrl.on_get("/down", 503, "")
             let cx = seroni.Context { client: "acme", correlation: "c", trace: .Some(seroni.trace.Spans.root(.Internal, "test", .New)) }

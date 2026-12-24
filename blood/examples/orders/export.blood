@@ -2,6 +2,8 @@
 namespace orders
 
 const EXPORT_MOST: i64 = 1000
+/// Files are made by two workers at most, and by one for each client, so that the others go on answering.
+fn exports_at_once() -> seroni.http.AtOnce { seroni.http.AtOnce { name: "exports", most: 2, routes: ["exportOrders"], each: .Some(seroni.http.Each { by: .Client, most: 1 }) } }
 
 /// A field of a CSV file. A spreadsheet runs what begins like a formula, and a customer chooses their own name.
 fn csv_field(text: str) -> str {

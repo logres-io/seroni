@@ -99,6 +99,41 @@ that is looked up for each request, the handler calls `seroni.http.check_limit` 
 
 CORS is off until `http.cors.allowed-origins` names an origin. Credentials are never allowed.
 
+## Requests at once
+
+`http.workers` handlers run at the same time, and what comes above that waits for a worker. So that slow work leaves workers for
+the rest, limit how many of its requests run at once, with a layer after the one that has the routes:
+
+```blood
+seroni.http.WithAtOnce([seroni.http.AtOnce { name: "exports", most: 2, routes: ["exportOrders"], each: .Some(seroni.http.Each { by: .Client, most: 1 }) }])
+```
+
+What is too much is answered at once: `503 OVERLOADED`, or `429 CONCURRENCY_LIMITED` for the caller who has their share already,
+both with `Retry-After: 1`. `most` must be less than `http.workers` to have any effect. The limit is for one process. For one that all
+instances share, see [locks](#locks). A tool for agents is limited only when `WithAtOnce` comes before `WithTools`.
+
+## Calls to other services
+
+`seroni.http.send_out(cx, "billing", "/invoices/{id}", request)` calls a service, with the trace of `cx`. Provide
+`seroni.http.Circuits.Memory(seroni.http.CircuitRules.default())` and it has a circuit breaker for each name: when half of the last calls failed
+(at least 10 in a minute), the service is not called for 10 s, then tried with one call, and called again after three good
+ones. Each new failure doubles the pause, up to 2 min. A failure is no answer, a time-out, or a 500, 502, 503 or 504.
+`rules.with("billing", CircuitPolicy { .. })?` gives one service its own numbers, and `Circuits.Off` makes every call.
+
+```blood
+let answer = seroni.http.send_out(cx, "billing", "/invoices/{id}", move request) catch { e => fail e.refused() }
+```
+
+While the breaker is open the call fails with `CallError.CircuitOpen`, and `refused()` makes that a `503` with `Retry-After`. `send_out` never
+repeats a call. `CircuitsCheck(["billing"])` shows the breaker in `/health/ready` and never makes the service unready. The framework's own
+calls do not go through a breaker, except the question about a quota.
+
+## Locks
+
+`seroni.locks.Locks.take(service_key("nightly"), 60000)` gives a lease to one holder at a time, or `.None`. Refresh it in time, release it, and
+let what the work writes to refuse a lower `fence` than it has seen. `seroni.locks.take_slot(key, 3, 60000)` does the same for at most three holders
+across all instances, as for a partner who allows three calls at once; `wait_for_slot` tries for a while. Everybody must use the same number of slots.
+
 ## Idempotency keys
 
 `route.once()` runs a request with an `Idempotency-Key` once; a repeat gets the first answer. The keys are kept by
@@ -1004,6 +1039,7 @@ A test provides `seroni.trace.Spans.None`.
 | `process/*` | the four diagrams and graphs byte for byte, and the list of problems | |
 | `outbox/outbox-usage.json` | the three payloads, and the refused meters, quantities and clients | a record's id and instant are never the caller's, a context always has a correlation id, and no record has a message group |
 | `measure/*.json` | every case, and the two tables | |
+| `httpclient/circuit-breaker.json` | every policy, outcome and case | |
 | `partitions/bounds.json` | every case | |
 | `document-links/links.json` | every case | |
 | `filesign/fcsig-v1.json`, `zip-v1.json` | all 21 cases, 8 with another result | the policies `hybrid` and `pq` accept nothing without ML-DSA-65, so four genuine and four wrong files are refused with `policy_not_met`. The wrong ones are refused for the right reason under `classical` |
@@ -1013,6 +1049,9 @@ A test provides `seroni.trace.Spans.None`.
 
 ## Known gaps
 
+- **A request over a limit never waits** for its turn, as it may in the other languages: it would keep a worker busy. Requests above
+  `http.workers` wait without an answer of ours.
+- **`send_out` has no retries, and there are no named clients** with settings of their own.
 - **A panic ends the process.** An overflow, an index out of bounds or a failed `requires` is a trap, and nothing
   can catch it. The other languages answer `500` and go on. Run more than one instance.
 - **A malformed `%` escape in a path** is refused by Blood's own parser, with a plain `400` and no envelope. So is

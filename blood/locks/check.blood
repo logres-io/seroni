@@ -26,3 +26,22 @@ pub fn check_locks(wait: |i64| -> ()) -> Vec<str> needs { Locks } fails { Unavai
     if !Locks.release(next)? { bad.push("the new holder had lost its lock") }
     bad
 }
+
+/// The same for a funnel: at most so many hold it.
+pub fn check_funnel() -> Vec<str> needs { Locks, std.sys.Random, std.sys.Clock } fails { Unavailable } {
+    let bad: Vec<str> = []
+    let key = service_key("check-funnel")
+    let held: Vec<Lease> = []
+    for _ in 0..3 { match take_slot(key, 3, 60000)? { .Some(l) => held.push(l.clone()), .None => bad.push("a free slot was not given") } }
+    if held.len() != 3 { return bad }
+    if held[0].key == held[1].key || held[1].key == held[2].key || held[0].key == held[2].key { bad.push("a slot was given twice") }
+    if take_slot(key, 3, 60000)? is .Some(_) { bad.push("there was a fourth slot of three") }
+    if wait_for_slot(key, 3, 60000, 50)? is .Some(_) { bad.push("waiting gave a slot that is held") }
+    if !Locks.release(held[1])? { bad.push("a slot could not be released") }
+    match wait_for_slot(key, 3, 60000, 1000)? {
+        .Some(l) => { if l.key != held[1].key { bad.push("another slot was given than the free one") }; let _ = Locks.release(l)? }
+        .None => bad.push("a released slot was not given")
+    }
+    for i in [0u64, 2] { let _ = Locks.release(held[i])? }
+    bad
+}
