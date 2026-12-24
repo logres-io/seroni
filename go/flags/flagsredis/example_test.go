@@ -14,7 +14,7 @@ import (
 var labelPrinter = flags.Bool("shipping.new-label-printer", false)
 
 // Driver stores flags in Redis with pub/sub invalidation. Prefix isolates this service's keys
-// (default flagsredis.DefaultPrefix); Connection names a Redis connection other than the default.
+// (default flagsredis.PrefixFor the application); Connection names a Redis connection other than the default.
 func ExampleDriver() {
 	var (
 		clients *redisfw.Clients
@@ -30,7 +30,7 @@ func ExampleDriver() {
 // NewStore is the store over one go-redis client; it is both the SnapshotSource and the Manager.
 func ExampleNewStore() {
 	build := func(client *redis.Client) (*flags.Flags, error) {
-		store := flagsredis.NewStore(client, flagsredis.DefaultPrefix, fw.SystemClock())
+		store := flagsredis.NewStore(client, flagsredis.PrefixFor("shipping"), fw.SystemClock())
 		return flags.New([]flags.Definition{labelPrinter.Definition()}, store, flags.WithManager(store))
 	}
 	_ = build

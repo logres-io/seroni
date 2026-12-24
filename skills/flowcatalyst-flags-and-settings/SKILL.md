@@ -82,8 +82,9 @@ flagHaulLink := flags.Bool("haul-link.auto-dispatch", false).
   TypeScript `platformFlags` from `@seroni/logres/flags`)
   for a service on FlowCatalyst, else database or Redis (`flagsdb.Driver`, `flagsredis.Driver`,
   `DatabaseFlagStores`, `RedisFlagStores`, `PostgresFlagStore`, `RedisFlagStore`, TypeScript
-  `postgresFlagsDriver`, `redisFlagsDriver`). Memory is for
-  tests only.
+  `postgresFlagsDriver`, `redisFlagsDriver`). Redis keys are the application's own
+  (`fw:flags:<app>:`; TypeScript needs the `application` option). Rust: run
+  `PostgresFlagStore::sync_definitions` at the start. Memory is for tests only.
 - **Remove a `RELEASE` or `EXPERIMENT` flag once it is settled**, and do not remove an `ENUM`
   variant that is still stored: evaluation then falls back to the code default.
 

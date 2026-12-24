@@ -2,8 +2,9 @@
 /// changes holds here too.
 namespace seroni.redis
 
-/// The usual prefix of the keys. Two services on one Redis need one each: they would mark each other's flags as gone.
-pub const FLAGS: str = "fw:flags:"
+/// The usual prefix of the keys of an application. Two of them on one Redis need one each: they would mark each other's flags
+/// as gone.
+pub fn flags_prefix(app: str) -> str { "fw:flags:$app:" }
 
 // Both at one moment, and only the revision when it is the one that is known.
 priv const READ_FLAGS: str = r"local rev = redis.call('GET', KEYS[2]) or '0'

@@ -2,6 +2,8 @@
 
 mod eval;
 mod flag;
+#[cfg(feature = "postgres")]
+mod postgres;
 mod store;
 
 pub use eval::{
@@ -13,7 +15,7 @@ pub use flag::{
     TRACING_CAPTURE_KEY, ValueType, is_valid_enum_value, is_valid_key, tracing_capture,
 };
 #[cfg(feature = "postgres")]
-pub use store::PostgresFlagStore;
+pub use postgres::{PostgresFlagStore, migration_set};
 #[cfg(feature = "redis")]
 pub use store::RedisFlagStore;
 pub use store::{FlagStore, Flags, MemoryFlagStore};

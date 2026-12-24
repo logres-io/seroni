@@ -26,5 +26,10 @@ sha2 = { workspace = true }
 sqlx = { workspace = true, optional = true }
 thiserror = { workspace = true }
 
+[dev-dependencies]
+seroni-flags = { path = ".", features = ["postgres"] }
+seroni-test = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
 [lints]
 workspace = true

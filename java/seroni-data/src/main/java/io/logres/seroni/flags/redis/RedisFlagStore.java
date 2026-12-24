@@ -26,14 +26,17 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
-import redis.clients.jedis.AbstractTransaction;
 import redis.clients.jedis.JedisPubSub;
 import redis.clients.jedis.RedisClient;
-import redis.clients.jedis.Response;
 import redis.clients.jedis.exceptions.JedisException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -44,11 +47,35 @@ import tools.jackson.databind.json.JsonMapper;
  * Redis feature-flag store implementing {@link SnapshotSource} and {@link FlagManager} using hash
  * {@code <prefix>flags}, revision counter {@code <prefix>rev}, and Pub/Sub {@code <prefix>changed}
  * (key-compatible with Go {@code flagsredis}).
+ *
+ * <p>A write goes through only while the revision is the one its records were read at, and is
+ * otherwise read and made again, so a start-up sync cannot undo what an operator changed meanwhile.
  */
 public final class RedisFlagStore implements SnapshotSource, FlagManager {
 
   private static final ObjectMapper MAPPER =
       JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+
+  /** How often one write is made again because others wrote in between. */
+  private static final int MAX_WRITE_ATTEMPTS = 25;
+
+  /**
+   * Writes only while the revision is still ARGV[1]. ARGV[2] is the number of field and value pairs
+   * that follow; the rest are fields to delete.
+   */
+  private static final String COMMIT =
+      """
+      if (redis.call('GET', KEYS[2]) or '0') ~= ARGV[1] then return 0 end
+      local last = 2 + 2 * tonumber(ARGV[2])
+      for i = 3, last, 2 do redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1]) end
+      for i = last + 1, #ARGV do redis.call('HDEL', KEYS[1], ARGV[i]) end
+      local rev = redis.call('INCR', KEYS[2])
+      redis.call('PUBLISH', KEYS[3], tostring(rev))
+      return rev
+      """;
+
+  /** The records one write sets and the keys it deletes. */
+  private record Updates(Map<String, String> set, List<String> del) {}
 
   private final RedisClient client;
   private final String hashKey;
@@ -134,44 +161,45 @@ public final class RedisFlagStore implements SnapshotSource, FlagManager {
 
   @Override
   public void syncDefinitions(List<FlagDefinition> definitions) {
-    try {
-      Map<String, ManagedFlag> existing = loadAllMap();
-      Instant now = clock.instant();
-      Set<String> seen = new HashSet<>();
-      Map<String, String> updates = new LinkedHashMap<>();
+    write(() -> new Updates(declared(definitions), List.of()));
+  }
 
-      for (FlagDefinition d : definitions) {
-        seen.add(d.key());
-        ManagedFlag prev = existing.get(d.key());
-        ManagedFlag next;
-        if (prev == null) {
-          FlagState st = new FlagState(d.key(), d.valueType(), false, null, d.key(), List.of(), Map.of());
-          next = new ManagedFlag(d, true, st, 1, now);
-        } else {
-          FlagState st =
-              new FlagState(
-                  d.key(),
-                  d.valueType(),
-                  prev.state().killed(),
-                  prev.state().defaultValue(),
-                  prev.state().salt(),
-                  prev.state().rules(),
-                  prev.state().clientOverrides());
-          next = new ManagedFlag(d, true, st, prev.version(), now);
-        }
-        updates.put(d.key(), encodeManaged(next));
-      }
+  /** Every record the definitions change: what the code decides is new, all else is as stored. */
+  private Map<String, String> declared(List<FlagDefinition> definitions) {
+    Map<String, ManagedFlag> existing = loadAllMap();
+    Instant now = clock.instant();
+    Set<String> seen = new HashSet<>();
+    Map<String, String> updates = new LinkedHashMap<>();
 
-      for (Map.Entry<String, ManagedFlag> e : existing.entrySet()) {
-        if (!seen.contains(e.getKey()) && e.getValue().inCode()) {
-          ManagedFlag prev = e.getValue();
-          updates.put(e.getKey(), encodeManaged(new ManagedFlag(prev.definition(), false, prev.state(), prev.version(), now)));
-        }
+    for (FlagDefinition d : definitions) {
+      seen.add(d.key());
+      ManagedFlag prev = existing.get(d.key());
+      ManagedFlag next;
+      if (prev == null) {
+        FlagState st = new FlagState(d.key(), d.valueType(), false, null, d.key(), List.of(), Map.of());
+        next = new ManagedFlag(d, true, st, 1, now);
+      } else {
+        FlagState st =
+            new FlagState(
+                d.key(),
+                d.valueType(),
+                prev.state().killed(),
+                prev.state().defaultValue(),
+                prev.state().salt(),
+                prev.state().rules(),
+                prev.state().clientOverrides());
+        next = new ManagedFlag(d, true, st, prev.version(), now);
       }
-      commitUpdates(updates, List.of());
-    } catch (JedisException e) {
-      throw FlagException.unavailable("flagsredis: syncDefinitions failed", e);
+      updates.put(d.key(), encodeManaged(next));
     }
+
+    for (Map.Entry<String, ManagedFlag> e : existing.entrySet()) {
+      if (!seen.contains(e.getKey()) && e.getValue().inCode()) {
+        ManagedFlag prev = e.getValue();
+        updates.put(e.getKey(), encodeManaged(new ManagedFlag(prev.definition(), false, prev.state(), prev.version(), now)));
+      }
+    }
+    return updates;
   }
 
   @Override
@@ -200,23 +228,22 @@ public final class RedisFlagStore implements SnapshotSource, FlagManager {
 
   @Override
   public ManagedFlag updateFlag(Context context, String key, UpdateFlagInput in) {
-    ManagedFlag mf = getFlag(key);
-    if (in.setDefault() && !mf.definition().validateValue(in.defaultValue())) {
-      throw FlagException.validation("invalid default value for '" + key + "'");
-    }
-    if (in.setRules()) {
-      for (Rule r : in.rules()) {
-        r.validate(mf.definition());
+    return change(key, mf -> {
+      if (in.setDefault() && !mf.definition().validateValue(in.defaultValue())) {
+        throw FlagException.validation("invalid default value for '" + key + "'");
       }
-    }
-    FlagState old = mf.state();
-    boolean killed = in.killed() != null ? in.killed() : old.killed();
-    @Nullable Object defVal = in.clearDefault() ? null : (in.setDefault() ? in.defaultValue() : old.defaultValue());
-    List<Rule> rules = in.setRules() ? in.rules() : old.rules();
-    FlagState nextState = new FlagState(old.key(), old.valueType(), killed, defVal, old.salt(), rules, old.clientOverrides());
-    ManagedFlag next = new ManagedFlag(mf.definition(), mf.inCode(), nextState, mf.version() + 1, clock.instant());
-    commitUpdates(Map.of(key, encodeManaged(next)), List.of());
-    return next;
+      if (in.setRules()) {
+        for (Rule r : in.rules()) {
+          r.validate(mf.definition());
+        }
+      }
+      FlagState old = mf.state();
+      boolean killed = in.killed() != null ? in.killed() : old.killed();
+      @Nullable Object defVal = in.clearDefault() ? null : (in.setDefault() ? in.defaultValue() : old.defaultValue());
+      List<Rule> rules = in.setRules() ? in.rules() : old.rules();
+      FlagState nextState = new FlagState(old.key(), old.valueType(), killed, defVal, old.salt(), rules, old.clientOverrides());
+      return new ManagedFlag(mf.definition(), mf.inCode(), nextState, mf.version() + 1, clock.instant());
+    });
   }
 
   @Override
@@ -224,48 +251,48 @@ public final class RedisFlagStore implements SnapshotSource, FlagManager {
     if (clientId.isBlank()) {
       throw FlagException.validation("clientId is required");
     }
-    ManagedFlag mf = getFlag(key);
-    if (in.setValue() && !mf.definition().validateValue(in.value())) {
-      throw FlagException.validation("invalid override value for '" + key + "'");
-    }
-    if (in.setSubRules()) {
-      for (Rule r : in.subRules()) {
-        r.validate(mf.definition());
+    return change(key, mf -> {
+      if (in.setValue() && !mf.definition().validateValue(in.value())) {
+        throw FlagException.validation("invalid override value for '" + key + "'");
       }
-    }
-    Map<String, ClientOverride> overrides = new LinkedHashMap<>(mf.state().clientOverrides());
-    ClientOverride prev = overrides.get(clientId);
-    @Nullable String alias = in.clientIdentifier() != null ? in.clientIdentifier() : (prev == null ? null : prev.clientIdentifier());
-    boolean locked = in.locked() != null ? in.locked() : (prev != null && prev.locked());
-    @Nullable Object val = in.clearValue() ? null : (in.setValue() ? in.value() : (prev == null ? null : prev.value()));
-    List<Rule> subRules = in.setSubRules() ? in.subRules() : (prev == null ? List.of() : prev.subRules());
-    overrides.put(clientId, new ClientOverride(alias, locked, val, subRules));
-    FlagState old = mf.state();
-    FlagState nextState = new FlagState(old.key(), old.valueType(), old.killed(), old.defaultValue(), old.salt(), old.rules(), overrides);
-    ManagedFlag next = new ManagedFlag(mf.definition(), mf.inCode(), nextState, mf.version() + 1, clock.instant());
-    commitUpdates(Map.of(key, encodeManaged(next)), List.of());
-    return next;
+      if (in.setSubRules()) {
+        for (Rule r : in.subRules()) {
+          r.validate(mf.definition());
+        }
+      }
+      Map<String, ClientOverride> overrides = new LinkedHashMap<>(mf.state().clientOverrides());
+      ClientOverride prev = overrides.get(clientId);
+      @Nullable String alias = in.clientIdentifier() != null ? in.clientIdentifier() : (prev == null ? null : prev.clientIdentifier());
+      boolean locked = in.locked() != null ? in.locked() : (prev != null && prev.locked());
+      @Nullable Object val = in.clearValue() ? null : (in.setValue() ? in.value() : (prev == null ? null : prev.value()));
+      List<Rule> subRules = in.setSubRules() ? in.subRules() : (prev == null ? List.of() : prev.subRules());
+      overrides.put(clientId, new ClientOverride(alias, locked, val, subRules));
+      FlagState old = mf.state();
+      FlagState nextState = new FlagState(old.key(), old.valueType(), old.killed(), old.defaultValue(), old.salt(), old.rules(), overrides);
+      return new ManagedFlag(mf.definition(), mf.inCode(), nextState, mf.version() + 1, clock.instant());
+    });
   }
 
   @Override
   public ManagedFlag deleteClientOverride(Context context, String key, String clientId) {
-    ManagedFlag mf = getFlag(key);
-    Map<String, ClientOverride> overrides = new LinkedHashMap<>(mf.state().clientOverrides());
-    overrides.remove(clientId);
-    FlagState old = mf.state();
-    FlagState nextState = new FlagState(old.key(), old.valueType(), old.killed(), old.defaultValue(), old.salt(), old.rules(), overrides);
-    ManagedFlag next = new ManagedFlag(mf.definition(), mf.inCode(), nextState, mf.version() + 1, clock.instant());
-    commitUpdates(Map.of(key, encodeManaged(next)), List.of());
-    return next;
+    return change(key, mf -> {
+      Map<String, ClientOverride> overrides = new LinkedHashMap<>(mf.state().clientOverrides());
+      overrides.remove(clientId);
+      FlagState old = mf.state();
+      FlagState nextState = new FlagState(old.key(), old.valueType(), old.killed(), old.defaultValue(), old.salt(), old.rules(), overrides);
+      return new ManagedFlag(mf.definition(), mf.inCode(), nextState, mf.version() + 1, clock.instant());
+    });
   }
 
   @Override
   public void deleteOrphan(Context context, String key) {
-    ManagedFlag mf = getFlag(key);
-    if (mf.inCode()) {
-      throw FlagException.validation("cannot delete flag '" + key + "' still declared in code");
-    }
-    commitUpdates(Map.of(), List.of(key));
+    write(() -> {
+      ManagedFlag mf = getFlag(key);
+      if (mf.inCode()) {
+        throw FlagException.validation("cannot delete flag '" + key + "' still declared in code");
+      }
+      return new Updates(Map.of(), List.of(key));
+    });
   }
 
   private Map<String, ManagedFlag> loadAllMap() {
@@ -279,21 +306,50 @@ public final class RedisFlagStore implements SnapshotSource, FlagManager {
     return out;
   }
 
-  private void commitUpdates(Map<String, String> set, List<String> del) {
-    try (AbstractTransaction tx = client.multi()) {
-      if (!set.isEmpty()) {
-        tx.hset(hashKey, set);
+  /** Reads one flag and writes back what {@code edit} makes of it. */
+  private ManagedFlag change(String key, UnaryOperator<ManagedFlag> edit) {
+    AtomicReference<@Nullable ManagedFlag> changed = new AtomicReference<>();
+    write(
+        () -> {
+          ManagedFlag next = edit.apply(getFlag(key));
+          changed.set(next);
+          return new Updates(Map.of(key, encodeManaged(next)), List.of());
+        });
+    return Objects.requireNonNull(changed.get());
+  }
+
+  /**
+   * Makes one change of the store. {@code work} reads what it needs and answers what to write; it
+   * runs again when another writer raised the revision meanwhile, so it must have no effect of its
+   * own.
+   */
+  private void write(Supplier<Updates> work) {
+    try {
+      for (int attempt = 1; attempt <= MAX_WRITE_ATTEMPTS; attempt++) {
+        // The revision first: a write after this line makes the commit refuse.
+        String rev = client.get(revKey);
+        Updates updates = work.get();
+        List<String> args = new ArrayList<>();
+        args.add(rev == null ? "0" : rev);
+        args.add(Integer.toString(updates.set().size()));
+        updates.set().forEach((k, v) -> {
+          args.add(k);
+          args.add(v);
+        });
+        args.addAll(updates.del());
+        Object done = client.eval(COMMIT, List.of(hashKey, revKey, channel), args);
+        if (!Long.valueOf(0).equals(done)) {
+          return;
+        }
+        Thread.sleep(ThreadLocalRandom.current().nextLong(2L * attempt + 1));
       }
-      if (!del.isEmpty()) {
-        tx.hdel(hashKey, del.toArray(String[]::new));
-      }
-      Response<Long> revResp = tx.incr(revKey);
-      tx.exec();
-      Long rev = revResp.get();
-      client.publish(channel, rev == null ? "1" : Long.toString(rev));
     } catch (JedisException e) {
-      throw FlagException.unavailable("flagsredis: write transaction failed", e);
+      throw FlagException.unavailable("flagsredis: write failed", e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw FlagException.unavailable("flagsredis: write interrupted", e);
     }
+    throw FlagException.unavailable("flagsredis: others changed the flags the whole time", new IllegalStateException(MAX_WRITE_ATTEMPTS + " attempts"));
   }
 
   private static String encodeManaged(ManagedFlag m) {

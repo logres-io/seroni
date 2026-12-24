@@ -178,8 +178,25 @@ Four standard drivers are provided across Go, Java and TypeScript (`@seroni/flag
 |---|---|---|---|
 | `memory` | `go/flags` (`Fake`) | `framework-flags` (`FakeFlags`) | In-process mutable state for unit tests & stubs |
 | `database` | `go/flags/flagsdb` | `framework-flags-database` | Shared Postgres tables `fw_feature_flags`, `fw_feature_flag_overrides`, `fw_feature_flag_revisions` + `NOTIFY fw_flags_changed` / `LISTEN` + 60 s poll fallback |
-| `redis` | `go/flags/flagsredis` | `framework-flags-redis` | Standalone Redis hash (`fw:flags:<app>`) + revision counter + Pub/Sub (`fw:flags:changed:<app>`) + 60 s poll fallback |
+| `redis` | `go/flags/flagsredis` | `framework-flags-redis` | Standalone Redis hash (`fw:flags:<app>:flags`) + revision counter (`fw:flags:<app>:rev`) + Pub/Sub (`fw:flags:<app>:changed`) + 60 s poll fallback |
 | `platform` | `go/flowcatalyst` (`PlatformFlags`) | `framework-flowcatalyst` (`PlatformFlags`) | Syncs declarations via `POST /api/applications/{app}/flags/sync`, pulls ETag snapshot from `GET /api/applications/{app}/flags/snapshot`, watches SSE `GET /api/applications/{app}/flags/watch` + 30 s poll fallback |
+
+*Amended 2026-12-24 (owner ruling), the `redis` driver:*
+
+- **The default prefix is the application's own**, `fw:flags:<app>:` (Go `flagsredis.PrefixFor`, Java
+  `RedisFlagStores.prefixFor`, TypeScript `redisFlagsPrefix` with the `application` option, which is required
+  when no prefix is given). It was `fw:flags:` for everyone, so two applications on one Redis marked each other's
+  flags as gone from the code. An application that ran with the old default keeps its records by giving the
+  prefix `fw:flags:`, when it is alone on that Redis.
+- **A write checks the revision.** A writer reads the revision, then the records, and one script writes only while
+  the revision is still that one; otherwise the writer reads again and makes its change again (at most 25 times,
+  with a short random wait). Without it a start-up sync could undo what an operator changed at that moment, and
+  of two operators' changes one could be lost.
+
+Rust's `PostgresFlagStore` uses the tables of section 6 since the same day (before, it kept one JSON document in a
+table of the same name with other columns, which no other language could read); its writer refuses a snapshot whose
+revision is no longer the stored one. Rust's `RedisFlagStore` keeps one document per application under
+`fw:flags:<app>`, which the other languages do not read.
 
 ### 5.1 Resilience & cold-start behaviour (owner ruling 2026-12-01)
 
@@ -190,7 +207,7 @@ Four standard drivers are provided across Go, Java and TypeScript (`@seroni/flag
   backing store or platform is unreachable; code-declared defaults are served while the background
   refresh loop retries. Strict environments may opt into `FailBoot`.
 
-## 6. Storage (database driver, shared between Go, Java and TypeScript)
+## 6. Storage (database driver, shared between Go, Java, Rust and TypeScript)
 
 Migration set id `flags`, applied to the default PostgreSQL database (`V0001__create_feature_flags.sql`,
 verified byte-for-byte in `go/internal/conformance/shared-files.txt`):

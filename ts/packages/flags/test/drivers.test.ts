@@ -260,6 +260,8 @@ describe("RedisFlagStore (Redis 7 RESP2 + Pub/Sub)", () => {
     try {
       // Prefix validation
       assert.equal(RedisFlagStore.create(client, { prefix: "   " }).ok, false);
+      assert.equal(RedisFlagStore.create(client).ok, false);
+      assert.equal(must(RedisFlagStore.create(client, { application: "orders" })).hashKey, "fw:flags:orders:flags");
       assert.equal(RedisFlagStore.create(client, { prefix: "a".repeat(101) }).ok, false);
 
       const drv = must(redisFlagsDriver(client, { prefix, subscriberUrl: redisHandle.url }));
@@ -350,6 +352,32 @@ describe("RedisFlagStore (Redis 7 RESP2 + Pub/Sub)", () => {
     } finally {
       await client.del(`${prefix}flags`, `${prefix}rev`);
       await client.close();
+    }
+  });
+});
+
+describe("RedisFlagStore writers at the same moment", () => {
+  it("loses no operator's change to another writer or to a start-up sync", async () => {
+    const [one, two] = [redisHandle.connect(), redisHandle.connect()];
+    const prefix = `fw:test:race:${Date.now()}:`;
+    const op = opContext();
+    try {
+      const [a, b] = [must(RedisFlagStore.create(one, { prefix })), must(RedisFlagStore.create(two, { prefix }))];
+      must(await a.syncDefinitions([flagLocating.definition]));
+      const work: Promise<unknown>[] = [];
+      for (let i = 0; i < 20; i++) {
+        const input = { value: true, setValue: true };
+        work.push((i % 2 === 0 ? a : b).setClientOverride(op, flagLocating.key, `clt_${i}`, input).then(must));
+        if (i % 5 === 0) work.push(b.syncDefinitions([flagLocating.definition]).then(must));
+      }
+      await Promise.all(work);
+      const kept = must(await a.getFlag(flagLocating.key));
+      assert.equal(Object.keys(kept.state.clientOverrides ?? {}).length, 20);
+      assert.equal(kept.version, 21);
+    } finally {
+      await one.del(`${prefix}flags`, `${prefix}rev`);
+      await one.close();
+      await two.close();
     }
   });
 });

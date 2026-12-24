@@ -1,6 +1,10 @@
 // Package flagsredis is the Redis feature-flag driver (flags contract section 5): stores flag
 // records in a Redis hash (<prefix>flags), tracks a monotonic revision counter (<prefix>rev), and
 // publishes wake-ups on Pub/Sub channel <prefix>changed for sub-second cross-replica invalidation.
+//
+// The prefix is the application's own ([PrefixFor]) unless [Prefix] sets another. A write goes
+// through only while the revision is the one its records were read at, and is otherwise read and
+// made again, so a start-up sync cannot undo what an operator changed at that moment.
 package flagsredis
 
 import (
@@ -8,8 +12,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,8 +25,12 @@ import (
 	"seroni.logres.io/go/redisfw"
 )
 
-// DefaultPrefix is the key prefix unless [Prefix] sets one.
+// DefaultPrefix is what every application's default prefix starts with; see [PrefixFor].
 const DefaultPrefix = "fw:flags:"
+
+// PrefixFor is the default key prefix of an application, "fw:flags:<app>:". Two applications on one
+// Redis must not share a prefix: each start would mark the other's flags as gone from the code.
+func PrefixFor(app string) string { return DefaultPrefix + app + ":" }
 
 // MaxPrefixLength is the longest prefix accepted.
 const MaxPrefixLength = 100
@@ -33,21 +41,26 @@ type Option func(*options)
 type options struct {
 	connection string
 	prefix     string
+	prefixSet  bool
 }
 
 // Connection uses a named Redis instance instead of the default one.
 func Connection(name string) Option { return func(o *options) { o.connection = name } }
 
-// Prefix sets the Redis key and Pub/Sub channel prefix (default "fw:flags:").
-func Prefix(p string) Option { return func(o *options) { o.prefix = p } }
+// Prefix sets the Redis key and Pub/Sub channel prefix (default [PrefixFor] the application).
+func Prefix(p string) Option { return func(o *options) { o.prefix, o.prefixSet = p, true } }
 
 // Driver returns a flags.DriverFactory backed by Redis on clients.
 func Driver(clients *redisfw.Clients, opts ...Option) flags.DriverFactory {
-	o := options{prefix: DefaultPrefix}
+	var o options
 	for _, opt := range opts {
 		opt(&o)
 	}
 	return func(ctx context.Context, b *fw.Boot, defs []flags.Definition) (flags.DriverResult, error) {
+		o := o
+		if !o.prefixSet {
+			o.prefix = PrefixFor(b.AppName())
+		}
 		if strings.TrimSpace(o.prefix) == "" {
 			return flags.DriverResult{}, errors.New("flagsredis: prefix must not be blank")
 		}
@@ -89,7 +102,8 @@ var (
 	_ flags.Manager        = (*Store)(nil)
 )
 
-// NewStore creates a Redis-backed feature flag store with the given key prefix.
+// NewStore creates a Redis-backed feature flag store with the given key prefix, normally
+// [PrefixFor] the application. An empty one is [DefaultPrefix], which every application shares.
 func NewStore(client *redis.Client, prefix string, clock fw.Clock) *Store {
 	if prefix == "" {
 		prefix = DefaultPrefix
@@ -238,9 +252,17 @@ func (s *Store) SyncDefinitions(ctx context.Context, defs []flags.Definition) er
 			return fmt.Errorf("%w: %w", flags.ErrValidation, err)
 		}
 	}
+	return s.write(ctx, func() (map[string]any, []string, error) {
+		updates, err := s.declared(ctx, defs)
+		return updates, nil, err
+	})
+}
+
+// declared is every record that defs change: what the code decides is new, all else is as stored.
+func (s *Store) declared(ctx context.Context, defs []flags.Definition) (map[string]any, error) {
 	existing, err := s.loadAllMap(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	now := s.clock.Now().UTC()
 	seen := make(map[string]bool, len(defs))
@@ -270,7 +292,7 @@ func (s *Store) SyncDefinitions(ctx context.Context, defs []flags.Definition) er
 		rec.UpdatedAt = now
 		raw, err := json.Marshal(rec)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		updates[d.Key] = string(raw)
 	}
@@ -281,12 +303,12 @@ func (s *Store) SyncDefinitions(ctx context.Context, defs []flags.Definition) er
 			rec.UpdatedAt = now
 			raw, err := json.Marshal(rec)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			updates[k] = string(raw)
 		}
 	}
-	return s.commitUpdates(ctx, updates, nil)
+	return updates, nil
 }
 
 // ListFlags implements flags.Manager.
@@ -325,41 +347,30 @@ func (s *Store) GetFlag(ctx context.Context, key string) (flags.ManagedFlag, err
 
 // UpdateFlag implements flags.Manager.
 func (s *Store) UpdateFlag(ctx context.Context, _ fw.Context, key string, in flags.UpdateFlagInput) (flags.ManagedFlag, error) {
-	mf, err := s.GetFlag(ctx, key)
-	if err != nil {
-		return flags.ManagedFlag{}, err
-	}
-	if in.SetDefault && !mf.Definition.ValidateValue(in.DefaultValue) {
-		return flags.ManagedFlag{}, fmt.Errorf("%w: invalid default value for %q", flags.ErrValidation, key)
-	}
-	if in.SetRules {
-		for _, r := range in.Rules {
-			if err := r.Validate(mf.Definition); err != nil {
-				return flags.ManagedFlag{}, fmt.Errorf("%w: %w", flags.ErrValidation, err)
+	return s.change(ctx, key, func(mf *flags.ManagedFlag) error {
+		if in.SetDefault && !mf.Definition.ValidateValue(in.DefaultValue) {
+			return fmt.Errorf("%w: invalid default value for %q", flags.ErrValidation, key)
+		}
+		if in.SetRules {
+			for _, r := range in.Rules {
+				if err := r.Validate(mf.Definition); err != nil {
+					return fmt.Errorf("%w: %w", flags.ErrValidation, err)
+				}
 			}
 		}
-	}
-	if in.Killed != nil {
-		mf.State.Killed = *in.Killed
-	}
-	if in.ClearDefault {
-		mf.State.DefaultValue = nil
-	} else if in.SetDefault {
-		mf.State.DefaultValue = in.DefaultValue
-	}
-	if in.SetRules {
-		mf.State.Rules = in.Rules
-	}
-	mf.Version++
-	mf.UpdatedAt = s.clock.Now().UTC()
-	raw, err := json.Marshal(fromManaged(mf))
-	if err != nil {
-		return flags.ManagedFlag{}, err
-	}
-	if err := s.commitUpdates(ctx, map[string]any{key: string(raw)}, nil); err != nil {
-		return flags.ManagedFlag{}, err
-	}
-	return mf, nil
+		if in.Killed != nil {
+			mf.State.Killed = *in.Killed
+		}
+		if in.ClearDefault {
+			mf.State.DefaultValue = nil
+		} else if in.SetDefault {
+			mf.State.DefaultValue = in.DefaultValue
+		}
+		if in.SetRules {
+			mf.State.Rules = in.Rules
+		}
+		return nil
+	})
 }
 
 // SetClientOverride implements flags.Manager.
@@ -367,80 +378,60 @@ func (s *Store) SetClientOverride(ctx context.Context, _ fw.Context, key, client
 	if strings.TrimSpace(clientID) == "" {
 		return flags.ManagedFlag{}, fmt.Errorf("%w: client id is required", flags.ErrValidation)
 	}
-	mf, err := s.GetFlag(ctx, key)
-	if err != nil {
-		return flags.ManagedFlag{}, err
-	}
-	if in.SetValue && !mf.Definition.ValidateValue(in.Value) {
-		return flags.ManagedFlag{}, fmt.Errorf("%w: invalid override value for %q", flags.ErrValidation, key)
-	}
-	if in.SetSubRules {
-		for _, r := range in.SubRules {
-			if err := r.Validate(mf.Definition); err != nil {
-				return flags.ManagedFlag{}, fmt.Errorf("%w: %w", flags.ErrValidation, err)
+	return s.change(ctx, key, func(mf *flags.ManagedFlag) error {
+		if in.SetValue && !mf.Definition.ValidateValue(in.Value) {
+			return fmt.Errorf("%w: invalid override value for %q", flags.ErrValidation, key)
+		}
+		if in.SetSubRules {
+			for _, r := range in.SubRules {
+				if err := r.Validate(mf.Definition); err != nil {
+					return fmt.Errorf("%w: %w", flags.ErrValidation, err)
+				}
 			}
 		}
-	}
-	if mf.State.ClientOverrides == nil {
-		mf.State.ClientOverrides = map[string]flags.ClientOverride{}
-	}
-	ov := mf.State.ClientOverrides[clientID]
-	if in.ClientIdentifier != "" {
-		ov.ClientIdentifier = in.ClientIdentifier
-	}
-	if in.ClearValue {
-		ov.Value = nil
-	} else if in.SetValue {
-		ov.Value = in.Value
-	}
-	if in.SetSubRules {
-		ov.SubRules = in.SubRules
-	}
-	if in.Locked != nil {
-		ov.Locked = *in.Locked
-	}
-	mf.State.ClientOverrides[clientID] = ov
-	mf.Version++
-	mf.UpdatedAt = s.clock.Now().UTC()
-	raw, err := json.Marshal(fromManaged(mf))
-	if err != nil {
-		return flags.ManagedFlag{}, err
-	}
-	if err := s.commitUpdates(ctx, map[string]any{key: string(raw)}, nil); err != nil {
-		return flags.ManagedFlag{}, err
-	}
-	return mf, nil
+		if mf.State.ClientOverrides == nil {
+			mf.State.ClientOverrides = map[string]flags.ClientOverride{}
+		}
+		ov := mf.State.ClientOverrides[clientID]
+		if in.ClientIdentifier != "" {
+			ov.ClientIdentifier = in.ClientIdentifier
+		}
+		if in.ClearValue {
+			ov.Value = nil
+		} else if in.SetValue {
+			ov.Value = in.Value
+		}
+		if in.SetSubRules {
+			ov.SubRules = in.SubRules
+		}
+		if in.Locked != nil {
+			ov.Locked = *in.Locked
+		}
+		mf.State.ClientOverrides[clientID] = ov
+		return nil
+	})
 }
 
 // DeleteClientOverride implements flags.Manager.
 func (s *Store) DeleteClientOverride(ctx context.Context, _ fw.Context, key, clientID string) (flags.ManagedFlag, error) {
-	mf, err := s.GetFlag(ctx, key)
-	if err != nil {
-		return flags.ManagedFlag{}, err
-	}
-	delete(mf.State.ClientOverrides, clientID)
-	mf.Version++
-	mf.UpdatedAt = s.clock.Now().UTC()
-	raw, err := json.Marshal(fromManaged(mf))
-	if err != nil {
-		return flags.ManagedFlag{}, err
-	}
-	if err := s.commitUpdates(ctx, map[string]any{key: string(raw)}, nil); err != nil {
-		return flags.ManagedFlag{}, err
-	}
-	return mf, nil
+	return s.change(ctx, key, func(mf *flags.ManagedFlag) error {
+		delete(mf.State.ClientOverrides, clientID)
+		return nil
+	})
 }
 
 // DeleteOrphan implements flags.Manager.
 func (s *Store) DeleteOrphan(ctx context.Context, _ fw.Context, key string) error {
-	mf, err := s.GetFlag(ctx, key)
-	if err != nil {
-		return err
-	}
-	if mf.InCode {
-		return fmt.Errorf("%w: cannot delete flag %q still declared in code", flags.ErrValidation, key)
-	}
-	return s.commitUpdates(ctx, nil, []string{key})
+	return s.write(ctx, func() (map[string]any, []string, error) {
+		mf, err := s.GetFlag(ctx, key)
+		if err != nil {
+			return nil, nil, err
+		}
+		if mf.InCode {
+			return nil, nil, fmt.Errorf("%w: cannot delete flag %q still declared in code", flags.ErrValidation, key)
+		}
+		return nil, []string{key}, nil
+	})
 }
 
 func (s *Store) loadAllMap(ctx context.Context) (map[string]storedRecord, error) {
@@ -459,25 +450,83 @@ func (s *Store) loadAllMap(ctx context.Context) (map[string]storedRecord, error)
 	return out, nil
 }
 
-func (s *Store) commitUpdates(ctx context.Context, set map[string]any, del []string) error {
-	var incrCmd *redis.IntCmd
-	_, err := s.client.TxPipelined(ctx, func(p redis.Pipeliner) error {
-		if len(set) > 0 {
-			p.HSet(ctx, s.hashKey, set)
+// change reads one flag, applies edit to it and writes it back as its next version.
+func (s *Store) change(ctx context.Context, key string, edit func(*flags.ManagedFlag) error) (flags.ManagedFlag, error) {
+	var changed flags.ManagedFlag
+	err := s.write(ctx, func() (map[string]any, []string, error) {
+		mf, err := s.GetFlag(ctx, key)
+		if err != nil {
+			return nil, nil, err
 		}
-		if len(del) > 0 {
-			p.HDel(ctx, s.hashKey, del...)
+		if err := edit(&mf); err != nil {
+			return nil, nil, err
 		}
-		incrCmd = p.Incr(ctx, s.revKey)
-		return nil
+		mf.Version++
+		mf.UpdatedAt = s.clock.Now().UTC()
+		raw, err := json.Marshal(fromManaged(mf))
+		if err != nil {
+			return nil, nil, err
+		}
+		changed = mf
+		return map[string]any{key: string(raw)}, nil, nil
 	})
 	if err != nil {
-		return fmt.Errorf("flagsredis: write transaction: %w", err)
+		return flags.ManagedFlag{}, err
 	}
-	rev := "1"
-	if incrCmd != nil {
-		rev = strconv.FormatInt(incrCmd.Val(), 10)
+	return changed, nil
+}
+
+// maxWriteAttempts bounds how often one write is made again because others wrote in between.
+const maxWriteAttempts = 25
+
+// commitScript writes only while the revision is still ARGV[1]. ARGV[2] is the number of
+// field and value pairs that follow; the rest are fields to delete.
+var commitScript = redis.NewScript(`
+if (redis.call('GET', KEYS[2]) or '0') ~= ARGV[1] then return 0 end
+local last = 2 + 2 * tonumber(ARGV[2])
+for i = 3, last, 2 do redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1]) end
+for i = last + 1, #ARGV do redis.call('HDEL', KEYS[1], ARGV[i]) end
+local rev = redis.call('INCR', KEYS[2])
+redis.call('PUBLISH', KEYS[3], tostring(rev))
+return rev
+`)
+
+// write makes one change of the store. work reads what it needs and returns the records to set and
+// the keys to delete; it runs again when another writer raised the revision meanwhile, so it must
+// have no effect of its own.
+func (s *Store) write(ctx context.Context, work func() (set map[string]any, del []string, err error)) error {
+	for attempt := range maxWriteAttempts {
+		// The revision first: a write after this line makes the commit refuse.
+		rev, err := s.client.Get(ctx, s.revKey).Result()
+		if errors.Is(err, redis.Nil) {
+			rev = "0"
+		} else if err != nil {
+			return fmt.Errorf("flagsredis: read revision: %w", err)
+		}
+		set, del, err := work()
+		if err != nil {
+			return err
+		}
+		args := make([]any, 0, 2+2*len(set)+len(del))
+		args = append(args, rev, len(set))
+		for k, v := range set {
+			args = append(args, k, v)
+		}
+		for _, k := range del {
+			args = append(args, k)
+		}
+		done, err := commitScript.Run(ctx, s.client, []string{s.hashKey, s.revKey, s.channel}, args...).Int64()
+		if err != nil {
+			return fmt.Errorf("flagsredis: write: %w", err)
+		}
+		if done != 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(rand.N(time.Duration(attempt+1) * 2 * time.Millisecond)): //nolint:gosec // G404: a random wait, not a secret
+		}
 	}
-	_ = s.client.Publish(ctx, s.channel, rev).Err()
-	return nil
+	return errors.New("flagsredis: write: others changed the flags the whole time")
 }

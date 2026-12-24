@@ -47,42 +47,47 @@ import {
   type WatchError,
 } from "./source.ts";
 
-/** Default Redis key & Pub/Sub channel prefix (`go/flags/flagsredis`). */
+/** What every application's default prefix starts with; see {@link redisFlagsPrefix}. */
 export const DEFAULT_REDIS_PREFIX = "fw:flags:";
+
+/**
+ * The default Redis key & Pub/Sub channel prefix of an application, `fw:flags:<application>:`
+ * (as in `go/flags/flagsredis`). Two applications on one Redis must not share a prefix: each start
+ * would mark the other's flags as gone from the code.
+ */
+export function redisFlagsPrefix(application: string): string {
+  return `${DEFAULT_REDIS_PREFIX}${application}:`;
+}
+
+/** How often one write is made again because others wrote in between. */
+const MAX_WRITE_ATTEMPTS = 25;
 
 /** Maximum accepted Redis prefix length (`go/flags/flagsredis`). */
 export const MAX_REDIS_PREFIX_LENGTH = 100;
 
 /**
- * Atomic Redis Lua script applying HSET/HDEL updates, incrementing the revision counter,
- * and publishing the new revision on the invalidation channel.
+ * Writes only while the revision is still the one the records were read at (else answers 0), then
+ * raises the revision and publishes it.
  *
  * KEYS[1] = hashKey, KEYS[2] = revKey, KEYS[3] = channel
- * ARGV[1] = number of set pairs (N)
- * ARGV[2 .. 2*N+1] = field, value pairs
- * ARGV[2*N+2 ..] = fields to delete
+ * ARGV[1] = the revision read, ARGV[2] = number of set pairs (N), then the N field, value pairs,
+ * then the fields to delete
  */
 const LUA_COMMIT_UPDATES = `
-local setCount = tonumber(ARGV[1])
-if setCount > 0 then
-  local setArgs = {}
-  for i = 1, setCount * 2 do
-    setArgs[i] = ARGV[1 + i]
-  end
-  redis.call('HSET', KEYS[1], unpack(setArgs))
-end
-local delStart = 2 + setCount * 2
-if #ARGV >= delStart then
-  local delArgs = {}
-  for i = delStart, #ARGV do
-    delArgs[#delArgs + 1] = ARGV[i]
-  end
-  redis.call('HDEL', KEYS[1], unpack(delArgs))
-end
+if (redis.call('GET', KEYS[2]) or '0') ~= ARGV[1] then return 0 end
+local last = 2 + 2 * tonumber(ARGV[2])
+for i = 3, last, 2 do redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1]) end
+for i = last + 1, #ARGV do redis.call('HDEL', KEYS[1], ARGV[i]) end
 local rev = redis.call('INCR', KEYS[2])
 redis.call('PUBLISH', KEYS[3], tostring(rev))
 return rev
 `;
+
+/** The records one write sets and the keys it deletes. */
+interface Updates {
+  readonly set: ReadonlyMap<string, string>;
+  readonly del: readonly string[];
+}
 
 interface StoredRecord {
   key: string;
@@ -429,7 +434,9 @@ function subscribeRedisChannel(
 }
 
 export interface RedisFlagStoreOptions {
-  /** Key & Pub/Sub channel prefix (default `"fw:flags:"`, max 100 chars). */
+  /** The application's code, which gives the default prefix ({@link redisFlagsPrefix}). */
+  readonly application?: string;
+  /** Key & Pub/Sub channel prefix (default: the application's own, max 100 chars). */
   readonly prefix?: string;
   readonly clock?: Clock;
   /**
@@ -444,6 +451,9 @@ export interface RedisFlagStoreOptions {
  * Redis feature-flag driver (`docs/contracts/flags.md` §5, `go/flags/flagsredis`):
  * stores flag records in a Redis hash (`<prefix>flags`), tracks a monotonic revision counter
  * (`<prefix>rev`), and publishes wake-ups on Pub/Sub channel `<prefix>changed`.
+ *
+ * A write goes through only while the revision is the one its records were read at, and is
+ * otherwise read and made again, so a start-up sync cannot undo what an operator changed meanwhile.
  */
 export class RedisFlagStore implements SnapshotSource, FlagManager {
   readonly driverName = "redis";
@@ -477,7 +487,15 @@ export class RedisFlagStore implements SnapshotSource, FlagManager {
     client: RedisClient,
     opts?: RedisFlagStoreOptions,
   ): Result<RedisFlagStore, ServiceError> {
-    const prefix = opts?.prefix ?? DEFAULT_REDIS_PREFIX;
+    const application = opts?.application?.trim() ?? "";
+    if (opts?.prefix === undefined && application === "") {
+      return err(
+        flagValidationError(
+          "flagsredis: name the application (or a prefix); two applications on one Redis must not share their flags",
+        ),
+      );
+    }
+    const prefix = opts?.prefix ?? redisFlagsPrefix(application);
     if (prefix.trim().length === 0) {
       return err(flagValidationError("flagsredis: prefix must not be blank"));
     }
@@ -541,10 +559,17 @@ export class RedisFlagStore implements SnapshotSource, FlagManager {
       validated.push(v.value);
     }
 
-    const existingRes = await this.#loadAllMap();
-    if (!existingRes.ok) return existingRes;
-    const existing = existingRes.value;
+    return this.#write(async () => {
+      const existing = await this.#loadAllMap();
+      return existing.ok ? ok({ set: this.#declared(validated, existing.value), del: [] }) : existing;
+    });
+  }
 
+  /** Every record the definitions change: what the code decides is new, all else is as stored. */
+  #declared(
+    validated: readonly FlagDefinition[],
+    existing: ReadonlyMap<string, StoredRecord>,
+  ): ReadonlyMap<string, string> {
     const nowIso = formatRfc3339(this.#clock.now());
     const seen = new Set<string>();
     const updates = new Map<string, string>();
@@ -613,7 +638,7 @@ export class RedisFlagStore implements SnapshotSource, FlagManager {
       }
     }
 
-    return this.#commitUpdates(updates, []);
+    return updates;
   }
 
   async listFlags(): Promise<Result<readonly ManagedFlag[], ServiceError>> {
@@ -658,45 +683,38 @@ export class RedisFlagStore implements SnapshotSource, FlagManager {
     key: string,
     input: UpdateFlagInput,
   ): Promise<Result<ManagedFlag, ServiceError>> {
-    const curRes = await this.getFlag(key);
-    if (!curRes.ok) return curRes;
-    const mf = curRes.value;
-
-    if (input.setDefault && !isValidFlagValue(mf.definition, input.defaultValue)) {
-      return err(flagValidationError(`invalid default value for '${key}'`));
-    }
-    if (input.setRules && input.rules) {
-      for (const r of input.rules) {
-        const v = validateRule(r, mf.definition);
-        if (!v.ok) return v;
+    return this.#change(key, (mf) => {
+      if (input.setDefault && !isValidFlagValue(mf.definition, input.defaultValue)) {
+        return err(flagValidationError(`invalid default value for '${key}'`));
       }
-    }
+      if (input.setRules && input.rules) {
+        for (const r of input.rules) {
+          const v = validateRule(r, mf.definition);
+          if (!v.ok) return v;
+        }
+      }
 
-    const nextDefault = input.clearDefault
-      ? undefined
-      : input.setDefault
-        ? input.defaultValue
-        : mf.state.defaultValue;
+      const nextDefault = input.clearDefault
+        ? undefined
+        : input.setDefault
+          ? input.defaultValue
+          : mf.state.defaultValue;
 
-    const updated: ManagedFlag = {
-      definition: mf.definition,
-      inCode: mf.inCode,
-      state: {
-        ...mf.state,
-        killed: input.killed !== undefined ? input.killed : (mf.state.killed ?? false),
-        ...(nextDefault !== undefined ? { defaultValue: nextDefault } : { defaultValue: undefined }),
-        rules: input.setRules ? [...(input.rules ?? [])] : [...(mf.state.rules ?? [])],
-      },
-      version: mf.version + 1,
-      updatedAt: this.#clock.now(),
-    };
+      const updated: ManagedFlag = {
+        definition: mf.definition,
+        inCode: mf.inCode,
+        state: {
+          ...mf.state,
+          killed: input.killed !== undefined ? input.killed : (mf.state.killed ?? false),
+          ...(nextDefault !== undefined ? { defaultValue: nextDefault } : { defaultValue: undefined }),
+          rules: input.setRules ? [...(input.rules ?? [])] : [...(mf.state.rules ?? [])],
+        },
+        version: mf.version + 1,
+        updatedAt: this.#clock.now(),
+      };
 
-    const commitRes = await this.#commitUpdates(
-      new Map([[key, JSON.stringify(managedToRecord(updated))]]),
-      [],
-    );
-    if (!commitRes.ok) return commitRes;
-    return ok(updated);
+      return ok(updated);
+    });
   }
 
   async setClientOverride(
@@ -708,62 +726,55 @@ export class RedisFlagStore implements SnapshotSource, FlagManager {
     if (clientId.trim().length === 0) {
       return err(flagValidationError("client id is required"));
     }
-    const curRes = await this.getFlag(key);
-    if (!curRes.ok) return curRes;
-    const mf = curRes.value;
-
-    if (input.setValue && !isValidFlagValue(mf.definition, input.value)) {
-      return err(flagValidationError(`invalid override value for '${key}'`));
-    }
-    if (input.setSubRules && input.subRules) {
-      for (const r of input.subRules) {
-        const v = validateRule(r, mf.definition);
-        if (!v.ok) return v;
+    return this.#change(key, (mf) => {
+      if (input.setValue && !isValidFlagValue(mf.definition, input.value)) {
+        return err(flagValidationError(`invalid override value for '${key}'`));
       }
-    }
+      if (input.setSubRules && input.subRules) {
+        for (const r of input.subRules) {
+          const v = validateRule(r, mf.definition);
+          if (!v.ok) return v;
+        }
+      }
 
-    const overrides: Record<string, ClientOverride> = {
-      ...(mf.state.clientOverrides ?? {}),
-    };
-    const prev = overrides[clientId] ?? {};
-    const nextValue = input.clearValue
-      ? undefined
-      : input.setValue
-        ? input.value
-        : prev.value;
-    const nextSubRules = input.setSubRules
-      ? [...(input.subRules ?? [])]
-      : [...(prev.subRules ?? [])];
-    const nextLocked = input.locked !== undefined ? input.locked : (prev.locked ?? false);
-    const nextAlias =
-      input.clientIdentifier !== undefined && input.clientIdentifier.length > 0
-        ? input.clientIdentifier
-        : prev.clientIdentifier;
+      const overrides: Record<string, ClientOverride> = {
+        ...(mf.state.clientOverrides ?? {}),
+      };
+      const prev = overrides[clientId] ?? {};
+      const nextValue = input.clearValue
+        ? undefined
+        : input.setValue
+          ? input.value
+          : prev.value;
+      const nextSubRules = input.setSubRules
+        ? [...(input.subRules ?? [])]
+        : [...(prev.subRules ?? [])];
+      const nextLocked = input.locked !== undefined ? input.locked : (prev.locked ?? false);
+      const nextAlias =
+        input.clientIdentifier !== undefined && input.clientIdentifier.length > 0
+          ? input.clientIdentifier
+          : prev.clientIdentifier;
 
-    overrides[clientId] = {
-      ...(nextAlias !== undefined ? { clientIdentifier: nextAlias } : {}),
-      locked: nextLocked,
-      ...(nextValue !== undefined ? { value: nextValue } : {}),
-      subRules: nextSubRules,
-    };
+      overrides[clientId] = {
+        ...(nextAlias !== undefined ? { clientIdentifier: nextAlias } : {}),
+        locked: nextLocked,
+        ...(nextValue !== undefined ? { value: nextValue } : {}),
+        subRules: nextSubRules,
+      };
 
-    const updated: ManagedFlag = {
-      definition: mf.definition,
-      inCode: mf.inCode,
-      state: {
-        ...mf.state,
-        clientOverrides: overrides,
-      },
-      version: mf.version + 1,
-      updatedAt: this.#clock.now(),
-    };
+      const updated: ManagedFlag = {
+        definition: mf.definition,
+        inCode: mf.inCode,
+        state: {
+          ...mf.state,
+          clientOverrides: overrides,
+        },
+        version: mf.version + 1,
+        updatedAt: this.#clock.now(),
+      };
 
-    const commitRes = await this.#commitUpdates(
-      new Map([[key, JSON.stringify(managedToRecord(updated))]]),
-      [],
-    );
-    if (!commitRes.ok) return commitRes;
-    return ok(updated);
+      return ok(updated);
+    });
   }
 
   async deleteClientOverride(
@@ -771,41 +782,36 @@ export class RedisFlagStore implements SnapshotSource, FlagManager {
     key: string,
     clientId: string,
   ): Promise<Result<ManagedFlag, ServiceError>> {
-    const curRes = await this.getFlag(key);
-    if (!curRes.ok) return curRes;
-    const mf = curRes.value;
+    return this.#change(key, (mf) => {
+      const overrides: Record<string, ClientOverride> = {
+        ...(mf.state.clientOverrides ?? {}),
+      };
+      delete overrides[clientId];
 
-    const overrides: Record<string, ClientOverride> = {
-      ...(mf.state.clientOverrides ?? {}),
-    };
-    delete overrides[clientId];
+      const updated: ManagedFlag = {
+        definition: mf.definition,
+        inCode: mf.inCode,
+        state: {
+          ...mf.state,
+          clientOverrides: overrides,
+        },
+        version: mf.version + 1,
+        updatedAt: this.#clock.now(),
+      };
 
-    const updated: ManagedFlag = {
-      definition: mf.definition,
-      inCode: mf.inCode,
-      state: {
-        ...mf.state,
-        clientOverrides: overrides,
-      },
-      version: mf.version + 1,
-      updatedAt: this.#clock.now(),
-    };
-
-    const commitRes = await this.#commitUpdates(
-      new Map([[key, JSON.stringify(managedToRecord(updated))]]),
-      [],
-    );
-    if (!commitRes.ok) return commitRes;
-    return ok(updated);
+      return ok(updated);
+    });
   }
 
   async deleteOrphan(_ctx: Context, key: string): Promise<Result<void, ServiceError>> {
-    const curRes = await this.getFlag(key);
-    if (!curRes.ok) return curRes;
-    if (curRes.value.inCode) {
-      return err(flagValidationError(`cannot delete flag '${key}' still declared in code`));
-    }
-    return this.#commitUpdates(new Map(), [key]);
+    return this.#write(async () => {
+      const current = await this.getFlag(key);
+      if (!current.ok) return current;
+      if (current.value.inCode) {
+        return err(flagValidationError(`cannot delete flag '${key}' still declared in code`));
+      }
+      return ok({ set: new Map(), del: [key] });
+    });
   }
 
   async #loadAllMap(): Promise<Result<Map<string, StoredRecord>, ServiceError>> {
@@ -833,26 +839,46 @@ export class RedisFlagStore implements SnapshotSource, FlagManager {
     return ok(out);
   }
 
-  async #commitUpdates(
-    set: ReadonlyMap<string, string>,
-    del: readonly string[],
-  ): Promise<Result<void, ServiceError>> {
-    const args: string[] = [String(set.size)];
-    for (const [k, v] of set.entries()) {
-      args.push(k, v);
+  /** Reads one flag and writes back what `edit` makes of it. */
+  async #change(
+    key: string,
+    edit: (mf: ManagedFlag) => Result<ManagedFlag, ServiceError>,
+  ): Promise<Result<ManagedFlag, ServiceError>> {
+    let changed: Result<ManagedFlag, ServiceError> = err(flagNotFoundError(key));
+    const written = await this.#write(async () => {
+      const current = await this.getFlag(key);
+      changed = current.ok ? edit(current.value) : current;
+      if (!changed.ok) return changed;
+      return ok({ set: new Map([[key, JSON.stringify(managedToRecord(changed.value))]]), del: [] });
+    });
+    return written.ok ? changed : written;
+  }
+
+  /**
+   * Makes one change of the store. `work` reads what it needs and answers what to write; it runs
+   * again when another writer raised the revision meanwhile, so it must have no effect of its own.
+   */
+  async #write(work: () => Promise<Result<Updates, ServiceError>>): Promise<Result<void, ServiceError>> {
+    for (let attempt = 1; attempt <= MAX_WRITE_ATTEMPTS; attempt++) {
+      // The revision first: a write after this line makes the commit refuse.
+      const rev = await this.#client.get(this.revKey);
+      if (!rev.ok) return err(mapRedisErr("flagsredis: read revision", rev.error));
+      const updates = await work();
+      if (!updates.ok) return updates;
+      const { set, del } = updates.value;
+      const args = [rev.value ?? "0", String(set.size)];
+      for (const [k, v] of set) args.push(k, v);
+      args.push(...del);
+      const done = await this.#client.evalSha(
+        LUA_COMMIT_UPDATES,
+        [this.hashKey, this.revKey, this.channel],
+        args,
+      );
+      if (!done.ok) return err(mapRedisErr("flagsredis: write", done.error));
+      if (Number(done.value) !== 0) return ok(undefined);
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * 2 * attempt));
     }
-    for (const k of del) {
-      args.push(k);
-    }
-    const res = await this.#client.evalSha(
-      LUA_COMMIT_UPDATES,
-      [this.hashKey, this.revKey, this.channel],
-      args,
-    );
-    if (!res.ok) {
-      return err(mapRedisErr("flagsredis: write transaction", res.error));
-    }
-    return ok(undefined);
+    return err(flagUnavailableError("flagsredis: write: others changed the flags the whole time"));
   }
 }
 

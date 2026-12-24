@@ -3555,10 +3555,13 @@ dependencies = [
  "serde_json",
  "seroni-core",
  "seroni-db",
+ "seroni-flags",
  "seroni-redis",
+ "seroni-test",
  "sha2 0.10.9",
  "sqlx",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]
