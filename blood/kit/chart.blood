@@ -18,8 +18,8 @@ pub struct Chart {
     /// The size that it is drawn in. In the page it is as wide as there is room.
     pub width: i64 = 480,
     pub height: i64 = 200,
-    pub data_label: str = "Show data",
-    pub category_label: str = "Category",
+    pub data_label: str = label("chart.show_data"),
+    pub category_label: str = label("chart.category"),
     pub class: str = "",
 }
 
@@ -177,7 +177,7 @@ priv fn Html.chart_begin(mut h: Html, p: Chart) -> bool {
         h.raw("</figcaption>")
     }
     if p.categories.is_empty() || p.series.is_empty() {
-        h.raw("<p class=\"fc-chart-empty\">No data</p></figure>")
+        h.raw("<p class=\"fc-chart-empty\">${own("chart.empty")}</p></figure>")
         return false
     }
     if h.wrong is .Some(_) { return false }
@@ -224,7 +224,7 @@ priv fn Html.chart_end(mut h: Html, p: Chart, vals: Vec<Vec<i64>>) {
     h.raw("</th>")
     for s in p.series {
         h.raw("<th scope=\"col\">")
-        h.text(if s.label.is_empty() { "Value" } else { s.label })
+        h.text(if s.label.is_empty() { own("chart.value") } else { s.label })
         h.raw("</th>")
     }
     h.raw("</tr></thead><tbody>")

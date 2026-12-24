@@ -14,7 +14,6 @@ pub struct Site {
     /// Lets scripts put a `<style>` in the page. The code editor and the diagrams of `seroni.kit` have no form without it, and it
     /// is off because whoever gets markup into a page could then change how it looks. Only for the pages that have one.
     pub inline_styles: bool = false,
-    pub lang: str = "en",
 }
 
 /// Everything wrong with it. A service does not start with any.
@@ -23,7 +22,6 @@ pub fn Site.problems(s: Site) -> Vec<str> {
     if s.prefix.len() < 2 || s.prefix.ends_with("/") || !is_path(s.prefix) { out.push("the prefix '${s.prefix}' of the pages must be like /ui") }
     for x in s.styles { if !own_file(x) { out.push("the style sheet '$x' must be a path of this service") } }
     for x in s.scripts { if !own_file(x) { out.push("the script '$x' must be a path of this service") } }
-    if !is("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*", s.lang) { out.push("the language '${s.lang}' of the pages must be like en or en-GB") }
     out
 }
 
@@ -64,14 +62,15 @@ pub layer Frame.Bare: Frame {
     }
 }
 
-/// The page, or only its content when the request came from an open one. `content` is written with
+/// The page in the reader's language, or only its content when the request came from an open one. `content` is written with
 /// `http.HtmlBuf`, which escapes texts, or with the components of `seroni.kit`.
-pub fn Site.answer(s: Site, call: seroni.http.Call, title: str, content: http.SafeHtml) -> http.Response needs { Frame } fails { seroni.Error } {
+pub fn Site.answer(s: Site, call: seroni.http.Call, title: str, content: http.SafeHtml) -> http.Response needs { Frame, seroni.i18n.Words } fails { seroni.Error } {
     let page = content_of(content)
-    if from_open_page(call.head) { return patch(move page) }
+    if from_open_page(call.head) { return patch(call, page) }
     let whole = Frame.dress(call, page)?
+    let language = seroni.i18n.Words.language(call)
     let b = http.HtmlBuf.new()
-    b.raw("<!doctype html><html lang=\"${s.lang}\"")
+    b.raw("<!doctype html><html lang=\"$language\"")
     b.safe(whole.attrs)
     b.raw("><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
     b.elem("title", [], title)
@@ -82,7 +81,7 @@ pub fn Site.answer(s: Site, call: seroni.http.Call, title: str, content: http.Sa
     b.raw("</head><body>")
     b.safe(whole.body)
     b.raw("</body></html>")
-    http.Response.html(200, b.finish()).with_header("Content-Security-Policy", s.policy()).with_header("Referrer-Policy", "same-origin").with_header("Cache-Control", "no-store")
+    http.Response.html(200, http.SafeHtml.raw_trusted(seroni.i18n.Words.put(language, b.finish().into_str()))).with_header("Content-Security-Policy", s.policy()).with_header("Referrer-Policy", "same-origin").with_header("Cache-Control", "no-store")
 }
 
 /// Whether Datastar sent the request, from a page that is open.
@@ -110,10 +109,10 @@ pub fn address(path: str, query: Vec<(str, str)>) -> str {
 }
 
 /// Replaces the element with the same id in an open page. What did not change stays as it is.
-pub fn patch(move html: http.SafeHtml) -> http.Response {
+pub fn patch(call: seroni.http.Call, move html: http.SafeHtml) -> http.Response needs { seroni.i18n.Words } {
     let c = Changes.new()
     c.replace(html)
-    c.answer()
+    c.answer(call)
 }
 
 /// Several changes to an open page, in their order. Datastar reads them only from an answer with the status 200, so what is
@@ -128,8 +127,9 @@ pub fn Changes.content(mut c: Changes, move html: http.SafeHtml) { c.event("", c
 pub fn Changes.inside(mut c: Changes, id: str, move html: http.SafeHtml) fails { seroni.Error } { c.event(at(id, "inner")?, html) }
 /// After what is inside it.
 pub fn Changes.append(mut c: Changes, id: str, move html: http.SafeHtml) fails { seroni.Error } { c.event(at(id, "append")?, html) }
-pub fn Changes.answer(move c: Changes) -> http.Response {
-    http.Response.text(200, c.wire).with_content_type("text/event-stream").with_header("Cache-Control", "no-store")
+/// In the language of the reader who sent `call`.
+pub fn Changes.answer(move c: Changes, call: seroni.http.Call) -> http.Response needs { seroni.i18n.Words } {
+    http.Response.text(200, seroni.i18n.Words.put(seroni.i18n.Words.language(call), c.wire)).with_content_type("text/event-stream").with_header("Cache-Control", "no-store")
 }
 priv fn at(id: str, mode: str) -> str fails { seroni.Error } {
     if !is("[A-Za-z][A-Za-z0-9_-]*", id) { fail wrong("the id of an element", id) }

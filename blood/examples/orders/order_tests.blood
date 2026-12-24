@@ -40,3 +40,8 @@ test "nobody without the permission places an order" {
     let refused = try seroni.data.Command.authorize(orders.PlaceOrder { id: "ord_1", run: "wfr_0000000000001", customer: "Ada", quantity: 2 }, cx)
     assert refused is .Err(_)
 }
+
+test "every Afrikaans text has its English one, and none is missing" {
+    let b = orders.texts()?
+    assert b.problems() == [] && b.untranslated("af") == []
+}

@@ -40,14 +40,14 @@ pub fn progress_html(r: AdminRun, title: str) -> http.SafeHtml fails { seroni.Er
     h.text(title)
     h.raw("</span>")
     let (word, severity): (str, seroni.kit.Severity) = match r.state {
-        "RUNNING" => ("Running", .Info)
-        "WAITING" => ("Waiting", .Warn)
-        "RETRYING" => ("Trying again", .Warn)
-        "SLEEPING" => ("Paused", .Secondary)
-        "COMPLETED" => ("Completed", .Success)
-        "FAILED" => ("Failed", .Danger)
-        "CANCELLED" => ("Cancelled", .Secondary)
-        _ => ("Queued", .Secondary)
+        "RUNNING" => (seroni.i18n.word("kit.workflow.state.running"), .Info)
+        "WAITING" => (seroni.i18n.word("kit.workflow.state.waiting"), .Warn)
+        "RETRYING" => (seroni.i18n.word("kit.workflow.state.retrying"), .Warn)
+        "SLEEPING" => (seroni.i18n.word("kit.workflow.state.sleeping"), .Secondary)
+        "COMPLETED" => (seroni.i18n.word("kit.workflow.state.completed"), .Success)
+        "FAILED" => (seroni.i18n.word("kit.workflow.state.failed"), .Danger)
+        "CANCELLED" => (seroni.i18n.word("kit.workflow.state.cancelled"), .Secondary)
+        _ => (seroni.i18n.word("kit.workflow.state.queued"), .Secondary)
     }
     h.severity(severity, word)
     h.raw("</div>")
@@ -74,7 +74,7 @@ pub fn progress_html(r: AdminRun, title: str) -> http.SafeHtml fails { seroni.Er
             }
         }
     }
-    if r.state == "FAILED" { h.alert(seroni.kit.Alert { look: .Destructive, role: .Alert, icon: "circle-x", title: "This did not succeed.", description: r.errorMessage.clone() ?? "" }) }
+    if r.state == "FAILED" { h.alert(seroni.kit.Alert { look: .Destructive, role: .Alert, icon: "circle-x", title: seroni.i18n.word("kit.workflow.failed"), description: r.errorMessage.clone() ?? "" }) }
     h.raw("</section>")
     h.finish()?
 }

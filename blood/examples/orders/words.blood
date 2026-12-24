@@ -1,0 +1,81 @@
+/// The texts of the service's pages, in English and Afrikaans, on top of the kit's.
+namespace orders
+
+pub fn texts() -> seroni.i18n.Bundle fails { seroni.i18n.BadCatalog } {
+    let b = seroni.i18n.Bundle.kit()?
+    b.add("en", ENGLISH)?
+    b.add("af", AFRIKAANS)?
+    b
+}
+
+priv const ENGLISH: str = r#"{
+    "app.orders": "Orders",
+    "app.new_order": "New order",
+    "app.newest_first": "Newest first",
+    "app.state": "State",
+    "app.all_states": "All states",
+    "app.search_customers": "Search customers",
+    "app.customer": "Customer",
+    "app.quantity": "Quantity",
+    "app.none_match": "No order matches.",
+    "app.none_yet": "No orders yet.",
+    "app.open": "Open",
+    "app.cancel_ask": "Cancel…",
+    "app.cannot_cancel": "Only an order that was not sent can be cancelled.",
+    "app.actions_for": "Actions for {customer}",
+    "app.cancel_title": "Cancel this order?",
+    "app.cancel_message": "The parcel for {customer} will not be sent. This cannot be undone.",
+    "app.cancel_confirm": "Cancel the order",
+    "app.place_order": "Place order",
+    "app.email": "E-mail",
+    "app.email_help": "Where the confirmation goes.",
+    "app.state.PLACED": "PLACED",
+    "app.state.SHIPPED": "SHIPPED",
+    "app.state.CANCELLED": "CANCELLED",
+    "app.shown": {"one": "{count} order", "other": "{count} orders"},
+    "validation.EMAIL_INVALID": "This is not an e-mail address.",
+    "app.cancel_page": "Cancel an order",
+    "app.placed": "Order placed.",
+    "app.placed_for": "It is for {customer}.",
+    "app.cancelled": "Order cancelled.",
+    "app.not_cancelled": "The order was not cancelled.",
+    "app.home": "Home",
+    "app.operations": "Operations",
+    "app.signed_in": "Signed in"
+}"#
+
+priv const AFRIKAANS: str = r#"{
+    "app.orders": "Bestellings",
+    "app.new_order": "Nuwe bestelling",
+    "app.newest_first": "Nuutste eerste",
+    "app.state": "Status",
+    "app.all_states": "Alle statusse",
+    "app.search_customers": "Soek kliënte",
+    "app.customer": "Kliënt",
+    "app.quantity": "Hoeveelheid",
+    "app.none_match": "Geen bestelling pas nie.",
+    "app.none_yet": "Nog geen bestellings nie.",
+    "app.open": "Maak oop",
+    "app.cancel_ask": "Kanselleer…",
+    "app.cannot_cancel": "Net ’n bestelling wat nog nie gestuur is nie, kan gekanselleer word.",
+    "app.actions_for": "Aksies vir {customer}",
+    "app.cancel_title": "Kanselleer hierdie bestelling?",
+    "app.cancel_message": "Die pakkie vir {customer} sal nie gestuur word nie. Dit kan nie ongedaan gemaak word nie.",
+    "app.cancel_confirm": "Kanselleer die bestelling",
+    "app.place_order": "Plaas bestelling",
+    "app.email": "E-pos",
+    "app.email_help": "Waarheen die bevestiging gaan.",
+    "app.state.PLACED": "GEPLAAS",
+    "app.state.SHIPPED": "GESTUUR",
+    "app.state.CANCELLED": "GEKANSELLEER",
+    "app.shown": {"one": "{count} bestelling", "other": "{count} bestellings"},
+    "validation.EMAIL_INVALID": "Dit is nie ’n e-posadres nie.",
+    "app.cancel_page": "Kanselleer ’n bestelling",
+    "app.placed": "Bestelling geplaas.",
+    "app.placed_for": "Dit is vir {customer}.",
+    "app.cancelled": "Bestelling gekanselleer.",
+    "app.not_cancelled": "Die bestelling is nie gekanselleer nie.",
+    "app.home": "Tuis",
+    "app.operations": "Bedrywighede",
+    "app.signed_in": "Aangemeld"
+}"#

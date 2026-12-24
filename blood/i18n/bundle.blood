@@ -1,0 +1,291 @@
+/// The texts of every language, and the rules by which one is chosen.
+namespace seroni.i18n
+
+@derive(Eq, Show)
+pub struct BadCatalog { pub why: str }
+
+/// A text, or one for each plural category.
+priv struct Message { text: str, plural: Vec<(str, str)> }
+
+/// The catalogs, the first ones below the later ones. English is always there: it is where a text comes from that a language
+/// does not have.
+pub struct Bundle { priv layers: Vec<(str, Map<str, Message>)> }
+
+/// One without any text.
+pub fn Bundle.new() -> Bundle { Bundle { layers: [] } }
+/// The texts of `seroni.kit` and of the framework's own pages, in English and Afrikaans.
+pub fn Bundle.kit() -> Bundle fails { BadCatalog } {
+    let b = Bundle.new()
+    b.add("en", english())?
+    b.add("af", afrikaans())?
+    b
+}
+
+/// A catalog file, `{"app.title": "Orders", "app.rows": {"one": "{count} row", "other": "{count} rows"}}`, on top of what is
+/// there.
+pub fn Bundle.add(mut b: Bundle, tag: str, json: str) fails { BadCatalog } {
+    let named = normal_tag(tag)
+    if named.is_empty() { fail BadCatalog { why: "'$tag' is no language" } }
+    b.layers.push((named, catalog(json) catch {
+        BadCatalog { why } => fail BadCatalog { why: "$tag: $why" }
+        std.json.Bad { .. } => fail BadCatalog { why: "$tag: it is not a JSON object of texts" }
+    }))
+}
+
+priv fn catalog(json: str) -> Map<str, Message> fails { BadCatalog, std.json.Bad } {
+    let out: Map<str, Message> = Map.new()
+    let c = std.json.Cursor.new(json)
+    while c.next_field()? is .Some(f) {
+        let key = f.key_str()?
+        if !is_key(key) { fail BadCatalog { why: "the key '$key'" } }
+        let raw = std.text.from_utf8_lossy(f.value.raw()?)
+        if raw.trim().starts_with("\"") {
+            out.insert(key, Message { text: std.json.decode<str>(raw)?, plural: [] })
+            continue
+        }
+        let plural: Vec<(str, str)> = []
+        let p = std.json.Cursor.new(raw)
+        while p.next_field()? is .Some(one) {
+            let category = one.key_str()?
+            if !(category == "zero" || category == "one" || category == "two" || category == "few" || category == "many" || category == "other") { fail BadCatalog { why: "'$key' has the plural '$category'" } }
+            plural.push((category, one.value.as_str()?))
+        }
+        if of_category(plural, "other") is .None { fail BadCatalog { why: "'$key' has no plural 'other'" } }
+        out.insert(key, Message { text: "", plural })
+    }
+    if !c.at_end() { fail BadCatalog { why: "there is something after its object" } }
+    out
+}
+
+priv fn of_category(plural: Vec<(str, str)>, name: str) -> Option<str> {
+    for (k, v) in plural { if k == name { return .Some(v.clone()) } }
+    .None
+}
+
+/// Everything wrong with the translations: a key or a `{name}` that English does not have, a plural that is none there. A test
+/// of the application asserts that there is nothing.
+pub fn Bundle.problems(b: Bundle) -> Vec<str> {
+    let out: Vec<str> = []
+    for (tag, all) in b.layers {
+        if tag == "en" { continue }
+        for key in all.keys() {
+            let mine = all.lookup(key) ?? continue
+            let english = b.at("en", key) ?? {
+                out.push("$tag: '$key' is not in English")
+                continue
+            }
+            if mine.plural.is_empty() != english.plural.is_empty() { out.push("$tag: '$key' is a plural in one language only") }
+            let known = english.names()
+            for n in mine.names() { if !known.contains(n) { out.push("$tag: '$key' has {$n}, and English does not") } }
+        }
+    }
+    out.sort()
+    out
+}
+/// The keys that this language still shows in English.
+pub fn Bundle.untranslated(b: Bundle, tag: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for (t, all) in b.layers {
+        if t != "en" { continue }
+        for key in all.keys() { if b.at(tag, key) is .None && b.at(language_of(tag), key) is .None && !out.contains(key) { out.push(key.clone()) } }
+    }
+    out.sort()
+    out
+}
+/// Whether there is a text for the key, in this language or in English.
+pub fn Bundle.has(b: Bundle, tag: str, key: str) -> bool { b.find(tag, key) is .Some(_) }
+
+/// The text for the key, as plain text. A key that no catalog has is its own text.
+pub fn Bundle.say(b: Bundle, tag: str, key: str, args: Vec<(str, str)> = []) -> str { filled(b.message(tag, key, args), args) }
+
+/// A field's error, or `message` when no catalog has `validation.{code}` or it needs a parameter that is not given.
+pub fn Bundle.problem(b: Bundle, tag: str, code: str, message: str, params: Vec<(str, str)> = []) -> str {
+    let key = "validation.$code"
+    if b.answers(tag, key, params) { b.say(tag, key, params) } else { message.clone() }
+}
+
+/// In exactly this language. The last catalog wins.
+priv fn Bundle.at(b: Bundle, tag: str, key: str) -> Option<Message> {
+    let found: Option<Message> = .None
+    for (t, all) in b.layers { if t == tag && all.lookup(key) is .Some(m) { found = .Some(m.clone()) } }
+    found
+}
+priv fn Bundle.find(b: Bundle, tag: str, key: str) -> Option<(str, Message)> {
+    let named = normal_tag(tag)
+    for t in [named.clone(), language_of(named), "en"] { if b.at(t, key) is .Some(m) { return .Some((language_of(t), m)) } }
+    .None
+}
+/// The text with its `{name}`s still in it.
+fn Bundle.message(b: Bundle, tag: str, key: str, args: Vec<(str, str)>) -> str {
+    let (language, m) = b.find(tag, key) ?? return key.clone()
+    if m.plural.is_empty() { return m.text }
+    let category = "other"
+    for (k, v) in args { if k == "count" { category = plural_category(language, v) } }
+    of_category(m.plural, category) ?? (of_category(m.plural, "other") ?? "")
+}
+fn Bundle.answers(b: Bundle, tag: str, key: str, args: Vec<(str, str)>) -> bool {
+    if !b.has(tag, key) { return false }
+    let given: Vec<str> = [k.clone() for (k, _) in args]
+    for n in names_in(b.message(tag, key, args)) { if !given.contains(n) { return false } }
+    true
+}
+priv fn Message.names(m: Message) -> Vec<str> {
+    let all = m.text.clone()
+    for (_, v) in m.plural { all.push(" $v") }
+    names_in(all)
+}
+
+/// The names in a text, in their order in the alphabet.
+pub fn names_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if doubled(text, i) { i += 2; continue }
+        if name_at(text, i) is .Some(name) {
+            i += name.len() + 2
+            if !out.contains(name) { out.push(name) }
+            continue
+        }
+        i += 1
+    }
+    out.sort()
+    out
+}
+/// The text with the arguments in it. A `{name}` that is not given stays, and `{{` is a `{`.
+pub fn filled(text: str, args: Vec<(str, str)>) -> str {
+    let out = ""
+    let i: u64 = 0
+    let from: u64 = 0
+    while i < text.len() {
+        if doubled(text, i) {
+            out.push(text[from..i + 1])
+            i += 2
+            from = i
+            continue
+        }
+        if name_at(text, i) is .Some(name) {
+            let end = i + name.len() + 2
+            for (k, v) in args {
+                if k != name || from > i { continue }
+                out.push(text[from..i])
+                out.push(v)
+                from = end
+            }
+            i = end
+            continue
+        }
+        i += 1
+    }
+    out.push(text[from..])
+    out
+}
+priv fn doubled(s: str, i: u64) -> bool { i + 1 < s.len() && (s.byte(i) == '{' || s.byte(i) == '}') && s.byte(i + 1) == s.byte(i) }
+priv fn name_at(s: str, at: u64) -> Option<str> {
+    if s.byte(at) != '{' { return .None }
+    let i = at + 1
+    while i < s.len() && is_name_byte(s.byte(i)) { i += 1 }
+    if i == at + 1 || i >= s.len() || s.byte(i) != '}' || digit(s.byte(at + 1)) { return .None }
+    .Some(s[at + 1..i].clone())
+}
+fn is_name_byte(b: u8) -> bool { letter(b) || digit(b) }
+priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+fn is_key(s: str) -> bool {
+    let parts = s.split(".")
+    if parts.len() < 2 { return false }
+    for p in 0..parts.len() {
+        if parts[p].is_empty() { return false }
+        for i in 0..parts[p].len() {
+            let b = parts[p].byte(i)
+            if !(digit(b) || (b >= 'a' && b <= 'z') || (p > 0 && (letter(b) || b == '_' || b == '-'))) { return false }
+        }
+    }
+    true
+}
+
+/// The plural category of a number that is written plainly. Languages without a rule here have English's.
+pub fn plural_category(language: str, count: str) -> str {
+    let s = count.trim().clone()
+    if s.starts_with("-") || s.starts_with("+") { s = s[1..].clone() }
+    let parts = s.split(".")
+    if parts.len() > 2 { return "other" }
+    for p in parts {
+        if p.is_empty() { return "other" }
+        for i in 0..p.len() { if !digit(p.byte(i)) { return "other" } }
+    }
+    let whole = parts[0].clone()
+    while whole.len() > 1 && whole.starts_with("0") { whole = whole[1..].clone() }
+    let exact = parts.len() == 1
+    if parts.len() == 2 {
+        exact = true
+        for i in 0..parts[1].len() { if parts[1].byte(i) != '0' { exact = false } }
+    }
+    let one = match std.text.ascii_lower_str(language) {
+        "af" => whole == "1" && exact
+        "zu" => whole == "0" || (whole == "1" && exact)
+        _ => whole == "1" && parts.len() == 1
+    }
+    if one { "one" } else { "other" }
+}
+
+/// `af-za` as `af-ZA`, and an empty text for what is no language.
+pub fn normal_tag(tag: str) -> str {
+    let out: Vec<str> = []
+    for p in std.text.replace(tag.trim().clone(), "_", "-").split("-") {
+        let letters = true
+        for i in 0..p.len() {
+            if !is_name_byte(p.byte(i)) { return "" }
+            if digit(p.byte(i)) { letters = false }
+        }
+        if p.is_empty() || p.len() > 8 { return "" }
+        let low = std.text.ascii_lower_str(p.clone())
+        if out.is_empty() {
+            if p.len() < 2 || p.len() > 3 || !letters { return "" }
+            out.push(low)
+        } else if letters && p.len() == 2 { out.push(std.text.ascii_upper_str(p.clone())) }
+        else if letters && p.len() == 4 { out.push("${std.text.ascii_upper_str(p[..1].clone())}${low[1..]}") }
+        else { out.push(low) }
+    }
+    std.text.join(out, "-")
+}
+fn language_of(tag: str) -> str { tag.split("-")[0].clone() }
+
+/// The one of `supported` that a reader gets who asks for these languages, the most wanted first, and whose browser sends this
+/// `Accept-Language`. English when there is none.
+pub fn choose(supported: Vec<str>, wanted: Vec<str>, accept: str) -> str {
+    for w in wanted { if served(supported, w) is .Some(t) { return t } }
+    let all: Vec<(str, u64)> = []
+    for part in accept.split(",") {
+        let words = part.split(";")
+        let quality: u64 = 1000
+        for i in 1..words.len() {
+            let x = words[i].trim().clone()
+            if std.text.ascii_lower_str(x.clone()).starts_with("q") && x[1..].trim().starts_with("=") { quality = quality_of(x.split("=")[1].trim().clone()) ?? 0 }
+        }
+        let tag = normal_tag(words[0].clone())
+        if tag.is_empty() || quality == 0 { continue }
+        all.push((tag, quality))
+    }
+    // Those that are wanted as much keep their order.
+    all.sort_by({ a, b => b.1.cmp(a.1) })
+    for (tag, _) in all { if served(supported, tag) is .Some(t) { return t } }
+    "en"
+}
+priv fn served(supported: Vec<str>, asked: str) -> Option<str> {
+    let tag = normal_tag(asked)
+    if tag.is_empty() { return .None }
+    let all: Vec<str> = [normal_tag(s) for s in supported]
+    all.push("en")
+    if all.contains(tag) { return .Some(tag) }
+    for s in all { if language_of(s) == language_of(tag) { return .Some(s.clone()) } }
+    .None
+}
+/// In thousandths.
+priv fn quality_of(s: str) -> Option<u64> {
+    if s.is_empty() || s.len() > 5 || (s.byte(0) != '0' && s.byte(0) != '1') || (s.len() > 1 && s.byte(1) != '.') { return .None }
+    let digits = if s.len() > 2 { s[2..].clone() } else { "" }
+    while digits.len() < 3 { digits.push("0") }
+    for i in 0..3 { if !digit(digits.byte(i)) { return .None } }
+    let part = std.text.parse_u64(digits) ?? 0
+    if s.byte(0) == '1' { if part == 0 { .Some(1000) } else { .None } } else { .Some(part) }
+}

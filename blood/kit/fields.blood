@@ -131,7 +131,7 @@ pub struct NumberInput {
 }
 pub fn Html.number_input(mut h: Html, p: NumberInput) {
     h.div(classes("fc-number", p.class))
-    h.step_button("Decrease", "stepDown", "minus", p.disabled)
+    h.step_button(own("number.decrease"), "stepDown", "minus", p.disabled)
     h.raw("<input type=\"number\"")
     h.attr("class", classes(INPUT, "fc-number-input"))
     h.id("id", p.id)
@@ -142,7 +142,7 @@ pub fn Html.number_input(mut h: Html, p: NumberInput) {
     h.some("step", p.step)
     h.some("placeholder", p.placeholder)
     h.asked(p.required, p.disabled, p.invalid, p.described_by, p.attrs)
-    h.step_button("Increase", "stepUp", "plus", p.disabled)
+    h.step_button(own("number.increase"), "stepUp", "plus", p.disabled)
     h.raw("</div>")
 }
 priv fn Html.step_button(mut h: Html, label: str, act: str, icon: str, disabled: bool) {
@@ -187,7 +187,7 @@ pub fn Html.tag_input(mut h: Html, p: TagInput) {
     if p.max > 0 { h.attr("data-max", "${p.max}") }
     h.attr("data-on:click", TAG_CLICK)
     h.attr("data-on:keydown", TAG_KEY)
-    h.attr("data-on:change", TAG_ADD)
+    h.attr("data-on:change", removing(TAG_ADD, "kit.tags.remove", "v"))
     // A page that is fetched again keeps the reader's tags, as it keeps what they typed. When the server has other ones, the
     // mark at the end differs, and Datastar runs it again.
     let own = std.json.encode(p.values)
@@ -220,7 +220,7 @@ priv fn Html.one_tag(mut h: Html, name: str, value: str, real: bool, disabled: b
     h.flag("disabled", disabled)
     h.raw("><button type=\"button\" class=\"fc-tags-remove\"")
     if real {
-        h.attr("aria-label", "Remove $value")
+        h.attr("aria-label", own("tags.remove", [("label", value.clone())]))
         h.flag("disabled", disabled)
     }
     h.body()
@@ -230,7 +230,7 @@ priv fn Html.one_tag(mut h: Html, name: str, value: str, real: bool, disabled: b
 priv const TAG_BACK: str = "const want = JSON.parse(el.dataset.values), list = el.querySelector('.fc-tags-list'); if (JSON.stringify([...list.querySelectorAll('input')].map(i => i.value)) !== JSON.stringify(want)) { const max = el.dataset.max; delete el.dataset.max; list.replaceChildren(); const t = el.querySelector('.fc-tags-entry'); t.value = want.join(','); t.dispatchEvent(new Event('change', {bubbles: true})); if (max) { el.dataset.max = max } }"
 priv const TAG_CLICK: str = "const b = evt.target.closest('.fc-tags-remove'); if (b) { b.closest('.fc-tags-item').remove(); el.dispatchEvent(new Event('input', {bubbles: true})) }; el.querySelector('.fc-tags-entry').focus()"
 priv const TAG_KEY: str = "const t = evt.target; if (!evt.isComposing && t.matches('.fc-tags-entry')) { if (evt.key === ',' || (evt.key === 'Enter' && t.value.trim())) { evt.preventDefault(); t.dispatchEvent(new Event('change', {bubbles: true})) } else if (evt.key === 'Backspace' && !t.value) { const last = el.querySelector('.fc-tags-list > :last-child'); if (last) { last.remove(); el.dispatchEvent(new Event('input', {bubbles: true})) } } }"
-priv const TAG_ADD: str = "const t = evt.target; if (t.matches('.fc-tags-entry')) { const list = el.querySelector('.fc-tags-list'); t.value.split(',').map(v => v.trim()).filter(Boolean).forEach(v => { if ([...list.querySelectorAll('input')].some(i => i.value === v) || (el.dataset.max && list.children.length >= Number(el.dataset.max))) { return } const item = el.querySelector('.fc-tags-proto > li').cloneNode(true); item.querySelector('span').textContent = v; const i = item.querySelector('input'); i.disabled = false; i.value = v; item.querySelector('button').setAttribute('aria-label', 'Remove ' + v); list.append(item) }); t.value = ''; el.dispatchEvent(new Event('input', {bubbles: true})) }"
+priv const TAG_ADD: str = "const t = evt.target; if (t.matches('.fc-tags-entry')) { const list = el.querySelector('.fc-tags-list'); t.value.split(',').map(v => v.trim()).filter(Boolean).forEach(v => { if ([...list.querySelectorAll('input')].some(i => i.value === v) || (el.dataset.max && list.children.length >= Number(el.dataset.max))) { return } const item = el.querySelector('.fc-tags-proto > li').cloneNode(true); item.querySelector('span').textContent = v; const i = item.querySelector('input'); i.disabled = false; i.value = v; item.querySelector('button').setAttribute('aria-label', REMOVE); list.append(item) }); t.value = ''; el.dispatchEvent(new Event('input', {bubbles: true})) }"
 
 /// A place to drop a file, around the browser's own field. Its form has `enctype="multipart/form-data"`, and the server
 /// checks the size and the kind again.
@@ -260,7 +260,7 @@ pub fn Html.file_upload(mut h: Html, p: FileUpload) {
     h.body()
     h.icon("upload", "fc-upload-icon")
     h.raw("<p class=\"fc-upload-title\">")
-    h.text(if !p.title.is_empty() { p.title.clone() } else if p.multiple { "Drop files here, or choose them" } else { "Drop a file here, or choose one" })
+    h.text(if !p.title.is_empty() { p.title.clone() } else if p.multiple { own("upload.title_multiple") } else { own("upload.title") })
     h.raw("</p>")
     if !p.hint.is_empty() {
         h.raw("<p")
@@ -277,7 +277,7 @@ pub fn Html.file_upload(mut h: Html, p: FileUpload) {
     h.flag("multiple", p.multiple)
     if p.max_bytes > 0 {
         h.attr("data-max-bytes", "${p.max_bytes}")
-        h.attr("data-too-large", "A chosen file is larger than the limit.")
+        h.attr("data-too-large", own("upload.too_large"))
         h.attr("data-on:change", "const big = [...el.files].some(f => f.size > Number(el.dataset.maxBytes)); el.setCustomValidity(big ? el.dataset.tooLarge : ''); big && el.reportValidity()")
         h.after_reset("el.setCustomValidity('')")
     }
@@ -318,10 +318,10 @@ pub fn Html.password_input(mut h: Html, p: PasswordInput) {
     h.attr("data-attr:type", "${s}Show ? 'text' : 'password'")
     if p.meter { h.attr("data-on:input", "const v = el.value; ${s}Score = !v ? 0 : v.length < 8 ? 1 : Math.min(4, 1 + (v.length >= 12) + (v.length >= 16) + (/[a-z]/.test(v) && /[A-Z]/.test(v)) + /\\d/.test(v) + /[^A-Za-z0-9]/.test(v))") }
     h.asked(p.required, p.disabled, p.invalid, if p.meter { classes("${p.id}-strength", p.described_by) } else { p.described_by.clone() }, [])
-    h.raw("<button type=\"button\" class=\"fc-password-toggle\" aria-label=\"Show password\"")
+    h.raw("<button type=\"button\" class=\"fc-password-toggle\" aria-label=\"${own("password.show")}\"")
     h.id("aria-controls", p.id)
     h.flag("disabled", p.disabled)
-    h.attr("data-attr:aria-label", "${s}Show ? 'Hide password' : 'Show password'")
+    h.attr("data-attr:aria-label", "${s}Show ? ${seroni.i18n.js_word("kit.password.hide")} : ${seroni.i18n.js_word("kit.password.show")}")
     h.attr("data-on:click", "${s}Show = !${s}Show")
     h.raw("><span")
     h.attr("data-show", "!${s}Show")
@@ -338,8 +338,8 @@ pub fn Html.password_input(mut h: Html, p: PasswordInput) {
         h.raw("><span></span><span></span><span></span><span></span></div><p")
         h.attr("id", "${p.id}-strength")
         h.raw(" class=\"fc-password-strength\" aria-live=\"polite\"")
-        h.attr("data-text", "['', 'Weak', 'Fair', 'Good', 'Strong'][${s}Score]")
-        h.raw("></p><p class=\"fc-password-help\">The meter is advice only; the password policy is checked when you save.</p>")
+        h.attr("data-text", "['', ${seroni.i18n.js_word("kit.password.weak")}, ${seroni.i18n.js_word("kit.password.fair")}, ${seroni.i18n.js_word("kit.password.good")}, ${seroni.i18n.js_word("kit.password.strong")}][${s}Score]")
+        h.raw("></p><p class=\"fc-password-help\">${own("password.help")}</p>")
     }
     h.raw("</div>")
 }
@@ -364,11 +364,13 @@ pub fn Html.secret_ref_input(mut h: Html, p: SecretRefInput) {
     h.some("name", p.name)
     h.some("value", p.value)
     h.attr("placeholder", p.placeholder)
-    h.raw(" pattern=\"([a-z0-9]+(-[a-z0-9]+)*:)?[a-z0-9]+(-[a-z0-9]+)*\" title=\"Lowercase letters, digits and single hyphens, with an optional store: prefix\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"")
+    h.raw(" pattern=\"([a-z0-9]+(-[a-z0-9]+)*:)?[a-z0-9]+(-[a-z0-9]+)*\" title=\"${own("secretref.title")}\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"")
     h.asked(p.required, p.disabled, p.invalid, classes("${p.id}-help", p.described_by), [])
     h.raw("<p")
     h.attr("id", "${p.id}-help")
-    h.raw(" class=\"text-sm leading-relaxed text-muted-foreground [&_a]:underline [&_a]:underline-offset-4\">The name of a secret held in the secret store, such as <code>billing-api-key</code> or <code>vault:billing-api-key</code>. This is a reference, not the secret value: never type or paste the value here.</p></div>")
+    h.raw(" class=\"text-sm leading-relaxed text-muted-foreground [&_a]:underline [&_a]:underline-offset-4\">")
+    h.raw(seroni.i18n.code_word("kit.secretref.help", [("example", "billing-api-key"), ("vaultExample", "vault:billing-api-key")]))
+    h.raw("</p></div>")
 }
 
 /// A text with suggestions, which the server searches while somebody types.

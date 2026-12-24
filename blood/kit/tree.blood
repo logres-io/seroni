@@ -80,7 +80,7 @@ pub enum RunState { Queued, Running, Succeeded, Failed, Cancelled }
 /// Work that takes longer than a request.
 pub struct LongRun {
     pub id: str,
-    pub title: str = "Background work",
+    pub title: str = label("long_run.title"),
     pub state: RunState,
     pub done: u64 = 0,
     /// 0 is not known.
@@ -103,11 +103,11 @@ pub fn Html.long_run(mut h: Html, p: LongRun) {
     if p.push is .Some(_) && !p.live.is_empty() { h.refuse("a run with a push and a stream") }
     for path in [p.live.clone(), p.cancel.clone()] { if !path.is_empty() && !plain_path(path) { h.refuse("a path '$path'") } }
     let (state, word, colour): (str, str, Severity) = match p.state {
-        .Queued => ("queued", "Waiting to start", .Secondary)
-        .Running => ("running", "Running", .Info)
-        .Succeeded => ("succeeded", "Finished", .Success)
-        .Failed => ("failed", "Failed", .Danger)
-        .Cancelled => ("cancelled", "Cancelled", .Warn)
+        .Queued => ("queued", own("long_run.state.queued"), .Secondary)
+        .Running => ("running", own("long_run.state.running"), .Info)
+        .Succeeded => ("succeeded", own("long_run.state.succeeded"), .Success)
+        .Failed => ("failed", own("long_run.state.failed"), .Danger)
+        .Cancelled => ("cancelled", own("long_run.state.cancelled"), .Warn)
     }
     h.raw("<div")
     h.attr("class", classes("fc-long-run", p.class))
@@ -137,15 +137,15 @@ pub fn Html.long_run(mut h: Html, p: LongRun) {
         let known = p.state == .Running && p.total > 0
         h.progress(Progress { label: p.title.clone(), value: if known { .Some(std.num.min(p.done, p.total).to_f64()) } else { .None }, max: if known { p.total.to_f64() } else { 100.0 } })
     }
-    if p.total > 0 { h.raw("<p class=\"fc-long-run-count\">${p.done} of ${p.total}</p>") } else if p.done > 0 { h.raw("<p class=\"fc-long-run-count\">${p.done} done</p>") }
-    if p.state == .Running && p.retrying { h.raw("<p class=\"fc-long-run-note\">A step failed. It will be tried again.</p>") }
-    if going && p.cancelling { h.raw("<p class=\"fc-long-run-note\">Stopping after the current step.</p>") }
-    if p.state == .Failed { h.alert(Alert { look: .Destructive, icon: "circle-x", title: "The work did not finish.", description: p.error.clone() }) }
+    if p.total > 0 { h.raw("<p class=\"fc-long-run-count\">${own("long_run.count", [("done", "${p.done}"), ("total", "${p.total}")])}</p>") } else if p.done > 0 { h.raw("<p class=\"fc-long-run-count\">${own("long_run.count_unknown", [("done", "${p.done}")])}</p>") }
+    if p.state == .Running && p.retrying { h.raw("<p class=\"fc-long-run-note\">${own("long_run.retrying")}</p>") }
+    if going && p.cancelling { h.raw("<p class=\"fc-long-run-note\">${own("long_run.stopping")}</p>") }
+    if p.state == .Failed { h.alert(Alert { look: .Destructive, icon: "circle-x", title: own("long_run.failed"), description: p.error.clone() }) }
     let (result, cancel) = (p.state == .Succeeded && !p.result.is_empty(), going && !p.cancelling && !p.cancel.is_empty())
     if result || cancel {
         h.raw("<div class=\"fc-long-run-actions\">")
-        if result { h.button(Button { look: .Outline, size: .Sm, href: p.result.clone(), icon: "download" }, text(if p.result_name.is_empty() { "Download the result" } else { p.result_name.clone() })) }
-        if cancel { h.button(Button { look: .Outline, size: .Sm, icon: "ban", attrs: [("data-action", p.cancel.clone()), ("data-on:click", "@post(el.dataset.action, {retryMaxCount: 0})")] }, text("Cancel")) }
+        if result { h.button(Button { look: .Outline, size: .Sm, href: p.result.clone(), icon: "download" }, text(if p.result_name.is_empty() { own("long_run.download") } else { p.result_name.clone() })) }
+        if cancel { h.button(Button { look: .Outline, size: .Sm, icon: "ban", attrs: [("data-action", p.cancel.clone()), ("data-on:click", "@post(el.dataset.action, {retryMaxCount: 0})")] }, text(own("long_run.cancel"))) }
         h.raw("</div>")
     }
     h.raw("</div>")

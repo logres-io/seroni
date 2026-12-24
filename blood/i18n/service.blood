@@ -1,0 +1,28 @@
+/// Which language a page has.
+namespace seroni.i18n
+
+/// The language of each request, and the words of the pages in it.
+pub shareable service Words {
+    fn language(call: seroni.http.Call) -> str
+    /// The page with every `word` in this language.
+    fn put(language: str, html: str) -> str
+}
+
+/// Only English, with the texts of the kit and of the framework's own pages.
+pub layer Words.English: Words fails { BadCatalog } {
+    let bundle: Bundle = Bundle.kit()?
+    fn language(call: seroni.http.Call) -> str { "en" }
+    fn put(language: str, html: str) -> str { worded(bundle, "en", html) }
+}
+
+/// The languages of the application: `Bundle.kit()` with its own catalogs on top. `supported` are the ones that a reader can
+/// get, besides English.
+pub layer Words.Of(bundle: Bundle, supported: Vec<str>): Words needs { Reader } {
+    fn language(call: seroni.http.Call) -> str { choose(supported, Reader.languages(call), call.head.header("accept-language") ?? "") }
+    fn put(language: str, html: str) -> str { worded(bundle, language, html) }
+}
+
+/// What a reader wants, before what the browser says: the language they set for themselves, and then their client's.
+pub shareable service Reader { fn languages(call: seroni.http.Call) -> Vec<str> }
+/// Only the browser says it.
+pub layer Reader.Unknown: Reader { fn languages(call: seroni.http.Call) -> Vec<str> { [] } }

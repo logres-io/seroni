@@ -145,8 +145,8 @@ pub struct Pages {
 }
 /// Links to numbered pages. For a list that grows, `pager` is better.
 pub fn Html.pages(mut h: Html, p: Pages) {
-    h.raw("<nav aria-label=\"pagination\" class=\"@container mx-auto flex w-full justify-center\"><ul class=\"flex flex-row flex-wrap items-center justify-center gap-1\"><li>")
-    h.step(p, p.previous, "Previous", false)
+    h.raw("<nav aria-label=\"${own("pagination.label")}\" class=\"@container mx-auto flex w-full justify-center\"><ul class=\"flex flex-row flex-wrap items-center justify-center gap-1\"><li>")
+    h.step(p, p.previous, own("pagination.previous"), false)
     h.raw("</li>")
     for it in p.items {
         h.raw("<li>")
@@ -154,7 +154,7 @@ pub fn Html.pages(mut h: Html, p: Pages) {
             .Gap => {
                 h.raw("<span class=\"flex size-9 items-center justify-center text-muted-foreground\">")
                 h.icon("ellipsis", "size-4")
-                h.raw("<span class=\"sr-only\">More pages</span></span>")
+                h.raw("<span class=\"sr-only\">${own("pagination.more_pages")}</span></span>")
             }
             .To { page, href } => {
                 h.raw("<a")
@@ -168,7 +168,7 @@ pub fn Html.pages(mut h: Html, p: Pages) {
         h.raw("</li>")
     }
     h.raw("<li>")
-    h.step(p, p.next, "Next", true)
+    h.step(p, p.next, own("pagination.next"), true)
     h.raw("</li></ul></nav>")
 }
 priv fn Html.step(mut h: Html, p: Pages, href: str, label: str, after: bool) {

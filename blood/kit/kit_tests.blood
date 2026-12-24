@@ -50,6 +50,14 @@ priv fn Props.unknown(p: Props) -> Option<str> fails { std.json.Bad } {
 
 priv fn props(c: std.json.Cursor) -> Props fails { std.json.Bad } { Props { src: std.text.from_utf8_lossy(c.raw()?), seen: [] } }
 
+/// The markup as an English reader gets it.
+priv fn english(move h: seroni.kit.Html) -> str fails { seroni.Error, seroni.i18n.BadCatalog } {
+    let html = h.finish()?.into_str()
+    let out = ""
+    provide { seroni.i18n.Words.English } { out = seroni.i18n.Words.put("en", html) }
+    out
+}
+
 /// A word that is none of the component's makes the fixture fail.
 priv struct Strange { word: str }
 
@@ -188,7 +196,7 @@ priv fn date_of(mut p: Props) -> seroni.kit.DateInput fails { std.json.Bad } {
     seroni.kit.DateInput { id: p.str("id")?, name: p.str("name")?, value: p.str("value")?, min: p.str("min")?, max: p.str("max")?, step: p.str("step")?, required: p.on("required")?, disabled: p.on("disabled")?, invalid: p.on("invalid")?, described_by: p.str("describedBy")?, class: p.str("class")?, attrs: p.attrs()? }
 }
 
-priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { std.json.Bad, Strange, seroni.Error } {
+priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { seroni.i18n.BadCatalog, std.json.Bad, Strange, seroni.Error } {
     let h = seroni.kit.Html.new()
     let inner = seroni.kit.Html.new()
     inner.raw(slots.str("default")?)
@@ -461,7 +469,7 @@ priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { s
     }
     if p.unknown()? is .Some(x) { fail Strange { word: x } }
     if slots.unknown()? is .Some(x) { fail Strange { word: x } }
-    .Some(h.finish()?.into_str())
+    .Some(english(h)?)
 }
 
 test "the shared fixtures" {
@@ -598,17 +606,17 @@ test "addresses and texts" {
     for a in ["javascript:alert(1)", " java\nscript:alert(1)", "JAVASCRIPT:x", "data:text/html,x", "vbscript:x", "é:x"] {
         let h = seroni.kit.Html.new()
         h.button(seroni.kit.Button { href: a.clone() }, seroni.kit.text("<b>"))
-        let got = h.finish()?.into_str()
+        let got = english(h)?
         if !got.contains("href=\"about:invalid#blocked\"") || got.contains("<b>") { taken.push(a.clone()) }
         let x = seroni.kit.Html.new()
         x.attrs([("formaction", a.clone())])
-        if !x.finish()?.into_str().contains("blocked") { taken.push(a.clone()) }
+        if !english(x)?.contains("blocked") { taken.push(a.clone()) }
     }
     assert taken == []
     for a in ["/a:b", "?q=a:b", "#a", "a", "HTTPS://x.example", "mailto:a@example.com", "tel:+27"] {
         let h = seroni.kit.Html.new()
         h.link("href", a)
-        assert h.finish()?.into_str() == " href=\"$a\""
+        assert english(h)? == " href=\"$a\""
     }
 }
 
@@ -616,7 +624,7 @@ priv layer Nothing: seroni.http.Api {
     fn routes() -> Vec<seroni.http.Route> { [] }
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { fail seroni.http.Refused.new(404, "NOT_FOUND", call.route) }
 }
-priv fn ask(path: str, more: str = "") -> seroni.http.Answer needs { std.sys.Clock, std.sys.Random } fails { http.RouteConflict } {
+priv fn ask(path: str, more: str = "") -> seroni.http.Answer needs { std.sys.Clock, std.sys.Random } fails { http.RouteConflict, seroni.i18n.BadCatalog } {
     let wire = ""
     provide { seroni.Ids.Live, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet } {
         provide { Nothing } { provide { seroni.kit.WithKit } { wire = seroni.http.send("GET $path HTTP/1.1\r\nHost: a\r\n$more\r\n")? } }
@@ -653,9 +661,17 @@ test "the style sheet and the icons" {
     }
 }
 
-priv layer Paper: seroni.http.Api needs { seroni.pages.Frame } {
+priv layer Paper: seroni.http.Api needs { seroni.pages.Frame, seroni.i18n.Words } {
     fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("page", "/{a}/{b}", .Public)] }
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.param("a")? == "changes" {
+            let c = seroni.pages.Changes.new()
+            seroni.kit.show(mut c, seroni.kit.text("a <b>\nc"))?
+            c.content(seroni.kit.text("the content").finish()?)
+            seroni.kit.close(mut c, "new-order")?
+            seroni.kit.say(mut c, seroni.kit.Message { summary: "Placed <1>" })?
+            return c.answer(call)
+        }
         seroni.pages.Site { styles: [seroni.kit.STYLE] }.answer(call, "A page", seroni.kit.text("the content").finish()?)?
     }
 }
@@ -669,11 +685,11 @@ priv layer Around: seroni.pages.Frame {
         seroni.kit.dress(call, .Some(seroni.kit.Shell { nav, user: seroni.kit.ShellUser { name: "<Ada>" } }), page)?
     }
 }
-priv fn page_at(path: str, cookies: str = "", more: str = "") -> str needs { std.sys.Clock, std.sys.Random } fails { http.RouteConflict } {
+priv fn page_at(path: str, cookies: str = "", more: str = "") -> str needs { std.sys.Clock, std.sys.Random } fails { http.RouteConflict, seroni.i18n.BadCatalog } {
     let wire = ""
     let sent = if cookies.is_empty() { "" } else { "Cookie: $cookies\r\n" }
     provide { seroni.Ids.Live, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet } {
-        provide { Around, Paper } { wire = seroni.http.send("GET $path HTTP/1.1\r\nHost: a\r\n$sent$more\r\n")? }
+        provide { Around, seroni.i18n.Words.English } { provide { Paper } { wire = seroni.http.send("GET $path HTTP/1.1\r\nHost: a\r\n$sent$more\r\n")? } }
     }
     seroni.http.read_answer(wire).body
 }
@@ -727,7 +743,7 @@ test "what can be opened stays open when its page is fetched again" {
     h.sheet(seroni.kit.Sheet { id: "d", title: "D" }, seroni.kit.nothing(), seroni.kit.nothing())
     h.menu(seroni.kit.Menu { id: "e" }, seroni.kit.nothing(), seroni.kit.nothing())
     h.accordion(seroni.kit.Accordion {}, [seroni.kit.Tab { value: "f", label: "F", content: seroni.kit.nothing() }])
-    let shown = h.finish()?.into_str()
+    let shown = english(h)?
     assert shown.split("data-preserve-attr=\"open\"").len() == 7
 }
 
@@ -766,12 +782,9 @@ test "messages and dialogs are beside what is fetched again" {
 }
 
 test "changes to an open page" {
-    let c = seroni.pages.Changes.new()
-    seroni.kit.show(mut c, seroni.kit.text("a <b>\nc"))?
-    c.content(seroni.kit.text("the content").finish()?)
-    seroni.kit.close(mut c, "new-order")?
-    seroni.kit.say(mut c, seroni.kit.Message { summary: "Placed <1>" })?
-    let events = std.text.from_utf8_lossy(c.answer().body.as_bytes()).split("event: datastar-patch-elements\n")
+    let wire = ""
+    provide { std.sys.Host } { wire = page_at("/changes/x")? }
+    let events = wire.split("event: datastar-patch-elements\n")
     assert events.len() == 5
     assert events[1] == "data: selector #fw-dialogs\ndata: mode inner\ndata: elements a &lt;b&gt;\ndata: elements c\n\n"
     assert events[2] == "data: elements <div id=\"fw-page\">the content</div>\n\n"
@@ -792,7 +805,7 @@ test "what a list says is said again when its page was fetched" {
     let options = seroni.kit.choices(["a", "b", "c"])
     let h = seroni.kit.Html.new()
     h.multi_select(seroni.kit.MultiSelect { id: "m", name: "m", label: "M", choices: options.clone(), selected: ["c", "a", "gone"] })
-    let several = h.finish()?.into_str()
+    let several = english(h)?
     assert several.contains(">a, c</span>") && several.contains("data-text=\"((d, c) =&gt;") && several.contains("data-preserve-attr=\"open\"")
     for (name, links, good) in [("m", 0u64, true), ("", 3u64, true), ("", 0u64, false), ("", 2u64, false)] {
         let one = seroni.kit.Html.new()
@@ -850,7 +863,7 @@ test "the pages with numbers" {
     for (page, pages) in [(1u64, 1u64), (1, 9), (3, 9), (4, 9), (8, 9), (9, 9), (99, 9), (0, 0), (2, 4), (5, 5)] {
         let h = seroni.kit.Html.new()
         h.numbered(seroni.kit.Numbered { page, pages, total: 420, noun: "users", href: "?page={page}" })
-        let parts = h.finish()?.into_str().split("fc-page-link")
+        let parts = english(h)?.split("fc-page-link")
         // Without the two arrows at each end.
         seen.push(std.text.join(["${parts[i].split("</")[0].split(">")[1]}${if parts[i].contains("aria-current") { "*" } else { "" }}" for i in 3..parts.len() - 2], " "))
     }
@@ -877,7 +890,7 @@ test "what a list refuses" {
     // What is refused has neither its address nor what it does.
     let h = seroni.kit.Html.new()
     h.context_menu("a", [seroni.kit.Act { icon: "trash-2", label: "Delete", href: "/gone", attrs: [("data-on:click", "gone")], refused: "No." }])
-    assert !h.finish()?.into_str().contains("gone")
+    assert !english(h)?.contains("gone")
 }
 
 test "a list that is fetched again keeps what the browser wrote" {
@@ -886,7 +899,7 @@ test "a list that is fetched again keeps what the browser wrote" {
     h.toolbar(seroni.kit.Toolbar { id: "a", action: "/", search: "Search" }, seroni.kit.text("x"), seroni.kit.nothing())
     h.row_actions(seroni.kit.RowActions { id: "b", menu: one.clone() })
     h.context_menu("c", one)
-    let shown = h.finish()?.into_str()
+    let shown = english(h)?
     assert shown.split(" popover ").len() == 4 && shown.split("data-preserve-attr=\"style\"").len() == 4 && shown.contains("fc-toolbar-search\" data-ignore-morph>")
 }
 
@@ -923,7 +936,7 @@ test "what a chart refuses" {
     for v in [10_000_000_000.0f64, -10_000_000_000.0, 0.0] {
         let g = seroni.kit.Html.new()
         g.bars(seroni.kit.Chart { title: "A", categories: day.clone(), series: [seroni.kit.Series { label: "A", values: [v] } for _ in 0..8], height: 2000 }, v >= 0.0)
-        assert g.finish()?.into_str().contains("fc-chart-axis")
+        assert english(g)?.contains("fc-chart-axis")
     }
 }
 
@@ -938,7 +951,7 @@ test "months" {
     for m in ["1900-02", "2000-02", "2024-02", "2027-02", "0001-01", "9999-12"] {
         let h = seroni.kit.Html.new()
         h.calendar(seroni.kit.Calendar { id: "c", month: m.clone(), href: "/{date}" })
-        let html = h.finish()?.into_str()
+        let html = english(h)?
         seen.push("${html.split("href=\"/$m-").len() - 1}/${html.split("<td></td>").len() - 1}/${html.split("<tr>").len() - 2}")
         assert html.split("<td>").len() - 1 == (html.split("<tr>").len() - 2) * 7
     }
@@ -954,7 +967,7 @@ test "months" {
 test "what was fetched into a tree stays" {
     let h = seroni.kit.Html.new()
     h.tree("Places", [seroni.kit.Node { label: "A", branch: true, id: "a" }, seroni.kit.Node { label: "B", id: "b", children: [seroni.kit.Node { label: "C" }] }])
-    let shown = h.finish()?.into_str()
+    let shown = english(h)?
     assert shown.contains("id=\"a\" data-ignore-morph>") && shown.contains("id=\"b\">")
 }
 
@@ -973,7 +986,7 @@ test "what can be picked may be any text" {
         seroni.kit.Pick { value: odd.clone(), key: "a", name: "Odd", picked: true, group: "g" }, seroni.kit.Pick { value: "b", name: "B", group: "g" },
         seroni.kit.Pick { value: "c", name: "C", locked: true, group: "g" }, seroni.kit.Pick { value: "d", name: "D", group: "h" },
     ] })
-    let shown = h.finish()?.into_str()
+    let shown = english(h)?
     let signals = plain(shown.split("data-signals=\"")[1].split("\"")[0].clone())
     // A slot for each that can change, so none for the locked one.
     assert signals == "{picked: ['a\\'b\\\\c\\n\\x3c/script>\"', '', ''], pickQ: ''}"
@@ -985,10 +998,10 @@ test "what can be picked may be any text" {
     }
 }
 
-priv fn md_of(source: str) -> str fails { seroni.Error } {
+priv fn md_of(source: str) -> str fails { seroni.i18n.BadCatalog, seroni.Error } {
     let h = seroni.kit.Html.new()
     h.markdown(source)
-    let all = h.finish()?.into_str()
+    let all = english(h)?
     std.text.replace(all[25..all.len() - 6].clone(), "\n", "")
 }
 test "Markdown keeps only what is on the list" {
@@ -1131,4 +1144,17 @@ test "the scripts of the editor and the diagrams" {
         assert b.status == 200 && b.body == bundle && b.header("cache-control") == "public, max-age=31536000, immutable"
         for other in ["../go/ui/assets/files/fc-diagram.js", "nowhere.js"] { assert (try seroni.kit.Mermaid.open(other)) is .Err(_) }
     }
+}
+
+test "the kit in another language" {
+    let h = seroni.kit.Html.new()
+    h.password_input(seroni.kit.PasswordInput { id: "p", name: "p", signal: "pw", meter: true })
+    h.multi_select(seroni.kit.MultiSelect { id: "m", name: "m", label: "<Merk>", choices: seroni.kit.choices(["a", "b", "c", "d"]), selected: ["a", "b", "c", "d"], chips: true })
+    h.calendar(seroni.kit.Calendar { id: "c", month: "2028-02", href: "/{date}" })
+    let html = h.finish()?.into_str()
+    let shown = ""
+    let b = seroni.i18n.Bundle.kit()?
+    provide { seroni.i18n.Reader.Unknown } { provide { seroni.i18n.Words.Of(b, ["af"]) } { shown = seroni.i18n.Words.put("af", html) } }
+    for part in ["Februarie 2028", "Dinsdag 29 Februarie 2028", b.say("af", "kit.password.show"), "'${b.say("af", "kit.password.strong")}'", b.say("af", "kit.multiselect.selected", [("count", "4")]), "data-many-label=\"${b.say("af", "kit.multiselect.selected", [("count", "{0}")])}\"", b.say("af", "kit.multiselect.remove", [("label", "a")])] { assert shown.contains(part) }
+    assert !shown.contains("kit.") && !shown.contains("Remove") && !shown.contains("February")
 }

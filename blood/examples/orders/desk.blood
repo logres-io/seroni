@@ -38,14 +38,14 @@ fn desk_html(site: seroni.pages.Site, cx: seroni.Context, w: Wanted, all: Vec<Or
     let h = seroni.kit.Html.new()
     h.raw("<div class=\"flex flex-col gap-4\">")
     let actions = seroni.kit.Html.new()
-    if cx.may(PLACE) { actions.button(seroni.kit.Button { href: "/desk/orders/new", icon: "plus", attrs: seroni.kit.fetches() }, seroni.kit.text("New order")) }
-    h.page_header_with("Orders", "Newest first", actions)
+    if cx.may(PLACE) { actions.button(seroni.kit.Button { href: "/desk/orders/new", icon: "plus", attrs: seroni.kit.fetches() }, seroni.kit.text(seroni.i18n.word("app.new_order"))) }
+    h.page_header_with(seroni.i18n.word("app.orders"), seroni.i18n.word("app.newest_first"), actions)
 
     let filters = seroni.kit.Html.new()
-    filters.filter(seroni.kit.Filter { name: "status", label: "State", placeholder: "All states", choices: seroni.kit.choices(STATES), selected: w.status.clone(), auto_submit: true })
+    filters.filter(seroni.kit.Filter { name: "status", label: seroni.i18n.word("app.state"), placeholder: seroni.i18n.word("app.all_states"), choices: [seroni.kit.Choice { value: s.clone(), label: state_word(s) } for s in STATES], selected: w.status.clone(), auto_submit: true })
     let filtered = !w.name.is_empty() || !w.status.is_empty()
     h.toolbar(seroni.kit.Toolbar {
-        id: "orders", action: DESK, search: "Search customers", query: w.name.clone(), sizes: [n for n in SIZES], size: w.size.to_u64(),
+        id: "orders", action: DESK, search: seroni.i18n.word("app.search_customers"), query: w.name.clone(), sizes: [n for n in SIZES], size: w.size.to_u64(),
         clear_href: if filtered { DESK } else { "" }, active: if w.status.is_empty() { 0 } else { 1 },
         clear_attrs: seroni.kit.clears_list(), search_attrs: seroni.kit.searches(), form_attrs: seroni.kit.live_list(),
     }, filters, seroni.kit.nothing())
@@ -53,9 +53,9 @@ fn desk_html(site: seroni.pages.Site, cx: seroni.Context, w: Wanted, all: Vec<Or
     let rows = seroni.kit.Html.new()
     let shown = std.num.min(all.len(), w.size.to_u64())
     for i in 0..shown { rows.desk_row(all[i], cx.may(CANCEL)) }
-    h.data_table(seroni.kit.DataTable { columns: seroni.kit.columns(["Customer", "Quantity", "State", ""]), empty: if all.is_empty() { .Some(seroni.kit.Empty { message: if filtered { "No order matches." } else { "No orders yet." } }) } else { .None } }, rows)
+    h.data_table(seroni.kit.DataTable { columns: seroni.kit.columns([seroni.i18n.word("app.customer"), seroni.i18n.word("app.quantity"), seroni.i18n.word("app.state"), ""]), empty: if all.is_empty() { .Some(seroni.kit.Empty { message: if filtered { seroni.i18n.word("app.none_match") } else { seroni.i18n.word("app.none_yet") } }) } else { .None } }, rows)
     h.pager(seroni.kit.Pager {
-        summary: if shown == 1 { "1 order" } else { "$shown orders" }, link_attrs: seroni.kit.stays_on_list(),
+        summary: seroni.i18n.word("app.shown", [("count", "$shown")]), link_attrs: seroni.kit.stays_on_list(),
         newest_href: if w.before.is_empty() { "" } else { w.address("") }, older_href: if all.len() > shown { w.address(all[shown - 1].id) } else { "" },
     })
     // A page that came with its dialog does not fetch itself: the list has no dialog.
@@ -67,10 +67,12 @@ fn desk_html(site: seroni.pages.Site, cx: seroni.Context, w: Wanted, all: Vec<Or
     h.raw("</div>")
     h.finish()?
 }
+/// `s` is one of `STATES`.
+priv fn state_word(s: str) -> str { seroni.i18n.word("app.state.$s") }
 priv fn seroni.kit.Html.desk_row(mut h: seroni.kit.Html, o: Order, may_cancel: bool) {
-    let menu: Vec<seroni.kit.Act> = [seroni.kit.Act { icon: "eye", label: "Open", href: "/orders/${o.id}/page" }]
+    let menu: Vec<seroni.kit.Act> = [seroni.kit.Act { icon: "eye", label: seroni.i18n.word("app.open"), href: "/orders/${o.id}/page" }]
     if may_cancel {
-        menu.push(seroni.kit.Act { icon: "trash-2", label: "Cancel…", danger: true, href: "/desk/orders/${o.id}/cancel", attrs: seroni.kit.fetches(), refused: if o.status == "PLACED" { "" } else { "Only an order that was not sent can be cancelled." } })
+        menu.push(seroni.kit.Act { icon: "trash-2", label: seroni.i18n.word("app.cancel_ask"), danger: true, href: "/desk/orders/${o.id}/cancel", attrs: seroni.kit.fetches(), refused: if o.status == "PLACED" { "" } else { seroni.i18n.word("app.cannot_cancel") } })
     }
     let cells = seroni.kit.Html.new()
     let link = seroni.kit.Html.new()
@@ -79,13 +81,13 @@ priv fn seroni.kit.Html.desk_row(mut h: seroni.kit.Html, o: Order, may_cancel: b
     link.body()
     link.text(o.customer)
     link.end("a")
-    link.context_menu("menu-${o.id}", menu, "Actions for ${o.customer}")
+    link.context_menu("menu-${o.id}", menu, seroni.i18n.word("app.actions_for", [("customer", o.customer.clone())]))
     cells.cell(link)
     let quantity = seroni.kit.Html.new()
     quantity.local_number("${o.quantity}")
     cells.cell(quantity)
     let state = seroni.kit.Html.new()
-    state.badge(seroni.kit.Badge { look: look_of(o.status) }, seroni.kit.text(o.status))
+    state.badge(seroni.kit.Badge { look: look_of(o.status) }, seroni.kit.text(state_word(o.status)))
     cells.cell(state)
     cells.row_actions(seroni.kit.RowActions { id: "row-${o.id}", row: o.customer.clone(), menu })
     h.row(seroni.kit.Row { attrs: seroni.kit.opens_menu("menu-${o.id}") }, cells)
@@ -94,14 +96,14 @@ priv fn seroni.kit.Html.desk_row(mut h: seroni.kit.Html, o: Order, may_cancel: b
 const CANCEL_ORDER: str = "cancel-order"
 fn ask_to_cancel(o: Order) -> seroni.kit.Html {
     let h = seroni.kit.Html.new()
-    h.confirm(seroni.kit.Confirm { id: CANCEL_ORDER, action: "/desk/orders/${o.id}/cancel", title: "Cancel this order?", message: "The parcel for ${o.customer} will not be sent. This cannot be undone.", confirm: "Cancel the order", tone: .Danger, open: true, live: true })
+    h.confirm(seroni.kit.Confirm { id: CANCEL_ORDER, action: "/desk/orders/${o.id}/cancel", title: seroni.i18n.word("app.cancel_title"), message: seroni.i18n.word("app.cancel_message", [("customer", o.customer.clone())]), confirm: seroni.i18n.word("app.cancel_confirm"), tone: .Danger, open: true, live: true })
     h
 }
 
 fn new_order(t: Typed, wrong: Option<seroni.Error>) -> seroni.kit.Html {
     let whole = match wrong { .Some(e) => if field_of(e).is_empty() { e.message.clone() } else { "" }, .None => "" }
     let h = seroni.kit.Html.new()
-    h.form_dialog(seroni.kit.FormDialog { id: NEW_ORDER, title: "New order", action: "/desk/orders/new", submit: "Place order", signal: "newOrder", open: true, error: whole }, new_order_fields(t, wrong))
+    h.form_dialog(seroni.kit.FormDialog { id: NEW_ORDER, title: seroni.i18n.word("app.new_order"), action: "/desk/orders/new", submit: seroni.i18n.word("app.place_order"), signal: "newOrder", open: true, error: whole }, new_order_fields(t, wrong))
     h
 }
 /// Each has an id of its own, so an answer replaces it.
@@ -110,22 +112,22 @@ priv fn new_order_fields(t: Typed, wrong: Option<seroni.Error>) -> seroni.kit.Ht
     let (customer, quantity, email) = (said(wrong, "customer"), said(wrong, "quantity"), said(wrong, "email"))
     let c = seroni.kit.Html.new()
     c.input(seroni.kit.Input { id: "customer", name: "customer", value: t.customer.clone(), required: true, invalid: !customer.is_empty(), described_by: if customer.is_empty() { "" } else { "customer-err" } })
-    h.field(seroni.kit.Field { label: "Customer", target: "customer", required: true, error: customer, attrs: [("id", "customer-field")] }, c)
+    h.field(seroni.kit.Field { label: seroni.i18n.word("app.customer"), target: "customer", required: true, error: customer, attrs: [("id", "customer-field")] }, c)
     let q = seroni.kit.Html.new()
     q.number_input(seroni.kit.NumberInput { id: "quantity", name: "quantity", value: t.quantity.clone(), min: "1", max: "1000", required: true, invalid: !quantity.is_empty(), described_by: if quantity.is_empty() { "" } else { "quantity-err" } })
-    h.field(seroni.kit.Field { label: "Quantity", target: "quantity", required: true, error: quantity, attrs: [("id", "quantity-field")] }, q)
+    h.field(seroni.kit.Field { label: seroni.i18n.word("app.quantity"), target: "quantity", required: true, error: quantity, attrs: [("id", "quantity-field")] }, q)
     let m = seroni.kit.Html.new()
     m.input(seroni.kit.Input { id: "email", name: "email", value: t.email.clone(), invalid: !email.is_empty(), described_by: if email.is_empty() { "" } else { "email-err" } })
-    h.field(seroni.kit.Field { label: "E-mail", target: "email", description: "Where the confirmation goes.", error: email, attrs: [("id", "email-field")] }, m)
+    h.field(seroni.kit.Field { label: seroni.i18n.word("app.email"), target: "email", description: seroni.i18n.word("app.email_help"), error: email, attrs: [("id", "email-field")] }, m)
     h
 }
 /// The field that an error is about, or "" when it is about the whole order.
 priv fn field_of(e: seroni.Error) -> str { match e.code { "CUSTOMER_REQUIRED" => "customer", "QUANTITY_REQUIRED" => "quantity", "EMAIL_INVALID" => "email", _ => "" } }
 
-priv fn said(wrong: Option<seroni.Error>, field: str) -> str { match wrong { .Some(e) => if field_of(e) == field { e.message.clone() } else { "" }, .None => "" } }
+priv fn said(wrong: Option<seroni.Error>, field: str) -> str { match wrong { .Some(e) => if field_of(e) == field { seroni.i18n.problem(e.code, e.message) } else { "" }, .None => "" } }
 
 /// The dialog stays, with what was typed. Only its fields and its error change.
-fn wrong_order(t: Typed, e: seroni.Error) -> http.Response fails { seroni.Error } {
+fn wrong_order(call: seroni.http.Call, t: Typed, e: seroni.Error) -> http.Response needs { seroni.i18n.Words } fails { seroni.Error } {
     let field = field_of(e)
     let h = seroni.kit.Html.new()
     h.form_error(NEW_ORDER, if field.is_empty() { e.message.clone() } else { "" })
@@ -133,5 +135,5 @@ fn wrong_order(t: Typed, e: seroni.Error) -> http.Response fails { seroni.Error 
     let c = seroni.pages.Changes.new()
     c.replace(h.finish()?)
     if !field.is_empty() { seroni.kit.focus(mut c, field)? }
-    c.answer()
+    c.answer(call)
 }

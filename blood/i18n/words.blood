@@ -1,0 +1,136 @@
+/// Words in the reader's language, by docs/contracts/i18n.md. A page is written with `word("app.greeting", [("name", name)])`
+/// wherever a text goes, and it is put into the language of its reader once, when it is answered (`seroni.pages`).
+namespace seroni.i18n
+
+/// The message under this key, with a text for each `{name}` in it. It is a text like any other, so it goes into labels, titles
+/// and attributes too, and into another word as an argument. What it says is known only when the page is answered: do not
+/// measure it, cut it or compare it.
+pub fn word(key: str, args: Vec<(str, str)> = []) -> str { token("t", key, args) }
+
+/// The same, as a string in an expression of Datastar, quotes included. The arguments are expressions themselves.
+pub fn js_word(key: str, args: Vec<(str, str)> = []) -> str { token("j", key, args) }
+
+/// The same, with every argument in a `<code>`.
+pub fn code_word(key: str, args: Vec<(str, str)>, class: str = "") -> str {
+    let all: Vec<(str, str)> = [("", class.clone())]
+    for (k, v) in args { all.push((k.clone(), v.clone())) }
+    token("c", key, all)
+}
+
+/// What is wrong with a field: the message `validation.{code}`, or `message` when no language has one or it needs a parameter
+/// that is not given.
+pub fn problem(code: str, message: str, params: Vec<(str, str)> = []) -> str {
+    let all: Vec<(str, str)> = [("", message.clone())]
+    for (k, v) in params { all.push((k.clone(), v.clone())) }
+    token("v", "validation.$code", all)
+}
+
+// The four are not allowed in HTML, so no page has them otherwise.
+priv const OPEN: u8 = 1
+priv const NAME: u8 = 2
+priv const VALUE: u8 = 3
+priv const CLOSE: u8 = 4
+
+priv fn token(mode: str, key: str, args: Vec<(str, str)>) -> str {
+    let out = "\u{1}$mode$key"
+    for (name, value) in args { out.push("\u{2}$name\u{3}$value") }
+    out.push("\u{4}")
+    out
+}
+
+/// Puts every word of a page into a language. The texts around them are escaped already, and so are the arguments.
+fn worded(b: Bundle, language: str, html: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < html.len() {
+        if html.byte(i) > CLOSE || html.byte(i) == 0 { i += 1; continue }
+        out.push(html[from..i])
+        // Somebody typed what is no word of ours: it goes, and nothing after it does.
+        let next = i + 1
+        if html.byte(i) == OPEN && read(b, language, html, i, 0) is .Some(found) {
+            out.push(found.text)
+            next = found.end
+        }
+        i = next
+        from = next
+    }
+    out.push(html[from..])
+    out
+}
+
+priv struct Read { text: str, end: u64 }
+/// More than any text that is a word. It keeps what somebody typed from being read again and again.
+priv const LONGEST: u64 = 8192
+
+/// The word that begins at `at`. It ends in the same text or attribute, so markup is never part of one.
+priv fn read(b: Bundle, language: str, html: str, at: u64, depth: u64) -> Option<Read> {
+    let limit = std.num.min(html.len(), at + LONGEST)
+    if at + 2 >= limit || depth > 2 { return .None }
+    let mode = html.byte(at + 1)
+    let i = at + 2
+    while i < limit && html.byte(i) > CLOSE { i += 1 }
+    if i >= limit { return .None }
+    if !is_key(html[at + 2..i]) { return .None }
+    let key = html[at + 2..i].clone()
+    let args: Vec<(str, str)> = []
+    while html.byte(i) != CLOSE {
+        if html.byte(i) != NAME { return .None }
+        let begin = i + 1
+        i = begin
+        while i < limit && is_name_byte(html.byte(i)) { i += 1 }
+        if i >= limit || html.byte(i) != VALUE { return .None }
+        let name = html[begin..i].clone()
+        let value = ""
+        i += 1
+        let from = i
+        while i < limit {
+            let c = html.byte(i)
+            if c == '<' || c == '"' { return .None }
+            if c == OPEN {
+                let inner = read(b, language, html, i, depth + 1) ?? return .None
+                value.push(html[from..i])
+                value.push(inner.text)
+                i = inner.end
+                from = i
+                continue
+            }
+            if c == VALUE { return .None }
+            if c == NAME || c == CLOSE { break }
+            i += 1
+        }
+        if i >= limit { return .None }
+        value.push(html[from..i])
+        args.push((name, value))
+    }
+    let text = match mode {
+        't' => filled(escaped(b.message(language, key, args)), args)
+        'v' => {
+            if args.is_empty() { return .None }
+            if b.answers(language, key, args) { filled(escaped(b.message(language, key, args)), args) } else { args[0].1.clone() }
+        }
+        'c' => {
+            if args.is_empty() { return .None }
+            let open = if args[0].1.is_empty() { "<code>" } else { "<code class=\"${args[0].1}\">" }
+            let parts: Vec<(str, str)> = [(name.clone(), "$open$value</code>") for (name, value) in args]
+            filled(escaped(b.message(language, key, args)), parts)
+        }
+        'j' => {
+            let parts: Vec<(str, str)> = [(name.clone(), "' + $value + '") for (name, value) in args]
+            let s = "'${filled(escaped(js_escaped(b.message(language, key, args))), parts)}'"
+            // Without the empty strings at both ends.
+            if s.starts_with("'' + ") { s = s[5..].clone() }
+            if s.ends_with(" + ''") { s = s[..s.len() - 5].clone() }
+            s
+        }
+        _ => return .None
+    }
+    .Some(Read { text, end: i + 1 })
+}
+
+priv fn escaped(s: str) -> str {
+    let b = http.HtmlBuf.new()
+    b.text(s)
+    b.finish().into_str()
+}
+priv fn js_escaped(s: str) -> str { std.text.replace(std.text.replace(std.text.replace(s, "\\", "\\\\"), "'", "\\'"), "\n", "\\n") }

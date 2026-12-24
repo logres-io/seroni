@@ -167,7 +167,7 @@ pub fn Html.shell(mut h: Html, s: Shell, move page: Html) {
     h.raw("<div class=\"fc-sidebar-backdrop\" aria-hidden=\"true\"")
     h.attr("data-on:click", CLOSE_MOBILE)
     h.attr("data-on:keydown__window", ESCAPE_MOBILE)
-    h.raw("></div><div class=\"fc-main\"><header class=\"fc-topbar\"><button type=\"button\" id=\"fc-topbar-menu\" class=\"fc-topbar-menu\" aria-label=\"Open navigation\" aria-controls=\"fc-sidebar\" aria-expanded=\"false\"")
+    h.raw("></div><div class=\"fc-main\"><header class=\"fc-topbar\"><button type=\"button\" id=\"fc-topbar-menu\" class=\"fc-topbar-menu\" aria-label=\"${own("appshell.open_nav")}\" aria-controls=\"fc-sidebar\" aria-expanded=\"false\"")
     h.attr("data-attr:aria-expanded", r"$sidebarMobileOpen ? 'true' : 'false'")
     h.attr("data-on:click", OPEN_MOBILE)
     h.body()
@@ -206,16 +206,16 @@ pub fn Html.sidebar(mut h: Html, s: Shell) {
         h.bolt(s.brand)
         h.raw("</span>")
     }
-    h.raw("</a><button type=\"button\" id=\"fc-sidebar-close\" class=\"fc-sidebar-close\" aria-label=\"Close navigation\"")
+    h.raw("</a><button type=\"button\" id=\"fc-sidebar-close\" class=\"fc-sidebar-close\" aria-label=\"${own("appshell.close_nav")}\"")
     h.attr("data-on:click", CLOSE_MOBILE)
     h.body()
     h.icon("x", "size-[1.25rem]")
-    h.raw("</button><button type=\"button\" class=\"fc-collapse-btn\" aria-label=\"Collapse sidebar\" aria-expanded=\"true\"")
+    h.raw("</button><button type=\"button\" class=\"fc-collapse-btn\" aria-label=\"${own("appshell.collapse")}\" aria-expanded=\"true\"")
     h.attr("data-attr:aria-expanded", r"$sidebarCollapsed ? 'false' : 'true'")
     h.attr("data-on:click", COLLAPSE)
     h.body()
     h.icon("chevron-left", "size-[1rem]")
-    h.raw("</button></div><nav class=\"fc-sidebar-nav\" aria-label=\"Main\"")
+    h.raw("</button></div><nav class=\"fc-sidebar-nav\" aria-label=\"${own("appshell.main")}\"")
     let open = s.opened()
     let sections = false
     for g in s.nav { if !g.label.is_empty() { sections = true } }
@@ -228,7 +228,7 @@ pub fn Html.sidebar(mut h: Html, s: Shell) {
     for g in s.nav {
         if g.label.is_empty() { for x in g.items { h.nav_link(x, "fc-nav-item") } } else { h.nav_section(g, g.slug() == open) }
     }
-    h.raw("</nav><div class=\"fc-sidebar-footer\"><button type=\"button\" class=\"fc-user-trigger\" popovertarget=\"fc-user-menu\" aria-label=\"Account menu\"><span class=\"fc-avatar\">")
+    h.raw("</nav><div class=\"fc-sidebar-footer\"><button type=\"button\" class=\"fc-user-trigger\" popovertarget=\"fc-user-menu\" aria-label=\"${own("appshell.account_menu")}\"><span class=\"fc-avatar\">")
     h.text(s.user.initials)
     h.raw("</span><span class=\"fc-user-text min-w-0 flex-1\"><span class=\"fc-user-name\">")
     h.text(s.user.name)
@@ -304,15 +304,15 @@ pub fn Html.user_menu(mut h: Html, s: Shell) {
     h.raw("</p></div></div>")
     if !s.profile_href.is_empty() || !s.reset_password_href.is_empty() {
         h.raw("<div class=\"border-t border-border p-2\">")
-        h.menu_link(s.profile_href, "user", "Profile")
-        h.menu_link(s.reset_password_href, "key-round", "Reset Password")
+        h.menu_link(s.profile_href, "user", own("appshell.profile"))
+        h.menu_link(s.reset_password_href, "key-round", own("appshell.reset_password"))
         h.raw("</div>")
     }
     if s.theme is .Some(now) {
-        h.raw("<div class=\"border-t border-border p-2\"><div class=\"fc-theme-choice\" role=\"group\" aria-label=\"Theme\">")
-        h.theme_choice(now == .System, "system", "monitor", "System", USE_SYSTEM)
-        h.theme_choice(now == .Light, "light", "sun", "Light", USE_LIGHT)
-        h.theme_choice(now == .Dark, "dark", "moon", "Dark", USE_DARK)
+        h.raw("<div class=\"border-t border-border p-2\"><div class=\"fc-theme-choice\" role=\"group\" aria-label=\"${own("theme.label")}\">")
+        h.theme_choice(now == .System, "system", "monitor", own("theme.system"), USE_SYSTEM)
+        h.theme_choice(now == .Light, "light", "sun", own("theme.light"), USE_LIGHT)
+        h.theme_choice(now == .Dark, "dark", "moon", own("theme.dark"), USE_DARK)
         h.raw("</div></div>")
     }
     h.raw("<div class=\"border-t border-border p-2\"><form method=\"post\"")
@@ -320,7 +320,7 @@ pub fn Html.user_menu(mut h: Html, s: Shell) {
     h.attrs(s.sign_out_attrs)
     h.raw("><button type=\"submit\" class=\"fc-menu-item danger\">")
     h.icon("log-out", "size-[1.1rem]")
-    h.raw("Sign Out</button></form></div><div class=\"flex justify-between border-t border-border px-4 py-2.5 text-xs text-muted-foreground\"><span>Version</span><span>")
+    h.raw("${own("appshell.sign_out")}</button></form></div><div class=\"flex justify-between border-t border-border px-4 py-2.5 text-xs text-muted-foreground\"><span>${own("appshell.version")}</span><span>")
     h.text(s.version)
     h.raw("</span></div></div>")
 }

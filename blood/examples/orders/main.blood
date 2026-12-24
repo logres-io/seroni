@@ -28,7 +28,7 @@ priv fn settings() -> Vec<seroni.config.Declared> {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.http.RequestLog.Stderr } {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.http.RequestLog.Stderr, seroni.i18n.Reader.Unknown } {
         let all = seroni.auth.routes()
         for r in routes() { all.push(r.clone()) }
         for r in seroni.logres.workflows.admin_routes("orders") { all.push(r.clone()) }
@@ -54,6 +54,7 @@ priv fn not_started(why: str) -> NotStarted { NotStarted { why: why.clone() } }
 
 /// Runs the service, or `sync [--dry-run]`. The exit code.
 priv fn start(args: [str]) -> u8 needs {
+    seroni.i18n.Reader,
     std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Signals,
     std.sys.Stdio, std.tasks.Tasks, seroni.Ids, seroni.data.Phases, seroni.http.RequestLog
 } fails { NotStarted } {
@@ -114,6 +115,7 @@ priv fn start(args: [str]) -> u8 needs {
     if live.warning is .Some(w) { seroni.http.RequestLog.line("warning $w") }
     let site = seroni.pages.Site { gateway: live.gateway, styles: [seroni.kit.STYLE] }
     for p in site.problems() { problems.push(p.clone()) }
+    let words = texts() catch { e => fail not_started("a catalog is wrong: ${e.why}") }
     let flags = seroni.flags.all_of([photos_wanted()])
     for p in seroni.flags.problems(flags) { problems.push(p.clone()) }
     if !problems.is_empty() { fail not_started(std.text.join(problems, "\n  ")) }
@@ -154,7 +156,7 @@ priv fn start(args: [str]) -> u8 needs {
     defer sql.pg.Pool.close(move pool)
     migrate_all(pool)?
 
-    provide { seroni.background.Loops.Watched, seroni.metrics.Metrics.Memory(families(), metrics_set.max_series), seroni.trace.Outbound.Memory(tracing.room), seroni.flags.database.Source(pool), seroni.flags.Flags.Live(flags), seroni.flags.Capturing, seroni.trace.Spans.Recorded(tracing.rules) } {
+    provide { seroni.i18n.Words.Of(words, ["af"]), seroni.background.Loops.Watched, seroni.metrics.Metrics.Memory(families(), metrics_set.max_series), seroni.trace.Outbound.Memory(tracing.room), seroni.flags.database.Source(pool), seroni.flags.Flags.Live(flags), seroni.flags.Capturing, seroni.trace.Spans.Recorded(tracing.rules) } {
     // Without them the service runs, with the flags as the code has them.
     seroni.flags.database.sync(pool, flags) catch { e => seroni.http.RequestLog.line("warning the feature flags were not declared: ${e.why}") }
     seroni.flags.Flags.refresh() catch { e => seroni.http.RequestLog.line("warning the feature flags were not read: ${e.why}") }

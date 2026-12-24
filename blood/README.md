@@ -30,6 +30,7 @@ writes, because the port is not released.
 | `logres-secrets` (`seroni.logres.secrets`) | the same from the platform's encrypted configuration |
 | `aws` (`seroni.aws`) | the keys for AWS: from the environment, or the role of an ECS task |
 | `pages` (`seroni.pages`) | pages that the service renders, and `<fc-push>`, which updates an open one |
+| `i18n` (`seroni.i18n`) | the texts of the pages in more than one language |
 | `kit` (`seroni.kit`) | the components of `ui-kit/`, their style sheet and their icons |
 | `metrics` (`seroni.metrics`) | counters, gauges and timers, in the text that Prometheus reads |
 | `mail` (`seroni.mail`) | messages, and what is checked before one is sent |
@@ -385,7 +386,7 @@ h.button(seroni.kit.Button { href: "/desk/orders/new", attrs: seroni.kit.fetches
 // Its answer to an open page (`seroni.pages.from_open_page(call.head)`).
 let c = seroni.pages.Changes.new()
 seroni.kit.show(mut c, dialog)?
-c.answer()
+c.answer(call)
 ```
 
 - `Changes` are several changes in one answer: `content(..)` for the page, `replace(..)` for elements by their id, and
@@ -409,6 +410,34 @@ dark themes write a layer that calls `seroni.kit.dress` with a `Shell`; `around.
 every whole document, with the request: show only the pages that the caller may open. It marks the page that is shown by its
 address, and reads from the browser's cookies which theme, section and width the reader left. `sign_out_attrs()` lets the menu
 sign out by `/auth/logout`. With `.None` in place of the shell a page has the theme and no sidebar.
+
+### Languages
+
+A page is in the language of its reader when its texts are words instead of English:
+
+```blood
+h.page_header(seroni.i18n.word("app.orders"))
+h.text(seroni.i18n.word("app.shown", [("count", "$n")]))
+```
+
+The catalogs are JSON, `{"app.orders": "Orders", "app.shown": {"one": "{count} order", "other": "{count} orders"}}`, one for each
+language, by the shared contract (`docs/contracts/i18n.md`). `Bundle.kit()` has the texts of the kit and of the framework's own pages in
+English and Afrikaans, and `add(tag, json)` puts yours on top. The example's are in `examples/orders/words.blood`.
+
+```blood
+provide { seroni.i18n.Reader.Unknown } { provide { seroni.i18n.Words.Of(bundle, ["af"]) } { .. } }
+```
+
+- A `word` is a `str`, so it can be a label, a title or an attribute, and an argument of another word. It becomes a text only when
+  `site.answer` or `Changes.answer(call)` answers, so do not measure, cut or compare it, and never send it in JSON or a mail.
+- A service with only English provides `Words.English`. Every service with pages provides one of the two.
+- The browser's `Accept-Language` decides, unless the service provides a `Reader` of its own: what the reader set for themselves,
+  then what their client has.
+- What a language does not have is in English. `Bundle.problems()` finds a key or a `{name}` that English does not have, and
+  `untranslated(tag)` what is missing: assert both in a test.
+- In an expression of Datastar use `js_word`, which is a quoted string whatever is in it.
+- For what is wrong with a field use `problem(code, message)`: the text `validation.{code}`, or the message when there is none.
+- Answers in JSON stay in English, with their codes.
 
 ## Dispatch jobs
 
@@ -628,6 +657,7 @@ A test provides `seroni.trace.Spans.None`.
 | `migrations/outbox.json`, `outbox/outbox.json`, `outbox/outbox-push.json`, `outbox/outbox-timers.json` | every case | |
 | `push/topics.json`, `push/mint.json` | every case | |
 | `flags/evaluation.json` | every case | |
+| `i18n/cases.json` | every case | |
 | `objectstore/keys.json` | every case | |
 | `secrets/env.json` | every case | |
 | `mail/messages.json` | 57 of 58 cases | the zero instant as an expiry: Blood has an `Option` |
@@ -679,7 +709,7 @@ A test provides `seroni.trace.Spans.None`.
 - **Old partitions of the workflows are not dropped.** `prepare` and the repair make those of this week and the next four.
   Detach and drop old ones yourself, once no run in them is active.
 - **The pages for workflows** open a run as a page of its own, not in a drawer, show the
-  diagram as its Mermaid text, and have only English.
+  diagram as its Mermaid text, and have a few texts only in English, because the shared catalogs do not have them.
   Pages can listen to `seroni.workflow.topic_pattern`, which gets a push at every change.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
 - **A push holds 16384 bytes of data at most.** `push.max-data-bytes` is ignored, with a warning.
@@ -694,7 +724,7 @@ A test provides `seroni.trace.Spans.None`.
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
 - **Of pages, these are not built:** a theme of the application or of
-  a client, the redirect of an open page whose session ended, translations, streams that the service holds
+  a client, the redirect of an open page whose session ended, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores:** the routes behind the
   links of a store in memory or in a folder hold the whole body, so a value or a part has 64 MiB at most there unless the store

@@ -68,20 +68,21 @@ test "what may not be in a listener" {
     assert taken == []
 }
 
-priv layer Board(site: seroni.pages.Site): seroni.http.Api needs { seroni.pages.Frame } {
+priv layer Board(site: seroni.pages.Site): seroni.http.Api needs { seroni.pages.Frame, seroni.i18n.Words } {
     fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("board", "/board", .Public)] }
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
         let b = http.HtmlBuf.new()
         b.elem("p", [], "2 < 3\nand more")
+        b.elem("i", [], seroni.i18n.word("kit.dialog.close"))
         b.safe(site.listener("live", "/board", ["orders:board"])?)
         site.answer(call, "Board & more", b.finish())?
     }
 }
 
-priv fn ask(site: seroni.pages.Site, path: str, more: str = "") -> seroni.http.Answer needs { std.sys.Clock, std.sys.Random } fails { http.RouteConflict } {
+priv fn ask(site: seroni.pages.Site, path: str, more: str = "") -> seroni.http.Answer needs { std.sys.Clock, std.sys.Random } fails { http.RouteConflict, seroni.i18n.BadCatalog } {
     let wire = ""
     provide { seroni.Ids.Live, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet } {
-        provide { seroni.pages.Frame.Bare, Board(site) } { provide { seroni.pages.WithPages(site) } { wire = seroni.http.send("GET $path HTTP/1.1\r\nHost: a\r\n$more\r\n")? } }
+        provide { seroni.pages.Frame.Bare, seroni.i18n.Reader.Unknown } { provide { seroni.i18n.Words.Of(seroni.i18n.Bundle.kit()?, ["af"]) } { provide { Board(site) } { provide { seroni.pages.WithPages(site) } { wire = seroni.http.send("GET $path HTTP/1.1\r\nHost: a\r\n$more\r\n")? } } } }
     }
     seroni.http.read_answer(wire)
 }
@@ -92,11 +93,15 @@ test "a page, its content for an open one, and the scripts" {
         assert site.problems().is_empty()
         let page = ask(site, "/board")?
         assert page.status == 200 && page.body.starts_with("<!doctype html>") && page.body.contains("<title>Board &amp; more</title>")
-        assert page.body.contains("<body><main><div id=\"fw-page\"><p>2 &lt; 3\nand more</p><fc-push id=\"live\" hidden ")
+        assert page.body.contains("<body><main><div id=\"fw-page\"><p>2 &lt; 3\nand more</p><i>Close</i><fc-push id=\"live\" hidden ")
         assert page.header("content-security-policy").contains("connect-src 'self' https://platform.example.com;")
+        assert page.body.starts_with("<!doctype html><html lang=\"en\"><head>")
+        let other = ask(site, "/board", "Accept-Language: af-ZA, en;q=0.4\r\n")?
+        assert other.body.starts_with("<!doctype html><html lang=\"af\"><head>") && other.body.contains("<i>Maak toe</i>")
+        assert ask(site, "/board", "Accept-Language: af\r\nDatastar-Request: true\r\n")?.body.contains("<i>Maak toe</i>")
         let open = ask(site, "/board", "Datastar-Request: true\r\n")?
         assert open.header("content-type") == "text/event-stream"
-        assert open.body.starts_with("event: datastar-patch-elements\ndata: elements <div id=\"fw-page\"><p>2 &lt; 3\ndata: elements and more</p>") && open.body.ends_with("</div>\n\n")
+        assert open.body.starts_with("event: datastar-patch-elements\ndata: elements <div id=\"fw-page\"><p>2 &lt; 3\ndata: elements and more</p><i>Close</i>") && open.body.ends_with("</div>\n\n")
         for name in ["datastar.js", "fc-push.js"] {
             let from = page.body.split("src=\"")
             let src = ""
@@ -112,7 +117,7 @@ test "a page, its content for an open one, and the scripts" {
         }
         let still = ask(seroni.pages.Site {}, "/board")?
         assert !still.body.contains("fc-push") && still.header("content-security-policy").contains("connect-src 'self';")
-        assert seroni.pages.Site { prefix: "/", styles: ["//x"], lang: "\"" }.problems().len() == 3
+        assert seroni.pages.Site { prefix: "/", styles: ["//x"] }.problems().len() == 2
     }
 }
 

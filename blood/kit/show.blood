@@ -106,7 +106,7 @@ pub fn Html.alert_with(mut h: Html, p: Alert, move more: Html) {
 }
 
 /// Something is being fetched. Inside a button with its own label it is only an ornament.
-pub fn Html.spinner(mut h: Html, size: str = "size-6", label: str = "Loading") { h.icon("loader-circle", classes("animate-spin", size), label) }
+pub fn Html.spinner(mut h: Html, size: str = "size-6", label: str = label("spinner.loading")) { h.icon("loader-circle", classes("animate-spin", size), label) }
 
 /// A pulsing place holder. `class` gives its size, such as `h-4 w-3/4`.
 pub fn Html.skeleton(mut h: Html, class: str) {
@@ -119,7 +119,7 @@ pub struct Crumb { pub label: str, pub href: str = "" }
 
 /// The way to this page. The last one is the page itself.
 pub fn Html.breadcrumb(mut h: Html, items: Vec<Crumb>) {
-    h.raw("<nav aria-label=\"breadcrumb\"><ol class=\"flex flex-wrap items-center gap-2 text-sm text-muted-foreground\">")
+    h.raw("<nav aria-label=\"${own("breadcrumb.label")}\"><ol class=\"flex flex-wrap items-center gap-2 text-sm text-muted-foreground\">")
     for i in 0..items.len() {
         if i > 0 {
             h.raw("<li aria-hidden=\"true\">")
@@ -164,7 +164,7 @@ pub fn Html.empty(mut h: Html, p: Empty) {
     if !p.clear_href.is_empty() {
         h.tag("a")
         h.link("href", p.clear_href)
-        h.raw(" class=\"fc-btn fc-btn-text-primary\">Clear filters</a>")
+        h.raw(" class=\"fc-btn fc-btn-text-primary\">${own("empty_state.clear_filters")}</a>")
     }
     h.raw("</div>")
 }
@@ -343,7 +343,7 @@ pub fn Html.stepper(mut h: Html, p: Stepper) {
             h.raw("</span>")
         }
         h.raw("</span>")
-        if done { h.raw("<span class=\"fc-sr-only\">Completed</span>") }
+        if done { h.raw("<span class=\"fc-sr-only\">${own("stepper.completed")}</span>") }
         h.raw(if link { "</a></li>" } else { "</span></li>" })
     }
     h.raw("</ol>")

@@ -77,14 +77,14 @@ pub fn Html.toolbar(mut h: Html, p: Toolbar, move filters: Html, move actions: H
     }
     h.raw("</div><div class=\"fc-toolbar-end\">")
     if !p.sizes.is_empty() {
-        h.raw("<select name=\"size\" class=\"fc-select w-24\" title=\"Result size\" aria-label=\"Result size\"")
+        h.raw("<select name=\"size\" class=\"fc-select w-24\" title=\"${own("toolbar.result_size")}\" aria-label=\"${own("toolbar.result_size")}\"")
         h.attr("data-on:change", SUBMIT)
         h.body()
         for n in p.sizes { h.choice("$n", "$n", n == p.size) }
         h.raw("</select>")
     }
     if p.refresh {
-        h.raw("<button type=\"submit\" class=\"fc-icon-btn\" title=\"Refresh\" aria-label=\"Refresh\">")
+        h.raw("<button type=\"submit\" class=\"fc-icon-btn\" title=\"${own("toolbar.refresh")}\" aria-label=\"${own("toolbar.refresh")}\">")
         h.icon("refresh-cw", "size-[1rem]")
         h.raw("</button>")
     }
@@ -119,14 +119,14 @@ pub fn Html.toolbar_state(mut h: Html, p: Toolbar, filters: bool) {
         h.attrs(p.clear_attrs)
         h.body()
         h.icon("funnel-x", "size-[1rem]")
-        h.raw("Clear All</a>")
+        h.raw("${own("toolbar.clear_all")}</a>")
     }
     if filters {
         h.raw("<button type=\"button\" class=\"fc-btn fc-btn-primary-outline\"")
         h.attr("popovertarget", "${p.id}-filters")
         h.body()
         h.icon("funnel", "size-[1rem]")
-        h.raw("Filters")
+        h.text(own("toolbar.filters"))
         if p.active > 0 { h.raw(" <span class=\"fc-badge\">${p.active}</span>") }
         h.raw("</button>")
     }
@@ -160,9 +160,9 @@ pub fn Html.numbered(mut h: Html, p: Numbered) {
     let page = std.num.min(std.num.max(p.page, 1u64), pages)
     h.raw("<nav")
     h.some("id", p.id)
-    h.raw(" class=\"fc-paginator\" aria-label=\"Pagination\">")
-    h.to_page(p, if page > 1 { 1u64 } else { 0u64 }, "First", "chevrons-left")
-    h.to_page(p, page - 1, "Previous", "chevron-left")
+    h.raw(" class=\"fc-paginator\" aria-label=\"${own("paginator.label")}\">")
+    h.to_page(p, if page > 1 { 1u64 } else { 0u64 }, own("paginator.first"), "chevrons-left")
+    h.to_page(p, page - 1, own("paginator.previous"), "chevron-left")
     let last_start = if pages > 4 { pages - 4 } else { 1u64 }
     let start = std.num.min(if page > 3 { page - 2 } else { 1u64 }, last_start)
     for n in start..std.num.min(start + 4, pages) + 1 {
@@ -173,12 +173,12 @@ pub fn Html.numbered(mut h: Html, p: Numbered) {
             h.raw(">$n</a>")
         }
     }
-    h.to_page(p, if page < pages { page + 1 } else { 0u64 }, "Next", "chevron-right")
-    h.to_page(p, if page < pages { pages } else { 0u64 }, "Last", "chevrons-right")
+    h.to_page(p, if page < pages { page + 1 } else { 0u64 }, own("paginator.next"), "chevron-right")
+    h.to_page(p, if page < pages { pages } else { 0u64 }, own("paginator.last"), "chevrons-right")
     if !p.form.is_empty() {
         h.raw("<select name=\"rows\"")
         h.id("form", p.form)
-        h.raw(" class=\"fc-select ml-2\" aria-label=\"Rows per page\"")
+        h.raw(" class=\"fc-select ml-2\" aria-label=\"${own("paginator.rows_per_page")}\"")
         h.attr("data-on:change", SUBMIT)
         h.body()
         for n in p.rows_options { h.choice("$n", "$n", n == p.rows) }
@@ -186,7 +186,7 @@ pub fn Html.numbered(mut h: Html, p: Numbered) {
     }
     h.raw("<span class=\"fc-page-report\">")
     let first = if p.total == 0 { 0u64 } else { (page - 1) * p.rows + 1 }
-    h.text("Showing $first to ${std.num.min(page * p.rows, p.total)} of ${p.total} ${p.noun}")
+    h.text(own("paginator.showing", [("from", "$first"), ("to", "${std.num.min(page * p.rows, p.total)}"), ("total", "${p.total}"), ("noun", p.noun.clone())]))
     h.raw("</span></nav>")
 }
 /// Page 0 is none: the link is off.
@@ -233,8 +233,8 @@ pub fn Html.row_actions(mut h: Html, p: RowActions) {
     h.raw("><div class=\"flex items-center justify-end gap-1\">")
     for i in 0..p.shown.len() { h.shown_act(p, i) }
     if !p.menu.is_empty() {
-        h.raw("<button type=\"button\" class=\"fc-icon-btn\" title=\"More actions\"")
-        h.attr("aria-label", if p.row.is_empty() { "More actions" } else { "More actions for ${p.row}" })
+        h.raw("<button type=\"button\" class=\"fc-icon-btn\" title=\"${own("row_actions.more")}\"")
+        h.attr("aria-label", if p.row.is_empty() { own("row_actions.more") } else { own("row_actions.more_for", [("row", p.row.clone())]) })
         h.attr("popovertarget", "${p.id}-menu")
         h.body()
         h.icon("ellipsis", "size-[1rem]")
@@ -343,8 +343,8 @@ pub struct DateRange {
     pub to_name: str = "to",
     pub from: str = "",
     pub to: str = "",
-    pub from_label: str = "From",
-    pub to_label: str = "To",
+    pub from_label: str = label("date_range.from"),
+    pub to_label: str = label("date_range.to"),
     /// Of both fields.
     pub attrs: Vec<(str, str)> = [],
 }

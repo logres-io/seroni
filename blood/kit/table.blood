@@ -172,9 +172,9 @@ pub fn Html.pager(mut h: Html, p: Pager) {
     h.some("id", p.id)
     h.raw(" class=\"fc-table-footer\"><span>")
     h.text(p.summary)
-    h.raw("</span><nav class=\"flex items-center gap-2\" aria-label=\"Pagination\">")
-    h.page_link(p.newest_href, "chevrons-left", "Newest", p.link_attrs)
-    h.page_link(p.older_href, "chevron-right", "Older", p.link_attrs)
+    h.raw("</span><nav class=\"flex items-center gap-2\" aria-label=\"${own("cursor_pager.label")}\">")
+    h.page_link(p.newest_href, "chevrons-left", own("cursor_pager.newest"), p.link_attrs)
+    h.page_link(p.older_href, "chevron-right", own("cursor_pager.older"), p.link_attrs)
     h.raw("</nav></div>")
 }
 priv fn Html.page_link(mut h: Html, href: str, icon: str, label: str, attrs: Vec<(str, str)>) {

@@ -8,7 +8,7 @@ priv const STATES: [str; 8] = ["QUEUED", "RUNNING", "SLEEPING", "WAITING", "RETR
 /// Adds the pages. They ask for the permissions of `WithAdmin`, and do not need it. `ticket_path` is the route that
 /// gives push tickets; a page that gets none asks again every 15 seconds.
 pub layer WithAdminPages(w: seroni.workflow.Workflows, pool: sql.pg.Pool, site: seroni.pages.Site, ticket_path: str): seroni.http.Api needs {
-    seroni.http.Api, seroni.pages.Frame, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.http.Api, seroni.pages.Frame, seroni.i18n.Words, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> {
         let all = own_routes()
@@ -23,7 +23,7 @@ pub layer WithAdminPages(w: seroni.workflow.Workflows, pool: sql.pg.Pool, site: 
         let any = cx.tier == .Some("ANCHOR")
         if what == "list" {
             let f = filter_of(call)?
-            return site.answer(call, "Workflows", list_html(w, admin_list(w, pool, cx, any, f)?, f)?)?
+            return site.answer(call, seroni.i18n.word("admin.section.workflows.title"), list_html(w, admin_list(w, pool, cx, any, f)?, f)?)?
         }
         let id = call.param("id")?
         let shown: Option<AdminPayload> = .None
@@ -87,6 +87,9 @@ priv fn look_of(state: str) -> seroni.kit.BadgeLook {
 }
 priv fn state_badge(mut h: seroni.kit.Html, state: str) { h.badge(seroni.kit.Badge { look: look_of(state) }, seroni.kit.text(state)) }
 
+/// A text that the operators' pages of every language have.
+priv fn own(key: str) -> str { seroni.i18n.word("admin.workflows.$key") }
+
 /// A titled part of the page.
 priv fn part(mut h: seroni.kit.Html, title: str, move content: seroni.kit.Html) {
     h.raw("<section class=\"flex flex-col gap-2\"><h2 class=\"text-sm font-semibold text-foreground\">")
@@ -95,9 +98,9 @@ priv fn part(mut h: seroni.kit.Html, title: str, move content: seroni.kit.Html) 
     h.add(content)
     h.raw("</section>")
 }
-priv fn input_field(mut h: seroni.kit.Html, id: str, label: str, name: str, value: str) {
+priv fn input_field(mut h: seroni.kit.Html, id: str, label: str, name: str, value: str, placeholder: str = "") {
     let control = seroni.kit.Html.new()
-    control.input(seroni.kit.Input { id: id.clone(), name: name.clone(), value: value.clone() })
+    control.input(seroni.kit.Input { id: id.clone(), name: name.clone(), value: value.clone(), placeholder: placeholder.clone() })
     h.field(seroni.kit.Field { label: label.clone(), target: id.clone() }, control)
 }
 priv fn select_field(mut h: seroni.kit.Html, id: str, label: str, name: str, values: Vec<str>, selected: str, placeholder: str) {
@@ -110,16 +113,16 @@ priv fn list_html(w: seroni.workflow.Workflows, page: AdminRuns, f: RunFilter) -
     let attr = if f.value.is_empty() { f.attribute.clone() } else { "${f.attribute}=${f.value}" }
     let h = seroni.kit.Html.new()
     h.raw("<div class=\"flex flex-col gap-4\">")
-    h.page_header("Workflows", "Runs, newest first")
+    h.page_header(seroni.i18n.word("admin.section.workflows.title"), own("subtitle"))
     let fields = seroni.kit.Html.new()
-    select_field(mut fields, "run-workflow", "Workflow", "workflow", [x.name.clone() for x in w.flows], f.flow, "Any")
-    select_field(mut fields, "run-state", "State", "state", [x.clone() for x in STATES], f.state, "Any")
-    input_field(mut fields, "run-attr", "Attribute (name=value)", "attr", attr)
+    select_field(mut fields, "run-workflow", own("workflow"), "workflow", [x.name.clone() for x in w.flows], f.flow, "Any")
+    select_field(mut fields, "run-state", own("state"), "state", [x.clone() for x in STATES], f.state, seroni.i18n.word("admin.config.any_state"))
+    input_field(mut fields, "run-attr", own("attr"), "attr", attr, own("attr.placeholder"))
     h.raw("<form method=\"get\" action=\"$PAGES\" class=\"fc-card flex flex-col gap-3\"><div class=\"fc-form-grid\">")
     h.add(fields)
     h.raw("</div><div class=\"flex items-center gap-2\">")
-    h.checkbox(seroni.kit.Checkbox { id: "run-overdue", name: "overdue", value: "true", checked: f.overdue, label: "Overdue" })
-    h.button(seroni.kit.Button { look: .Outline, size: .Sm, submit: true }, seroni.kit.text("Show"))
+    h.checkbox(seroni.kit.Checkbox { id: "run-overdue", name: "overdue", value: "true", checked: f.overdue, label: own("overdue") })
+    h.button(seroni.kit.Button { look: .Outline, size: .Sm, submit: true }, seroni.kit.text(seroni.i18n.word("admin.filters.apply")))
     h.raw("</div></form>")
 
     let rows = seroni.kit.Html.new()
@@ -143,10 +146,10 @@ priv fn list_html(w: seroni.workflow.Workflows, page: AdminRuns, f: RunFilter) -
         cells.cell(when)
         rows.row(seroni.kit.Row {}, cells)
     }
-    let columns = seroni.kit.columns(["Run", "Workflow", "State", "At", "Transitions", "Updated"])
+    let columns = seroni.kit.columns([own("run"), own("workflow"), own("state"), own("current_state"), own("transitions"), own("updated")])
     columns[4].class = "text-right"
     let filtered = !(f.flow.is_empty() && f.state.is_empty() && attr.is_empty() && !f.overdue)
-    let empty: Option<seroni.kit.Empty> = if page.items.is_empty() { .Some(seroni.kit.Empty { message: "There are no such runs.", clear_href: if filtered { PAGES } else { "" } }) } else { .None }
+    let empty: Option<seroni.kit.Empty> = if page.items.is_empty() { .Some(seroni.kit.Empty { message: own("empty"), clear_href: if filtered { PAGES } else { "" } }) } else { .None }
     h.data_table(seroni.kit.DataTable { id: "admin-workflows", columns, empty }, rows)
 
     let same = ""
@@ -162,7 +165,7 @@ priv fn list_html(w: seroni.workflow.Workflows, page: AdminRuns, f: RunFilter) -
         std.url.encode_form(mut older, after)
     }
     let count = page.items.len()
-    h.pager(seroni.kit.Pager { summary: if count == 1 { "1 run" } else { "$count runs" }, newest_href: if f.after.is_empty() { "" } else { "$PAGES$same" }, older_href: older })
+    h.pager(seroni.kit.Pager { summary: seroni.i18n.word("admin.pager.rows", [("count", "$count")]), newest_href: if f.after.is_empty() { "" } else { "$PAGES$same" }, older_href: older })
     h.raw("</div>")
     h.finish()?
 }
@@ -172,7 +175,7 @@ priv fn action(mut h: seroni.kit.Html, id: str, a: Action) {
     h.raw("<form method=\"post\"")
     h.link("action", "$PAGES/$id/${a.what}")
     h.raw(" class=\"flex items-center gap-2\">")
-    if a.reason { h.input(seroni.kit.Input { name: "reason", placeholder: "Reason", class: "w-64", attrs: [("aria-label", "Reason"), ("maxlength", "500")] }) }
+    if a.reason { h.input(seroni.kit.Input { name: "reason", placeholder: own("reason"), class: "w-64", attrs: [("aria-label", own("reason")), ("maxlength", "500")] }) }
     h.button(seroni.kit.Button { look: a.look, submit: true }, seroni.kit.text(a.label))
     h.raw("</form>")
 }
@@ -181,7 +184,7 @@ priv fn run_html(w: seroni.workflow.Workflows, cx: seroni.Context, d: AdminRunDe
     let h = seroni.kit.Html.new()
     let r = d.run.clone()
     h.raw("<div class=\"flex flex-col gap-4\">")
-    h.breadcrumb([seroni.kit.Crumb { label: "Workflows", href: PAGES }, seroni.kit.Crumb { label: r.id.clone() }])
+    h.breadcrumb([seroni.kit.Crumb { label: seroni.i18n.word("admin.section.workflows.title"), href: PAGES }, seroni.kit.Crumb { label: r.id.clone() }])
     h.page_header(r.workflow, r.id)
     if wrong is .Some(e) { h.alert(seroni.kit.Alert { look: .Destructive, role: .Alert, icon: "circle-x", title: e.message.clone() }) }
     h.raw("<p role=\"status\" class=\"flex items-center gap-2\">")
@@ -194,10 +197,10 @@ priv fn run_html(w: seroni.workflow.Workflows, cx: seroni.Context, d: AdminRunDe
 
     let over = ended(r.state)
     h.raw("<div class=\"flex flex-wrap items-start gap-4\">")
-    if can(w, cx, "retry") && r.state == "FAILED" && !r.purged { action(mut h, r.id, Action { what: "retry", label: "Retry", look: .Primary, reason: true }) }
-    if can(w, cx, "retry") && !over { action(mut h, r.id, Action { what: "wake", label: "Wake" }) }
-    if can(w, cx, "cancel") && !over && !r.cancelRequested { action(mut h, r.id, Action { what: "cancel", label: "Cancel the run", look: .DestructiveOutline, reason: true }) }
-    if can(w, cx, "inspect-payload") { action(mut h, r.id, Action { what: "payload", label: "Show the payloads (this is recorded)" }) }
+    if can(w, cx, "retry") && r.state == "FAILED" && !r.purged { action(mut h, r.id, Action { what: "retry", label: own("retry"), look: .Primary, reason: true }) }
+    if can(w, cx, "retry") && !over { action(mut h, r.id, Action { what: "wake", label: own("wake") }) }
+    if can(w, cx, "cancel") && !over && !r.cancelRequested { action(mut h, r.id, Action { what: "cancel", label: own("cancel"), look: .DestructiveOutline, reason: true }) }
+    if can(w, cx, "inspect-payload") { action(mut h, r.id, Action { what: "payload", label: own("payload.reveal") }) }
     h.raw("</div>")
     if shown is .Some(p) { payload_html(mut h, p) }
 
@@ -214,8 +217,8 @@ priv fn run_html(w: seroni.workflow.Workflows, cx: seroni.Context, d: AdminRunDe
             rows.row(seroni.kit.Row {}, cells)
         }
         let table = seroni.kit.Html.new()
-        table.data_table(seroni.kit.DataTable { id: "run-waits", columns: seroni.kit.columns(["Token", "For", "Until"]) }, rows)
-        part(mut h, "Waits", table)
+        table.data_table(seroni.kit.DataTable { id: "run-waits", columns: seroni.kit.columns([own("token"), own("assignee"), own("timeout")]) }, rows)
+        part(mut h, own("waits"), table)
         let by_hand = match w.flow(r.workflow) { .Some(f) => f.operators_signal, .None => false }
         if by_hand && !over && can(w, cx, "signal") {
             let form = seroni.kit.Html.new()
@@ -226,7 +229,7 @@ priv fn run_html(w: seroni.workflow.Workflows, cx: seroni.Context, d: AdminRunDe
             let payload = seroni.kit.Html.new()
             payload.textarea(seroni.kit.Textarea { id: "signal-payload", name: "payload", value: "{}", class: "fc-code" })
             form.field(seroni.kit.Field { label: "with this JSON", target: "signal-payload" }, payload)
-            input_field(mut form, "signal-reason", "Reason", "reason", "")
+            input_field(mut form, "signal-reason", own("reason"), "reason", "")
             form.raw("<div>")
             form.button(seroni.kit.Button { submit: true }, seroni.kit.text("Answer"))
             form.raw("</div></form>")
@@ -257,12 +260,12 @@ priv fn run_html(w: seroni.workflow.Workflows, cx: seroni.Context, d: AdminRunDe
         steps.row(seroni.kit.Row {}, cells)
     }
     let table = seroni.kit.Html.new()
-    let none: Option<seroni.kit.Empty> = if d.transitions.is_empty() { .Some(seroni.kit.Empty { message: "Nothing has happened yet." }) } else { .None }
-    table.data_table(seroni.kit.DataTable { id: "run-transitions", columns: seroni.kit.columns(["#", "State", "Outcome", "Next", "Attempts", "By", "Finished", "Took", "Note"]), empty: none }, steps)
-    part(mut h, "Transitions", table)
+    let none: Option<seroni.kit.Empty> = if d.transitions.is_empty() { .Some(seroni.kit.Empty { message: own("no_transitions") }) } else { .None }
+    table.data_table(seroni.kit.DataTable { id: "run-transitions", columns: seroni.kit.columns([own("seq"), own("state"), own("outcome"), own("next"), own("attempts"), "By", "Finished", own("duration"), "Note"]), empty: none }, steps)
+    part(mut h, own("waterfall"), table)
     if d.mermaid is .Some(m) {
-        h.raw("<details><summary class=\"cursor-pointer text-sm font-semibold text-foreground\">Diagram (Mermaid)</summary>")
-        h.code_block("Diagram", seroni.kit.text(m))
+        h.raw("<details><summary class=\"cursor-pointer text-sm font-semibold text-foreground\">${own("diagram")}</summary>")
+        h.code_block(own("diagram"), seroni.kit.text(m))
         h.raw("</details>")
     }
     h.safe(live)
@@ -273,8 +276,8 @@ priv fn can(w: seroni.workflow.Workflows, cx: seroni.Context, what: str) -> bool
 
 priv fn payload_html(mut h: seroni.kit.Html, p: AdminPayload) {
     let all = seroni.kit.Html.new()
-    if p.purged { all.alert(seroni.kit.Alert { icon: "info", title: "The payloads were forgotten when the run ended." }) }
-    for (name, value) in [("Input", p.input.clone()), ("Data", p.data.clone()), ("Pinned flags", p.pinnedFlags.clone()), ("Output", p.output.clone())] {
+    if p.purged { all.alert(seroni.kit.Alert { icon: "info", title: own("payload.purged") }) }
+    for (name, value) in [(own("payload.input"), p.input.clone()), (own("payload.data"), p.data.clone()), (own("payload.flags"), p.pinnedFlags.clone()), (own("payload.output"), p.output.clone())] {
         if value is .Some(v) {
             all.raw("<h3 class=\"text-sm font-medium\">")
             all.text(name)
@@ -282,5 +285,5 @@ priv fn payload_html(mut h: seroni.kit.Html, p: AdminPayload) {
             all.code_block(name, seroni.kit.text(std.json.encode(v)))
         }
     }
-    part(mut h, "Payloads", all)
+    part(mut h, own("payload.title"), all)
 }

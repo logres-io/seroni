@@ -1,0 +1,118 @@
+/// The shared vector of docs/contracts/i18n.md, the catalogs that every kit has, and the words of a page.
+namespace seroni.i18n_test
+
+priv fn file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("../$path")? }
+priv fn args_of(c: std.json.Cursor, name: str) -> Vec<(str, str)> fails { std.json.Bad } {
+    let out: Vec<(str, str)> = []
+    let all = c.field(name)?
+    while all.next_field()? is .Some(f) {
+        let raw = std.text.from_utf8_lossy(f.value.raw()?)
+        out.push((f.key_str()?, if raw.starts_with("\"") { std.json.decode<str>(raw)? } else { raw.clone() }))
+    }
+    out
+}
+
+test "the shared vector" {
+    provide { std.sys.Host } {
+        let text = file("conformance/i18n/cases.json")?
+        let v = std.json.Cursor.new(text)
+        let layers: Vec<(str, str)> = []
+        let given = v.field("layers")?
+        while given.next_elem()? is .Some(x) { let l = x; while l.next_field()? is .Some(f) { layers.push((f.key_str()?, std.text.from_utf8_lossy(f.value.raw()?))) } }
+        let b = seroni.i18n.Bundle.new()
+        for (tag, json) in layers { b.add(tag, json)? }
+        let wrong: Vec<str> = []
+        let count: u64 = 0
+        let each = v.field("lookup")?
+        while each.next_elem()? is .Some(c) {
+            let got = b.say(c.field("locale")?.as_str()?, c.field("key")?.as_str()?, args_of(c, "args")?)
+            if got != c.field("expect")?.as_str()? { wrong.push("lookup ${std.text.from_utf8_lossy(c.raw()?)}: $got") }
+            count += 1
+        }
+        let formats = v.field("format")?
+        while formats.next_elem()? is .Some(c) {
+            let got = seroni.i18n.filled(c.field("text")?.as_str()?, args_of(c, "args")?)
+            if got != c.field("expect")?.as_str()? { wrong.push("format ${std.text.from_utf8_lossy(c.raw()?)}: $got") }
+            count += 1
+        }
+        let names = v.field("placeholders")?
+        while names.next_elem()? is .Some(c) {
+            if seroni.i18n.names_in(c.field("text")?.as_str()?) != std.json.decode<Vec<str>>(std.text.from_utf8_lossy(c.field("expect")?.raw()?))? { wrong.push("placeholders ${std.text.from_utf8_lossy(c.raw()?)}") }
+            count += 1
+        }
+        let plurals = v.field("plurals")?
+        while plurals.next_elem()? is .Some(c) {
+            if seroni.i18n.plural_category(c.field("lang")?.as_str()?, c.field("count")?.as_str()?) != c.field("expect")?.as_str()? { wrong.push("plural ${std.text.from_utf8_lossy(c.raw()?)}") }
+            count += 1
+        }
+        let resolve = v.field("resolve")?
+        while resolve.next_elem()? is .Some(c) {
+            let wanted: Vec<str> = []
+            for who in ["user", "tenant"] { if c.opt_str(who)? is .Some(x) { wanted.push(x) } }
+            let got = seroni.i18n.choose(std.json.decode<Vec<str>>(std.text.from_utf8_lossy(c.field("supported")?.raw()?))?, wanted, c.opt_str("acceptLanguage")? ?? "")
+            if got != c.field("expect")?.as_str()? { wrong.push("resolve ${std.text.from_utf8_lossy(c.raw()?)}: $got") }
+            count += 1
+        }
+        let errors = v.field("validation")?
+        while errors.next_elem()? is .Some(c) {
+            let got = b.problem(c.field("locale")?.as_str()?, c.field("code")?.as_str()?, c.field("message")?.as_str()?, args_of(c, "params")?)
+            if got != c.field("expect")?.as_str()? { wrong.push("validation ${std.text.from_utf8_lossy(c.raw()?)}: $got") }
+            count += 1
+        }
+        assert std.text.join(wrong, "\n") == ""
+        assert count > 190
+    }
+}
+
+test "the catalogs of the kit are those that every language shares, and nothing is missing in them" {
+    provide { std.sys.Host } {
+        let b = seroni.i18n.Bundle.kit()?
+        assert b.problems() == [] && b.untranslated("af") == []
+        let mine = std.sys.Fs.read_text("i18n/messages.blood")?
+        for tag in ["en", "af"] { assert mine.contains(file("ui-kit/messages/$tag.json")?) }
+        b.add("af", r#"{"app.new": "Nuut", "kit.paginator.showing": "{gone}", "kit.dialog.close": {"other": "Toe"}}"#)?
+        assert b.problems() == ["af: 'app.new' is not in English", "af: 'kit.dialog.close' is a plural in one language only", "af: 'kit.paginator.showing' has {gone}, and English does not"]
+        b.add("en", r#"{"app.more": "More", "app.new": "New"}"#)?
+        assert b.untranslated("af-ZA") == ["app.more"] && b.has("af", "app.more") && !b.has("af", "app.none")
+        for bad in [r#"["a"]"#, r#"{"hello": "x"}"#, r#"{"kit.a b": "x"}"#, r#"{"Kit.a": "x"}"#, r#"{"kit.a": 1}"#, r#"{"kit.a": {"one": "x"}}"#, r#"{"kit.a": {"few2": "x", "other": "y"}}"#, r#"{"kit.a": {"other": 1}}"#, "{", "{} x"] {
+            assert (try b.add("en", bad)) is .Err(_)
+        }
+        assert (try b.add("not a tag", "{}")) is .Err(_)
+    }
+}
+
+
+test "a page is worded for its reader, and what somebody typed stays what it is" {
+    let b = seroni.i18n.Bundle.kit()?
+    b.add("en", r#"{"app.hi": "Hi <{name}>", "app.rows": {"one": "{count} row", "other": "{count} rows"}, "app.it": "It's {what}'s \\ turn"}"#)?
+    b.add("af", r#"{"app.hi": "Haai <{name}>", "app.rows": {"one": "{count} ry", "other": "{count} rye"}, "app.it": "Dit is 'n beurt vir {what}"}"#)?
+    provide { std.sys.Host, seroni.i18n.Reader.Unknown } { provide { seroni.i18n.Words.Of(b, ["af"]) } {
+        let h = http.HtmlBuf.new()
+        h.raw("<p title=\"")
+        h.text(seroni.i18n.word("app.hi", [("name", "<b> & {name}")]))
+        h.raw("\">")
+        h.text(seroni.i18n.word("app.hi", [("name", seroni.i18n.word("app.rows", [("count", "1")]))]))
+        h.raw("</p><i>")
+        h.text(seroni.i18n.word("app.none"))
+        h.raw("</i>")
+        let html = h.finish().into_str()
+        assert seroni.i18n.Words.put("af", html) == "<p title=\"Haai &lt;&lt;b&gt; &amp; {name}&gt;\">Haai &lt;1 ry&gt;</p><i>app.none</i>"
+        assert seroni.i18n.Words.put("en", html) == "<p title=\"Hi &lt;&lt;b&gt; &amp; {name}&gt;\">Hi &lt;1 row&gt;</p><i>app.none</i>"
+        // In an expression it is a string, whatever is in it.
+        assert seroni.i18n.Words.put("en", seroni.i18n.js_word("app.it", [("what", "t.x")])) == "'It\\&#39;s ' + t.x + '\\&#39;s \\\\ turn'"
+        assert seroni.i18n.Words.put("af", seroni.i18n.js_word("app.it", [("what", "t.x")])) == "'Dit is \\&#39;n beurt vir ' + t.x"
+        assert seroni.i18n.Words.put("af", seroni.i18n.problem("TOO_SHORT", "own", [("min", "3")])) == "moet ten minste 3 karakters lank wees"
+        assert seroni.i18n.Words.put("af", "${seroni.i18n.problem("TOO_SHORT", "own")} ${seroni.i18n.problem("MINE", "own")}") == "own own"
+        // Typed control characters cannot hide what comes after them, or take a value that is not there.
+        for typed in ["\u{1}", "\u{1}t", "\u{1}tapp.hi", "\u{1}tapp.hi\u{2}name\u{3}", "\u{1}tapp.hi\u{2}name\u{3}\u{1}tapp.hi\u{2}name\u{3}", "\u{1}vapp.none\u{4}", "\u{1}xapp.hi\u{4}", "\u{4}\u{3}\u{2}", "\u{1}\u{4}", "\u{1}tA\u{4}"] {
+            let said = seroni.i18n.Words.put("af", "<a title=\"$typed\">$typed</a><b>kept \u{1}tapp.none\u{4}</b>")
+            assert said.contains("\"></a><b>kept app.none</b>") || said.contains("</a><b>kept app.none</b>")
+            for i in 0..said.len() { assert said.byte(i) > 4 }
+        }
+        let many = ""
+        for _ in 0..40000 { many.push("\u{1}tapp.hi\u{2}name\u{3}") }
+        let began = std.sys.Clock.now()
+        let _ = seroni.i18n.Words.put("af", many)
+        assert std.sys.Clock.now() - began < 3_000_000_000
+    } }
+}

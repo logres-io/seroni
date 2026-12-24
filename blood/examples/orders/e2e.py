@@ -662,6 +662,10 @@ try:
     older = desk(f"?before={ids[1]}&size=10")[2]
     check("a page starts after the last order of the one before", (f"/orders/{ids[1]}/page" in older, f"/orders/{ids[2]}/page" in older, 'href="/desk/orders?size=10"' in older), (False, True, True))
     check("who may not cancel has no menu for it", ("/cancel" in desk(bearer=reader)[2], desk(f"/{ids[0]}/cancel", reader)[0]), (False, 403))
+    def af(path, **more): return raw("GET", path, Authorization=other, Accept_Language="af-ZA, en;q=0.5", **more).text
+    listed, asked = af("/desk/orders"), af("/desk/orders/new", Datastar_Request="true")
+    check("a reader of Afrikaans gets the pages in it", ('<html lang="af"' in listed, "Nuutste eerste" in listed, "Soek kliënte" in listed, "Meer aksies vir" in listed, "Newest first" in listed, "Nuwe bestelling" in asked, "Kanselleer" in asked), (True, True, True, True, False, True, True))
+    check("and nobody gets a key or a control character", [p for p in ("/desk/orders", f"/orders/{ids[0]}/page", f"/desk/orders/{ids[0]}/cancel") for t in (af(p), raw("GET", p, Authorization=other).text) if any(c in t for c in "\1\2\3\4") or ">kit." in t or ">app." in t or '"kit.' in t or '"app.' in t], [])
     check("without a script the question is a page", (lambda t: ('id="cancel-order"' in t, f'action="/desk/orders/{ids[0]}/cancel"' in t))(desk(f"/{ids[0]}/cancel")[2]), (True, True))
     check("and leads back to the list", (desk(f"/{ids[0]}/cancel", x="1")[:2], f'href="/desk/orders/{ids[0]}/cancel"' in desk()[2]), ((303, "/desk/orders"), False))
     check("a list tells its readers of a new order", rows("SELECT count(*) > 0 FROM outbox_messages WHERE type = 'PUSH' AND message_group = 'orders:desk'"), "t")

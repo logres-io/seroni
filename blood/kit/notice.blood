@@ -38,7 +38,7 @@ pub fn Html.message(mut h: Html, p: Message) {
         h.text(p.detail)
         h.raw("</span>")
     }
-    h.raw("</div><button type=\"button\" class=\"fc-flash-dismiss\" aria-label=\"Dismiss notification\" data-on:click=\"el.parentElement.remove()\">")
+    h.raw("</div><button type=\"button\" class=\"fc-flash-dismiss\" aria-label=\"${own("flash.dismiss")}\" data-on:click=\"el.parentElement.remove()\">")
     h.icon("x", "size-[0.9rem]")
     h.raw("</button></div>")
 }
@@ -52,9 +52,9 @@ pub fn Html.messages(mut h: Html, id: str, move content: Html) {
     h.attr("data-on:datastar-fetch", "const t = evt.detail.type, s = evt.detail.argsRaw.status; const k = t === 'retrying' || t === 'retries-failed' ? 'offline' : t === 'error' && s !== '401' ? (s === '403' ? 'refused' : 'failed') : ''; k && !el.querySelector(':scope > [data-flash-fallback=' + k + ']') && el.append(el.querySelector(':scope > template[data-flash-template=' + k + ']').content.cloneNode(true))")
     h.body()
     for (key, mood, summary, detail) in [
-        ("refused", Mood.Error, "The request was refused.", "Reload the page and try again."),
-        ("failed", Mood.Error, "Something went wrong.", "The request failed. Try again, or reload the page."),
-        ("offline", Mood.Warn, "The server could not be reached.", "Check your connection and try again. A change you just made may not have been saved."),
+        ("refused", Mood.Error, own("flash_fallback.refused.summary"), own("flash_fallback.refused.detail")),
+        ("failed", Mood.Error, own("flash_fallback.failed.summary"), own("flash_fallback.failed.detail")),
+        ("offline", Mood.Warn, own("flash_fallback.offline.summary"), own("flash_fallback.offline.detail")),
     ] {
         h.raw("<template data-flash-template=\"$key\">")
         h.message(Message { mood, summary: summary.clone(), detail: detail.clone(), attrs: [("data-flash-fallback", key.clone())] })
@@ -159,18 +159,18 @@ pub fn Html.form_dialog(mut h: Html, p: FormDialog, move fields: Html) {
     form.attr("data-on:click", LIGHT_DISMISS)
     form.raw("><div class=\"fc-dialog-header\"><span")
     form.attr("id", "${p.id}-discard-title")
-    form.raw(">Discard Changes</span></div><div class=\"fc-dialog-body flex items-start gap-3 text-subtle-foreground\">")
+    form.raw(">${own("form_dialog.discard_title")}</span></div><div class=\"fc-dialog-body flex items-start gap-3 text-subtle-foreground\">")
     form.icon("triangle-alert", "size-6 mt-0.5 shrink-0 text-red-600")
     form.raw("<p")
     form.attr("id", "${p.id}-discard-desc")
-    form.raw(">You have unsaved changes. Discard them?</p></div><div class=\"fc-dialog-footer\"><button type=\"button\" class=\"fc-btn fc-btn-text\" autofocus")
+    form.raw(">${own("form_dialog.discard_message")}</p></div><div class=\"fc-dialog-footer\"><button type=\"button\" class=\"fc-btn fc-btn-text\" autofocus")
     form.attr("data-on:click", CLOSE_DIALOG)
-    form.raw(">Keep Editing</button><button type=\"button\" class=\"fc-btn fc-btn-danger\"")
+    form.raw(">${own("form_dialog.keep_editing")}</button><button type=\"button\" class=\"fc-btn fc-btn-danger\"")
     form.attr("data-on:click", "el.closest('dialog').close(); document.getElementById('${p.id}').close()")
-    form.raw(">Discard</button></div></dialog>")
+    form.raw(">${own("form_dialog.discard")}</button></div></dialog>")
 
     let foot = Html.new()
-    foot.button(Button { look: .Ghost, attrs: [("data-attr:disabled", "${s}Busy"), ("data-on:click", leave)] }, text("Cancel"))
+    foot.button(Button { look: .Ghost, attrs: [("data-attr:disabled", "${s}Busy"), ("data-on:click", leave)] }, text(own("dialog.cancel")))
     foot.button(Button { submit: true, disabled: p.require_change, attrs: [("form", "${p.id}-form"), ("data-attr:disabled", if p.require_change { "${s}Busy || !${s}Dirty" } else { "${s}Busy" })] }, text(p.submit))
     h.dialog(Dialog { id: p.id.clone(), title: p.title.clone(), description: p.description.clone(), width: p.width, persistent: true, attrs }, form, foot)
 }
@@ -188,8 +188,8 @@ fn Html.keeps_snapshot(mut h: Html) { h.attr("data-preserve-attr", "data-snapsho
 pub struct DirtyForm {
     pub id: str,
     pub signal: str,
-    pub save: str = "Save",
-    pub discard: str = "Discard",
+    pub save: str = label("dirty_form.save"),
+    pub discard: str = label("dirty_form.discard"),
     /// `method` and `action`, or what sends it.
     pub attrs: Vec<(str, str)> = [],
     pub class: str = "",

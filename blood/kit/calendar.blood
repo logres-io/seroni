@@ -49,8 +49,8 @@ priv fn padded(n: i64, width: u64) -> str {
     while s.len() < width { s = "0$s" }
     s
 }
-priv const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-priv const WEEKDAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+priv const MONTHS: [str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+priv const WEEKDAYS: [str; 7] = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
 
 pub fn Html.calendar(mut h: Html, p: Calendar) {
     if !is_month(p.month) { return h.refuse("a month '${p.month}'") }
@@ -61,7 +61,7 @@ pub fn Html.calendar(mut h: Html, p: Calendar) {
     // The first day of 1970 was a Thursday, and no year is as far back as these weeks.
     let weekday = ((std.time.days_from_civil(first) + 4 + 7 * 1_000_000) % 7).to_u64()
     let lead = (weekday + 7 - begin) % 7
-    let named = "${MONTHS[(std.text.parse_u64(p.month[5..].clone()) ?? 1) - 1]} ${std.text.parse_u64(p.month[..4].clone()) ?? 0}"
+    let (month, year) = (own("calendar.month.${MONTHS[(std.text.parse_u64(p.month[5..].clone()) ?? 1) - 1]}"), "${std.text.parse_u64(p.month[..4].clone()) ?? 0}")
 
     h.raw("<div")
     h.id("id", p.id)
@@ -69,21 +69,21 @@ pub fn Html.calendar(mut h: Html, p: Calendar) {
     h.raw(" role=\"group\"")
     h.attr("aria-labelledby", "${p.id}-caption")
     h.raw("><div class=\"fc-calendar-header\">")
-    h.month_link(p.previous, "Previous month", "chevron-left", p.nav_attrs)
+    h.month_link(p.previous, own("calendar.previous"), "chevron-left", p.nav_attrs)
     h.raw("<span")
     h.attr("id", "${p.id}-caption")
-    h.raw(" class=\"fc-calendar-caption\" aria-live=\"polite\">$named</span>")
-    h.month_link(p.next, "Next month", "chevron-right", p.nav_attrs)
+    h.raw(" class=\"fc-calendar-caption\" aria-live=\"polite\">${own("calendar.caption", [("month", month.clone()), ("year", year.clone())])}</span>")
+    h.month_link(p.next, own("calendar.next"), "chevron-right", p.nav_attrs)
     h.raw("</div><table class=\"fc-calendar-grid\"><thead><tr>")
     for i in 0..7 {
         let long = WEEKDAYS[(begin + i) % 7]
-        h.raw("<th scope=\"col\" abbr=\"$long\">${long[..2]}</th>")
+        h.raw("<th scope=\"col\" abbr=\"${own("calendar.weekday.$long")}\">${own("calendar.weekday_short.$long")}</th>")
     }
     h.raw("</tr></thead><tbody>")
     for cell in 0..(lead + count + 6) / 7 * 7 {
         if cell % 7 == 0 { h.raw("<tr>") }
         h.raw("<td>")
-        if cell >= lead && cell < lead + count { h.month_day(p, cell - lead + 1, "${WEEKDAYS[(begin + cell) % 7]} ${cell - lead + 1} $named") }
+        if cell >= lead && cell < lead + count { h.month_day(p, cell - lead + 1, own("calendar.day", [("weekday", own("calendar.weekday.${WEEKDAYS[(begin + cell) % 7]}")), ("day", "${cell - lead + 1}"), ("month", month.clone()), ("year", year.clone())])) }
         h.raw("</td>")
         if cell % 7 == 6 { h.raw("</tr>") }
     }
@@ -119,14 +119,14 @@ priv fn Html.month_day(mut h: Html, p: Calendar, day: u64, name: str) {
         h.attrs(p.day_attrs)
     }
     h.raw("><span aria-hidden=\"true\">$day</span><span class=\"fc-sr-only\">$name")
-    if date == p.today { h.raw(", Today") }
+    if date == p.today { h.raw(", ${own("calendar.today")}") }
     let marked = false
     for m in p.marks {
         if m.date != date || marked { continue }
         marked = true
         h.text(", ${m.label}")
     }
-    if off && !form { h.raw(", Not available") }
+    if off && !form { h.raw(", ${own("calendar.unavailable")}") }
     h.raw("</span>")
     if marked { h.raw("<span class=\"fc-calendar-mark\" aria-hidden=\"true\"></span>") }
     h.end(tag)

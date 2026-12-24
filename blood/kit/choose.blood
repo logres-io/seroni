@@ -12,12 +12,12 @@ pub struct MultiSelect {
     pub placeholder: str = "",
     /// So many labels are written out. For more, `many` with the number in place of `{0}`.
     pub max_labels: u64 = 2,
-    pub many: str = "{0} selected",
+    pub many: str = so_many(),
     /// Shows what is chosen below it, with a button to take each away.
     pub chips: bool = false,
     /// The signal of the search box. Without it there is none.
     pub signal: str = "",
-    pub empty_text: str = "No options",
+    pub empty_text: str = label("multiselect.no_options"),
     pub open: bool = false,
     pub option_attrs: Vec<(str, str)> = [],
     pub described_by: str = "",
@@ -38,8 +38,8 @@ pub fn Html.multi_select(mut h: Html, p: MultiSelect) {
     h.attr("data-placeholder", p.placeholder)
     h.attr("data-max-labels", "${p.max_labels}")
     h.attr("data-many-label", p.many)
-    h.attr("data-on:change", if p.chips { "$MULTI_SAY$MULTI_CHIPS" } else { MULTI_SAY.clone() })
-    let shown = if p.chips { "$MULTI_SAY$MULTI_CHIPS" } else { MULTI_SAY.clone() }
+    h.attr("data-on:change", if p.chips { "$MULTI_SAY${removing(MULTI_CHIPS, "kit.multiselect.remove", "t.textContent")}" } else { MULTI_SAY.clone() })
+    let shown = if p.chips { "$MULTI_SAY${removing(MULTI_CHIPS, "kit.multiselect.remove", "t.textContent")}" } else { MULTI_SAY.clone() }
     // The ticks that a page has when it was fetched again count, not the chips that the server had.
     if p.chips { h.attr("data-on:datastar-prop-change", "setTimeout(() => { $shown })") }
     h.after_reset(shown)
@@ -80,15 +80,17 @@ pub fn Html.multi_select(mut h: Html, p: MultiSelect) {
             h.raw("><span>")
             h.text(c.label)
             h.raw("</span><button type=\"button\" class=\"fc-multiselect-chip-remove\"")
-            h.attr("aria-label", "Remove ${c.label}")
+            h.attr("aria-label", own("multiselect.remove", [("label", c.label.clone())]))
             h.raw(">×</button></span>")
         }
         h.raw("</div>")
     }
     h.raw("</div>")
 }
+/// The browser puts the number in.
+priv fn so_many() -> str { own("multiselect.selected", [("count", "{0}")]) }
 priv const MULTI_SAY: str = "const c = [...el.querySelectorAll('.fc-multiselect-option input:checked')].map(i => i.nextElementSibling.textContent); el.querySelector('.fc-multiselect-summary').textContent = c.length === 0 ? el.dataset.placeholder : c.length <= +el.dataset.maxLabels ? c.join(', ') : el.dataset.manyLabel.replace('{0}', c.length)"
-priv const MULTI_CHIPS: str = "; const ch = el.closest('.fc-form-field').querySelector('.fc-multiselect-chips'); ch.replaceChildren(...[...el.querySelectorAll('.fc-multiselect-option input:checked')].map(i => { const s = document.createElement('span'); s.className = 'fc-multiselect-chip'; s.dataset.value = i.value; const t = document.createElement('span'); t.textContent = i.nextElementSibling.textContent; const b = document.createElement('button'); b.type = 'button'; b.className = 'fc-multiselect-chip-remove'; b.setAttribute('aria-label', 'Remove ' + t.textContent); b.textContent = '×'; s.append(t, b); return s }))"
+priv const MULTI_CHIPS: str = "; const ch = el.closest('.fc-form-field').querySelector('.fc-multiselect-chips'); ch.replaceChildren(...[...el.querySelectorAll('.fc-multiselect-option input:checked')].map(i => { const s = document.createElement('span'); s.className = 'fc-multiselect-chip'; s.dataset.value = i.value; const t = document.createElement('span'); t.textContent = i.nextElementSibling.textContent; const b = document.createElement('button'); b.type = 'button'; b.className = 'fc-multiselect-chip-remove'; b.setAttribute('aria-label', REMOVE); b.textContent = '×'; s.append(t, b); return s }))"
 priv const CHIP_AWAY: str = "const b = evt.target.closest('button'); if (b) { const d = el.closest('.fc-form-field').querySelector('details'); const i = [...d.querySelectorAll('input')].find(i => i.value === b.parentElement.dataset.value); i.checked = false; i.dispatchEvent(new Event('change', {bubbles: true})) }"
 // A live page is fetched again while somebody chooses. The ticks stay, and Datastar runs a `data-text` again when its text was
 // changed: so the text says what is ticked, not what the server had.
@@ -112,7 +114,7 @@ pub struct SearchSelect {
     pub placeholder: str = "",
     /// The signal of the search box.
     pub signal: str,
-    pub empty_text: str = "No options",
+    pub empty_text: str = label("search_select.no_options"),
     /// It stands in a `field`, which has the label.
     pub embedded: bool = false,
     /// Of every link, or every radio of a form.
@@ -184,7 +186,7 @@ pub fn Html.search_select(mut h: Html, p: SearchSelect) {
         let s = h.signal(p.signal)
         h.raw("<p class=\"fc-multiselect-empty\" style=\"display: none\"")
         h.attr("data-show", "$s.trim() && ![...el.parentElement.querySelectorAll('[data-filter-text]')].some(o => o.dataset.filterText.includes($s.trim().toLowerCase()))")
-        h.raw(">No matches</p>")
+        h.raw(">${own("search_select.no_matches")}</p>")
     }
     h.raw("</div></div></details>")
     if !p.embedded { h.raw("</div>") }
@@ -227,8 +229,8 @@ priv fn Html.search_box(mut h: Html, signal: str, label: str) {
     let _ = h.signal(signal)
     let name = if is_signal(signal) { kebab(signal) } else { "x" }
     h.attr("data-signals:$name", "''")
-    h.raw("><input type=\"search\" class=\"fc-input fc-multiselect-search\" placeholder=\"Search\"")
-    h.attr("aria-label", "Search $label")
+    h.raw("><input type=\"search\" class=\"fc-input fc-multiselect-search\" placeholder=\"${own("multiselect.search")}\"")
+    h.attr("aria-label", own("multiselect.search_for", [("label", label.clone())]))
     h.raw(" autocomplete=\"off\"")
     h.flag("data-bind:$name", true)
     h.body()

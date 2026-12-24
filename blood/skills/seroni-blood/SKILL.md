@@ -149,6 +149,14 @@ Use one for work that waits for people, for other services or for days. For one 
   for those that do not matter, `Unknown` too.
 - Without a use case call `seroni.data.send_mail`, and give the message an `idempotency_key` when it may run twice.
 
+### Texts
+
+- Write every text of a page as `seroni.i18n.word("app.key", [("name", value)])`, and add the key to both catalogs in
+  `examples/orders/words.blood`. The kit's own labels are words already.
+- A word is not its text yet: never cut, measure or compare one, and never put one in JSON, a mail, a log or a header.
+- In a `data-on:..` expression use `js_word`. For a field's error use `problem(e.code, e.message)`.
+- `Changes.answer(call)` and `site.answer(call, ..)` choose the language. Use nothing else to answer with a page.
+
 ## Metrics
 
 - Name a metric in `main.blood` (`families`) and record it with `seroni.metrics.Metrics.count`, `.set` or `.time`. A name

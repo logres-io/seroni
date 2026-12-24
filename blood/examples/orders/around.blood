@@ -3,18 +3,18 @@ namespace orders
 
 pub layer Around: seroni.pages.Frame {
     fn dress(call: seroni.http.Call, page: http.SafeHtml) -> seroni.pages.Dressed fails { seroni.Error } {
-        let nav: Vec<seroni.kit.NavGroup> = [seroni.kit.NavGroup { items: [seroni.kit.NavItem { label: "Home", href: "/", icon: "house" }] }]
+        let nav: Vec<seroni.kit.NavGroup> = [seroni.kit.NavGroup { items: [seroni.kit.NavItem { label: seroni.i18n.word("app.home"), href: "/", icon: "house" }] }]
         let user = seroni.kit.ShellUser {}
         let said = seroni.kit.Html.new()
         // The address names a message. It never holds its text.
-        if call.query("said") == .Some("placed") { said.message(seroni.kit.Message { summary: "Order placed." }) }
+        if call.query("said") == .Some("placed") { said.message(seroni.kit.Message { summary: seroni.i18n.word("app.placed") }) }
         if call.context is .Some(cx) {
             // It shows only what the reader may open. The routes check for themselves.
-            if cx.may(READ) { nav[0].items.push(seroni.kit.NavItem { label: "Orders", href: "/desk/orders", icon: "list" }) }
+            if cx.may(READ) { nav[0].items.push(seroni.kit.NavItem { label: seroni.i18n.word("app.orders"), href: "/desk/orders", icon: "list" }) }
             if cx.may("orders:admin:workflows:view") {
-                nav.push(seroni.kit.NavGroup { label: "Operations", icon: "settings", items: [seroni.kit.NavItem { label: "Workflows", href: "/admin/workflows", icon: "workflow" }] })
+                nav.push(seroni.kit.NavGroup { label: seroni.i18n.word("app.operations"), icon: "settings", items: [seroni.kit.NavItem { label: seroni.i18n.word("admin.section.workflows.title"), href: "/admin/workflows", icon: "workflow" }] })
             }
-            let name = cx.name.clone() ?? "Signed in"
+            let name = cx.name.clone() ?? seroni.i18n.word("app.signed_in")
             user = seroni.kit.ShellUser { name: name.clone(), email: "", initials: seroni.kit.initials(name) }
         }
         seroni.kit.dress(call, .Some(seroni.kit.Shell { nav, user, brand: seroni.kit.Brand { name: "Orders" }, sign_out_attrs: seroni.kit.sign_out_attrs() }), page, said)?

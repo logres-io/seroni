@@ -18,6 +18,15 @@ pub fn text(s: str) -> Html {
     h
 }
 
+/// One of the kit's own texts, in the language of the page.
+fn own(key: str, args: Vec<(str, str)> = []) -> str { seroni.i18n.word("kit.$key", args) }
+
+/// The same, for the default of a field.
+fn label(key: str) -> str { own(key) }
+
+/// A script with the name of a remove button where `REMOVE` stands.
+fn removing(script: str, key: str, label: str) -> str { std.text.replace(script, "REMOVE", seroni.i18n.js_word(key, [("label", label.clone())])) }
+
 /// A piece without anything in it.
 pub fn nothing() -> Html { Html.new() }
 

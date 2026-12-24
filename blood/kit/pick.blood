@@ -27,7 +27,7 @@ pub struct PickList {
     pub prefix: str,
     pub items: Vec<Pick>,
     pub available: str,
-    pub selected: str = "Selected",
+    pub selected: str = label("picklist.selected"),
     pub placeholder: str,
     pub empty_text: str,
     /// Buttons to pick all that the search shows, and to let go of all.
@@ -82,8 +82,8 @@ priv fn Html.available(mut h: Html, p: PickList, s: str) {
     h.input(Input { kind: "search", placeholder: p.placeholder.clone(), attrs: [("aria-label", p.placeholder.clone()), ("data-bind:${kebab(p.filter_signal)}", "")] })
     if p.bulk {
         h.raw("<div class=\"flex gap-2\">")
-        h.button(Button { look: .Outline, size: .Sm, attrs: [("data-on:click", "const c = [...document.getElementById('${p.id}').querySelectorAll('input[type=checkbox]:not(:disabled)')]; $s = c.map((x, i) => x.closest('label').style.display === 'none' ? $s[i] : x.value)$PICK_TELL")] }, text("Select shown"))
-        h.button(Button { look: .Ghost, size: .Sm, attrs: [("data-on:click", "$s = $s.map(() => '')$PICK_TELL")] }, text("Clear"))
+        h.button(Button { look: .Outline, size: .Sm, attrs: [("data-on:click", "const c = [...document.getElementById('${p.id}').querySelectorAll('input[type=checkbox]:not(:disabled)')]; $s = c.map((x, i) => x.closest('label').style.display === 'none' ? $s[i] : x.value)$PICK_TELL")] }, text(own("picklist.select_shown")))
+        h.button(Button { look: .Ghost, size: .Sm, attrs: [("data-on:click", "$s = $s.map(() => '')$PICK_TELL")] }, text(own("picklist.clear")))
         h.raw("</div>")
     }
     h.raw("</div><div class=\"h-[200px] overflow-y-auto p-1\">")
@@ -151,16 +151,16 @@ priv fn Html.picked(mut h: Html, p: PickList, s: str) {
         h.raw(" class=\"$PICK_RIGHT\">")
         h.pick_text(x)
         if x.locked {
-            h.raw("<span class=\"inline-flex size-7 shrink-0 items-center justify-center text-muted-foreground\" role=\"img\" title=\"Cannot be changed\"")
-            h.attr("aria-label", "${x.name} cannot be changed")
+            h.raw("<span class=\"inline-flex size-7 shrink-0 items-center justify-center text-muted-foreground\" role=\"img\" title=\"${own("picklist.locked")}\"")
+            h.attr("aria-label", own("picklist.locked_named", [("name", x.name.clone())]))
             h.body()
             h.icon("lock", "size-[0.9rem]")
             h.raw("</span>")
         } else {
             h.raw("<label")
             h.id("for", p.item_id(x))
-            h.raw(" title=\"Remove\"")
-            h.attr("aria-label", "Remove ${x.name}")
+            h.raw(" title=\"${own("picklist.remove")}\"")
+            h.attr("aria-label", own("picklist.remove_named", [("name", x.name.clone())]))
             h.attr("class", classes(button_classes(.Ghost, .Icon), "[&]:size-7 [&]:rounded-full cursor-pointer text-destructive"))
             h.body()
             h.icon("x", "size-[0.9rem]")

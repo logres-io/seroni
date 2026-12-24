@@ -68,7 +68,7 @@ priv fn view_of(o: Order) -> OrderView {
 }
 
 pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, webhooks: seroni.workflow.Webhooks, chasing: seroni.workflow.Workflows): seroni.http.Api needs {
-    seroni.flags.Flags, seroni.pages.Frame, seroni.objectstore.Objects, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
+    seroni.flags.Flags, seroni.pages.Frame, seroni.i18n.Words, seroni.objectstore.Objects, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
     seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> { routes() }
@@ -98,15 +98,15 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, w
             }
             "desk" => {
                 let w = wanted_of(call)
-                site.answer(call, "Orders", desk_html(site, cx, w, find_all(mut lease.conn, cx, w)?, .None)?)?
+                site.answer(call, seroni.i18n.word("app.orders"), desk_html(site, cx, w, find_all(mut lease.conn, cx, w)?, .None)?)?
             }
             "newOnDesk" => {
                 let dialog = new_order(Typed {}, .None)
                 if seroni.pages.from_open_page(call.head) {
                     let c = seroni.pages.Changes.new()
                     seroni.kit.show(mut c, dialog)?
-                    c.answer()
-                } else { site.answer(call, "New order", desk_html(site, cx, Wanted {}, find_all(mut lease.conn, cx, Wanted {})?, .Some(dialog))?)? }
+                    c.answer(call)
+                } else { site.answer(call, seroni.i18n.word("app.new_order"), desk_html(site, cx, Wanted {}, find_all(mut lease.conn, cx, Wanted {})?, .Some(dialog))?)? }
             }
             "placeOnDesk" => {
                 let typed = typed_of(call.form()?)
@@ -121,15 +121,15 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, w
                         if !open { return http.Response.empty(303).with_header("Location", "/desk/orders?said=placed") }
                         let c = seroni.pages.Changes.new()
                         seroni.kit.close(mut c, NEW_ORDER)?
-                        seroni.kit.say(mut c, seroni.kit.Message { summary: "Order placed.", detail: "It is for ${typed.customer}." })?
+                        seroni.kit.say(mut c, seroni.kit.Message { summary: seroni.i18n.word("app.placed"), detail: seroni.i18n.word("app.placed_for", [("customer", typed.customer.clone())]) })?
                         // The answer does not know the reader's filters. The list does.
                         seroni.kit.refetch(mut c)?
-                        c.answer()
+                        c.answer(call)
                     }
                     .Err(e) => {
                         if e.kind == .Internal { fail e.clone() }
-                        if open { return wrong_order(typed, e)? }
-                        let page = site.answer(call, "New order", desk_html(site, cx, Wanted {}, find_all(mut lease.conn, cx, Wanted {})?, .Some(new_order(typed, .Some(e.clone()))))?)?
+                        if open { return wrong_order(call, typed, e)? }
+                        let page = site.answer(call, seroni.i18n.word("app.new_order"), desk_html(site, cx, Wanted {}, find_all(mut lease.conn, cx, Wanted {})?, .Some(new_order(typed, .Some(e.clone()))))?)?
                         page.status = e.kind.status()
                         page
                     }
@@ -140,8 +140,8 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, w
                 if seroni.pages.from_open_page(call.head) {
                     let c = seroni.pages.Changes.new()
                     seroni.kit.show(mut c, dialog)?
-                    c.answer()
-                } else { site.answer(call, "Cancel an order", desk_html(site, cx, Wanted {}, find_all(mut lease.conn, cx, Wanted {})?, .Some(dialog))?)? }
+                    c.answer(call)
+                } else { site.answer(call, seroni.i18n.word("app.cancel_page"), desk_html(site, cx, Wanted {}, find_all(mut lease.conn, cx, Wanted {})?, .Some(dialog))?)? }
             }
             "cancelOnDesk" => {
                 let cmd = CancelOrder { id: call.param("id")?, reason: "cancelled in the list" }
@@ -153,14 +153,14 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, w
                 let c = seroni.pages.Changes.new()
                 seroni.kit.close(mut c, CANCEL_ORDER)?
                 match done {
-                    .Ok(_) => seroni.kit.say(mut c, seroni.kit.Message { summary: "Order cancelled." })?
+                    .Ok(_) => seroni.kit.say(mut c, seroni.kit.Message { summary: seroni.i18n.word("app.cancelled") })?
                     .Err(e) => {
                         if e.kind == .Internal { fail e.clone() }
-                        seroni.kit.say(mut c, seroni.kit.Message { mood: .Error, summary: "The order was not cancelled.", detail: e.message.clone() })?
+                        seroni.kit.say(mut c, seroni.kit.Message { mood: .Error, summary: seroni.i18n.word("app.not_cancelled"), detail: e.message.clone() })?
                     }
                 }
                 seroni.kit.refetch(mut c)?
-                c.answer()
+                c.answer(call)
             }
             // The caller may see the order: only then a link is signed. It is short, because whoever has it can use it.
             "addPhoto" => {

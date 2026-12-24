@@ -18,10 +18,10 @@ pub struct Palette {
     pub id: str,
     /// The signal of what is searched for.
     pub signal: str,
-    pub label: str = "Command palette",
-    pub placeholder: str = "Search commands",
+    pub label: str = label("command.label"),
+    pub placeholder: str = label("command.placeholder"),
     pub groups: Vec<Commands>,
-    pub empty_text: str = "No matches",
+    pub empty_text: str = label("command.no_matches"),
     pub shortcut: bool = true,
     /// For a search on the server, which answers with `palette_list`.
     pub input_attrs: Vec<(str, str)> = [],
@@ -129,7 +129,7 @@ pub fn Html.denied(mut h: Html, p: Denied) {
     if p.open { h.attr("data-init", "el.showModal()") }
     h.raw("><div class=\"fc-dialog-header\"><span")
     h.attr("id", "${p.id}-title")
-    h.raw(if over { ">Session Expired</span></div>" } else { ">Permission Denied</span></div>" })
+    h.raw(if over { ">${own("permission_denied.expired_title")}</span></div>" } else { ">${own("permission_denied.denied_title")}</span></div>" })
     h.raw("<div class=\"fc-dialog-body flex flex-col items-center gap-3 text-center\">")
     h.raw(if over { "<span class=\"flex size-16 items-center justify-center rounded-full bg-yellow-500/15 text-yellow-600\">" } else { "<span class=\"flex size-16 items-center justify-center rounded-full bg-red-500/15 text-red-600\">" })
     h.icon(if over { "clock" } else { "lock" }, "size-7")
@@ -140,17 +140,17 @@ pub fn Html.denied(mut h: Html, p: Denied) {
     h.raw("</p>")
     if !over {
         if !p.permission.is_empty() {
-            h.raw("<p class=\"text-[13px] text-muted-foreground\">Required permission: <code class=\"rounded bg-foreground/10 px-1.5 py-0.5 text-xs\">")
-            h.text(p.permission)
-            h.raw("</code></p>")
+            h.raw("<p class=\"text-[13px] text-muted-foreground\">")
+            h.text(seroni.i18n.code_word("kit.permission_denied.required", [("permission", p.permission.clone())], "rounded bg-foreground/10 px-1.5 py-0.5 text-xs"))
+            h.raw("</p>")
         }
-        h.raw("<p class=\"text-[13px] text-muted-foreground\">Contact your administrator if you believe you should have access to this resource.</p>")
+        h.raw("<p class=\"text-[13px] text-muted-foreground\">${own("permission_denied.contact_admin")}</p>")
     }
     h.raw("</div><div class=\"fc-dialog-footer\">")
-    if !over { h.raw("<button type=\"button\" class=\"fc-btn fc-btn-text\" autofocus data-on:click=\"history.back()\">Go Back</button>") }
+    if !over { h.raw("<button type=\"button\" class=\"fc-btn fc-btn-text\" autofocus data-on:click=\"history.back()\">${own("permission_denied.go_back")}</button>") }
     h.raw("<a class=\"fc-btn fc-btn-primary\"")
     h.flag("autofocus", over)
     h.link("href", if over { p.sign_in } else { p.home })
-    h.raw(if over { ">Log In Again</a>" } else { ">Go to Dashboard</a>" })
+    h.raw(if over { ">${own("permission_denied.log_in_again")}</a>" } else { ">${own("permission_denied.go_dashboard")}</a>" })
     h.raw("</div></dialog>")
 }
