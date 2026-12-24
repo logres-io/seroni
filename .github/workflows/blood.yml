@@ -1,0 +1,73 @@
+# The Blood port (blood/): the check of every package, the tests, and the example end to end against a stand-in
+# platform. Experimental, and no release is made from it. The toolchain is the one that blood/workspace.blood names.
+name: blood
+
+on:
+  push:
+    branches: [main, "experiment/blood"]
+    paths: ["blood/**", "conformance/**", ".github/workflows/blood.yml"]
+  pull_request:
+    paths: ["blood/**", "conformance/**", ".github/workflows/blood.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: blood
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # What Blood writes needs Clang 19, which this image has.
+    container: debian:trixie-slim
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres -h 127.0.0.1" --health-interval 2s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:8-alpine
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 5s --health-retries 20
+      # It checks the signature of every request, which LocalStack does not.
+      s3:
+        image: rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
+        env:
+          RUSTFS_ACCESS_KEY: test
+          RUSTFS_SECRET_KEY: test-secret
+    env:
+      SERONI_TEST_DATABASE_URL: postgres://postgres:postgres@postgres:5432/postgres?sslmode=disable
+      SERONI_TEST_REDIS_URL: redis://redis:6379/0
+      SERONI_TEST_S3_ENDPOINT: http://s3:9000
+    steps:
+      - name: Install Clang, Git and what the example's check uses
+        working-directory: /
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git libc6-dev lld openssl postgresql-client python3
+      - uses: actions/checkout@v7
+      - name: Install Blood
+        run: |
+          version="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' workspace.blood)"
+          curl -fsSL -o /tmp/install.sh "https://raw.githubusercontent.com/anomalyco/blood/v${version}/tools/install/install.sh"
+          sh /tmp/install.sh --version "${version}"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: blood check --all-errors
+      - name: Make the test bucket
+        run: |
+          for i in $(seq 60); do curl -sf -o /dev/null -X PUT --aws-sigv4 aws:amz:us-east-1:s3 --user test:test-secret "$SERONI_TEST_S3_ENDPOINT/seroni-test" && exit 0; sleep 1; done
+          exit 1
+      - run: blood test --timeout 60
+      - run: blood build orders.main -o /tmp/orders-service
+      - name: The example, end to end
+        run: |
+          psql -q "$SERONI_TEST_DATABASE_URL" -c 'CREATE DATABASE e2e'
+          python3 examples/orders/e2e.py /tmp/orders-service "postgres://postgres:postgres@postgres:5432/e2e?sslmode=disable"
