@@ -4,6 +4,9 @@ namespace seroni.objectstore
 /// In nanoseconds.
 priv const HOUR: i64 = 3600000000000
 
+/// The name of the clean-up, for `seroni.background.LoopsCheck`.
+pub const LOOP: str = "object-stores-upload-cleanup"
+
 @derive(Eq, Show)
 pub struct Cleaning {
     /// Longer than the longest upload that the service allows: an older one is aborted even while a client sends to it.
@@ -24,25 +27,30 @@ pub fn cleaning_of(values: seroni.config.Values) -> Cleaning fails { BadStores }
 
 /// Aborts what is too old in the provided store, at once and then every `every_ms`, until `stop`. Fork it beside the server.
 /// It takes no lock: two instances that clean at the same time do no harm.
-pub fn keep_cleaning(c: Cleaning, stop: std.sync.WaitFlag) needs { Objects, seroni.http.RequestLog, std.sys.Clock, std.sys.Random } {
+pub fn keep_cleaning(c: Cleaning, stop: std.sync.WaitFlag) needs { Objects, seroni.background.Loops, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Clock, std.sys.Random } {
     while true {
-        clean(c, "object store")
+        let began = seroni.background.began()
+        seroni.background.finished(LOOP, clean(c, "object store"), began)
         if stop.wait_timeout(c.pause()) { return }
     }
 }
 /// The same in every store that has a name.
-pub fn keep_cleaning_all(c: Cleaning, stop: std.sync.WaitFlag) needs { Stores, seroni.http.RequestLog, std.sys.Clock, std.sys.Random } {
+pub fn keep_cleaning_all(c: Cleaning, stop: std.sync.WaitFlag) needs { Stores, seroni.background.Loops, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Clock, std.sys.Random } {
     while true {
-        for name in Stores.names() { provide { Objects.Of(name.clone()) } { clean(c, "object store $name") } }
+        let began = seroni.background.began()
+        let ok = true
+        // A store that fails does not keep the others from being cleaned.
+        for name in Stores.names() { provide { Objects.Of(name.clone()) } { if !clean(c, "object store $name") { ok = false } } }
+        seroni.background.finished(LOOP, ok, began)
         if stop.wait_timeout(c.pause()) { return }
     }
 }
 
-priv fn clean(c: Cleaning, what: str) needs { Objects, seroni.http.RequestLog, std.sys.Clock } {
+priv fn clean(c: Cleaning, what: str) -> bool needs { Objects, seroni.http.RequestLog, std.sys.Clock } {
     let before = std.time.Timestamp { ns: std.sys.Clock.wall().ns - c.max_age_ms * 1000000 }
     match (try Objects.abort_before(before)) {
-        .Ok(n) => if n > 0 { seroni.http.RequestLog.line("$what: $n abandoned uploads were aborted") }
-        .Err(e) => seroni.http.RequestLog.line("warning $what: abandoned uploads were not cleaned up: $e")
+        .Ok(n) => { if n > 0 { seroni.http.RequestLog.line("$what: $n abandoned uploads were aborted") }; true }
+        .Err(e) => { seroni.http.RequestLog.line("warning $what: abandoned uploads were not cleaned up: $e"); false }
     }
 }
 /// In nanoseconds: a tenth more or less, so that the instances do not run in step.

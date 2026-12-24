@@ -48,7 +48,7 @@ priv const LOOK_MS: u64 = 100
 /// to stop after the server has returned, so that the last requests are sent too.
 /// Open `std.sys.Signals` for `.Term` and `.Int` before the `fork`, or Linux ends the process on SIGTERM.
 pub fn keep_sending(target: Target, stop: std.sync.WaitFlag)
-    needs { seroni.trace.Outbound, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks } {
+    needs { seroni.trace.Outbound, seroni.background.Loops, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks } {
     match target {
         .Nowhere => {}
         .Printed => provide { Exporter.Printed } { keep_sending_with(Times {}, stop) }
@@ -63,7 +63,7 @@ pub fn keep_sending(target: Target, stop: std.sync.WaitFlag)
 }
 
 /// The same, with an `Exporter` of your own.
-pub fn keep_sending_with(times: Times, stop: std.sync.WaitFlag) needs { Exporter, seroni.trace.Outbound, seroni.metrics.Metrics, std.sys.Clock, std.sys.Stdio } {
+pub fn keep_sending_with(times: Times, stop: std.sync.WaitFlag) needs { Exporter, seroni.trace.Outbound, seroni.background.Loops, seroni.metrics.Metrics, std.sys.Clock, std.sys.Stdio } {
     let waited: u64 = 0
     while !stop.wait_timeout(LOOK_MS * 1000000) {
         waited += LOOK_MS
@@ -76,12 +76,13 @@ pub fn keep_sending_with(times: Times, stop: std.sync.WaitFlag) needs { Exporter
     if lost > 0 { seroni.metrics.Metrics.count("fw_tracing_spans_total", ["dropped_send"], lost) }
 }
 
-priv fn drain(times: Times) needs { Exporter, seroni.trace.Outbound, seroni.metrics.Metrics, std.sys.Clock, std.sys.Stdio } {
+priv fn drain(times: Times) needs { Exporter, seroni.trace.Outbound, seroni.background.Loops, seroni.metrics.Metrics, std.sys.Clock, std.sys.Stdio } {
     loop {
         let batch = seroni.trace.Outbound.take(BATCH)
         if batch.is_empty() { return }
         let sent = send_batch(times, batch)
         seroni.metrics.Metrics.count("fw_tracing_spans_total", [if sent { "exported" } else { "dropped_send" }], batch.len())
+        seroni.background.Loops.ran("tracing", sent)
         // The collector is down: the rest waits for the next round.
         if !sent { return }
     }
@@ -98,4 +99,13 @@ priv fn send_batch(times: Times, batch: Vec<seroni.trace.Span>) -> bool needs { 
     }
     std.sys.Stdio.eprintln("warning ${batch.len()} spans were not exported: $why")
     false
+}
+
+/// Adds the check `tracing`, which only reports: the last three batches could not be sent.
+pub layer TracingCheck: seroni.Health needs { seroni.Health, seroni.background.Loops } {
+    fn checks() -> Vec<seroni.Check> { let all = seroni.other_checks(); all.push(seroni.Check { name: "tracing", informational: true }); all }
+    fn look(name: str) fails { seroni.Unwell } {
+        if name != "tracing" { return seroni.other_look(name)? }
+        if seroni.background.Loops.failed("tracing") >= seroni.background.DOWN_AFTER { fail seroni.Unwell { why: "the last three exports of spans failed" } }
+    }
 }

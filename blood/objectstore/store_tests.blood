@@ -172,7 +172,7 @@ test "a part by a link of the service" {
 }
 
 test "limits of values in parts, and their clean-up" {
-    provide { std.sys.Host, std.tasks.PoolTasks, seroni.http.RequestLog.Quiet } {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.background.Loops.Watched, seroni.metrics.Metrics.None, seroni.http.RequestLog.Quiet } {
         let l = links(K1)?
         l.max = 6000000
         l.max_parts = 6000000
@@ -201,7 +201,7 @@ test "limits of values in parts, and their clean-up" {
 }
 
 test "stores with names: each keeps its own, has its own links and is cleaned" {
-    provide { std.sys.Host, std.tasks.PoolTasks, seroni.http.RequestLog.Quiet } {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.background.Loops.Watched, seroni.metrics.Metrics.None, seroni.http.RequestLog.Quiet } {
         let (a, b) = (links(K1)?, links(K1)?)
         a.store = "photos"
         b.store = "archive"
@@ -249,5 +249,22 @@ test "stores with names: each keeps its own, has its own links and is cleaned" {
                 std.sync.WaitFlag.close(move stop)
             } }
         } } }
+    }
+}
+
+test "a clean-up that keeps failing is reported" {
+    provide { std.sys.Host, seroni.background.Loops.Watched, seroni.metrics.Metrics.None, seroni.http.RequestLog.Quiet, seroni.objectstore.Stores.None, seroni.Health.Unchecked } {
+        provide { seroni.objectstore.Objects.Of("gone"), seroni.background.LoopsCheck([seroni.objectstore.LOOP]) } {
+            let stop = std.sync.WaitFlag.new()
+            stop.notify_all()
+            for up in [true, true, false] {
+                seroni.objectstore.keep_cleaning(seroni.objectstore.Cleaning {}, stop)
+                assert (try seroni.Health.look("background:object-stores-upload-cleanup")) is .Ok(_) == up
+            }
+            // No store fails when there is none.
+            seroni.objectstore.keep_cleaning_all(seroni.objectstore.Cleaning {}, stop)
+            assert (try seroni.Health.look("background:object-stores-upload-cleanup")) is .Ok(_)
+            std.sync.WaitFlag.close(move stop)
+        }
     }
 }

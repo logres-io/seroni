@@ -16,7 +16,7 @@ priv fn cell(pool: sql.pg.Pool, text: str) -> str needs { std.sys.Net, std.sys.D
 }
 
 test "the repair runs until it is told to stop, and leaves a run alone while another instance repairs" {
-    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.workflow.Journal.Silent } { provide { seroni.locks.Locks.Memory, Ends } {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.background.Loops.Unwatched, seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.workflow.Journal.Silent } { provide { seroni.locks.Locks.Memory, Ends } {
         let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
         let config = pg.Config.from_url(url)?
         {

@@ -41,7 +41,7 @@ layer Flaky(down: u64): Exporter, Took {
 }
 
 test "batches of 512, two repeats, and what cannot be sent is counted" {
-    provide { std.sys.Host, std.tasks.PoolTasks, seroni.metrics.Metrics.Memory(seroni.trace.metrics(), 100) } { provide { seroni.trace.Outbound.Memory(2048) } {
+    provide { std.sys.Host, seroni.background.Loops.Unwatched, std.tasks.PoolTasks, seroni.metrics.Metrics.Memory(seroni.trace.metrics(), 100) } { provide { seroni.trace.Outbound.Memory(2048) } {
         let stop = std.sync.WaitFlag.new()
         let times = Times { every_ms: 60000, backoff_ms: 1 }
         provide { Flaky(2) } {
@@ -101,4 +101,21 @@ test "the settings" {
         }
         assert (try given("test", [("TRACING_EXPORTER", "log")])) is .Ok(_)
     }
+}
+
+test "three failed batches in a row are reported, until one is sent" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.background.Loops.Watched, seroni.metrics.Metrics.None, seroni.trace.Outbound.Memory(9), seroni.Health.Unchecked } { provide { TracingCheck, Flaky(9) } {
+        let stop = std.sync.WaitFlag.new()
+        stop.notify_all()
+        let seen: Vec<bool> = []
+        for _i in 0..4 {
+            seroni.trace.Outbound.offer([span("a")])
+            keep_sending_with(Times { backoff_ms: 1 }, stop)
+            seen.push((try seroni.Health.look("tracing")) is .Ok(_))
+        }
+        std.sync.WaitFlag.close(move stop)
+        // Three tries each: the first three batches fail, and the fourth is sent.
+        assert seen == [true, true, false, true]
+        assert seroni.Health.checks() == [seroni.Check { name: "tracing", informational: true }]
+    } }
 }

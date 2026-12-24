@@ -11,6 +11,7 @@ writes, because the port is not released.
 | `config` (`seroni.config`) | declared settings, `.env` files, every problem at once |
 | `data` (`seroni.data`) | use cases, the runner, the outbox, migrations; PostgreSQL |
 | `http` (`seroni.http`) | routes with their access rule, checked parameters and bodies, the error envelope, OpenAPI, rate limits, CORS, idempotency keys, the server |
+| `background` (`seroni.background`) | how the loops beside the server are doing: a health check and metrics |
 | `http-settings` (`seroni.http.settings`) | the `http.cors.*`, `http.metrics.*`, `app.metrics.*` and `app.health.*` settings |
 | `auth` (`seroni.auth`) | the platform's tokens (RS256), browser sign-in, sessions, the rules against other sites, field workers |
 | `auth-database` (`seroni.auth.database`) | sessions, and the used proofs of field workers, in PostgreSQL |
@@ -399,6 +400,11 @@ provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.redis
           seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)) } { .. }
 ```
 
+Provide `seroni.background.Loops.Watched` around them for the work beside the server: `seroni.trace.export.TracingCheck` says when
+three exports of spans in a row failed, and `seroni.background.LoopsCheck([seroni.objectstore.LOOP, seroni.logres.workflows.LOOP])`
+the same of those loops, as `background:{name}`. A loop of your own calls `began()` before each run and
+`finished(name, ok, began)` after it, and is then in the metrics `fw_background_*` too. A run that hangs is not noticed.
+
 The platform's two are informational: an outage of it does not take the service out of rotation. `app.health.critical` and
 `app.health.informational` change that by name, and `seroni.http.settings.health_of(values)` reads them for `Listen.health`. A
 check of your own is a layer that adds its name to `seroni.other_checks()` and gives other names to `seroni.other_look`. Anybody
@@ -575,7 +581,7 @@ A test provides `seroni.trace.Spans.None`.
 - **A use case that joins a transaction cannot send mail directly.** With `smtp` or `custom` it is refused with
   `MAIL_IN_JOINED_RUN`, and `send_mail` in a transaction with `MAIL_IN_TRANSACTION`: the runner cannot see that commit. The
   other languages wait for it. With `platform` both work.
-- **Of tracing, these are not built:** the health check, the `OTEL_*` variables as a second source of settings, and the server's address and name on a statement's span. The
+- **Of tracing, these are not built:** the `OTEL_*` variables as a second source of settings, and the server's address and name on a statement's span. The
   collector must speak plain HTTP or TLS 1.3.
 - **Of feature flags, these are not built:** pages to change them, the platform and Redis as their source, and waking up at a change:
   a change holds when the snapshot is read again, after 30 seconds unless you say otherwise.
@@ -585,7 +591,7 @@ A test provides `seroni.trace.Spans.None`.
 - **Of pages, these are not built:** 62 of the kit's 102 components, a theme of the application or of
   a client, the redirect of an open page whose session ended, flash messages, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
-- **Of object stores, this is not built:** a health check of the clean-up. The routes behind the
+- **Of object stores:** the routes behind the
   links of a store in memory or in a folder hold the whole body, so a value or a part has 64 MiB at most there unless the store
   says otherwise; links to S3 do not have this limit. Reading a value that is replaced meanwhile fails, where the other
   languages go on with the old one. It was tested with RustFS and LocalStack, not with Amazon S3.

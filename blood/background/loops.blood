@@ -1,0 +1,56 @@
+/// How the loops that run beside a server are doing (background contract, section 1). A loop says after each run how it went:
+/// `began` before it, `finished` after it. A service that provides `Loops.Watched` and `LoopsCheck([..])` reports the loops
+/// that keep failing.
+namespace seroni.background
+
+/// Failed runs in a row from which on a loop is reported.
+pub const DOWN_AFTER: u64 = 3
+
+pub shareable service Loops default Loops.Unwatched {
+    fn ran(name: str, ok: bool)
+    /// How many runs failed since the last that did not.
+    fn failed(name: str) -> u64
+}
+pub layer Loops.Unwatched: Loops {
+    fn ran(_name: str, _ok: bool) {}
+    fn failed(_name: str) -> u64 { 0 }
+}
+pub layer Loops.Watched: Loops {
+    let failures: std.sync.Shared<std.sync.Mutex<Map<str, u64>>> = std.sync.Shared.new_mutex<Map<str, u64>>(Map.new())
+    fn ran(name: str, ok: bool) { std.sync.Shared.with_mutex(failures, { mut m => m.insert(name.clone(), if ok { 0 } else { (m.lookup(name) ?? 0) + 1 }) }) }
+    fn failed(name: str) -> u64 { std.sync.Shared.with_mutex(failures, { mut m => m.lookup(name) ?? 0 }) }
+}
+
+pub fn began() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() }
+pub fn finished(name: str, ok: bool, began: u64) needs { Loops, seroni.metrics.Metrics, std.sys.Clock } {
+    seroni.metrics.Metrics.count("fw_background_runs_total", [name.clone(), if ok { "success" } else { "failure" }], 1)
+    seroni.metrics.Metrics.time("fw_background_run_duration_seconds", [name.clone()], std.sys.Clock.now() - began)
+    Loops.ran(name, ok)
+}
+/// It was not its turn, as when another instance holds the lock. That is no failure.
+pub fn skipped(name: str) needs { seroni.metrics.Metrics } { seroni.metrics.Metrics.count("fw_background_runs_total", [name.clone(), "skipped"], 1) }
+
+/// Adds a check `background:{name}` for each loop, which only reports.
+pub layer LoopsCheck(names: Vec<str>): seroni.Health needs { seroni.Health, Loops } {
+    fn checks() -> Vec<seroni.Check> {
+        let all = seroni.other_checks()
+        for n in names { all.push(seroni.Check { name: "background:$n", informational: true }) }
+        all
+    }
+    fn look(name: str) fails { seroni.Unwell } {
+        for n in names {
+            if name != "background:$n" { continue }
+            let times = Loops.failed(n)
+            if times >= DOWN_AFTER { fail seroni.Unwell { why: "the last $times runs failed" } }
+            return
+        }
+        seroni.other_look(name)?
+    }
+}
+
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.counter("fw_background_runs_total", "Runs of the loops beside the server, by how they went.", ["loop", "outcome"]),
+        seroni.metrics.timer("fw_background_run_duration_seconds", "How long a run of a loop took.", ["loop"]),
+    ]
+}

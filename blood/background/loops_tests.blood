@@ -1,0 +1,21 @@
+namespace seroni.background
+
+priv fn looks(name: str) -> str needs { seroni.Health } { match (try seroni.Health.look(name)) { .Ok(_) => "up", .Err(e) => e.why.clone() } }
+
+test "a loop is reported after three failures in a row, and no more once it runs" {
+    provide { std.sys.Host, seroni.metrics.Metrics.Memory(metrics(), 100), Loops.Watched, seroni.Health.Unchecked } { provide { LoopsCheck(["one", "two"]) } {
+        assert [c.name.clone() for c in seroni.Health.checks()] == ["background:one", "background:two"]
+        for c in seroni.Health.checks() { assert c.informational }
+        for ok in [false, false, true, false, false] { finished("one", ok, began()) }
+        skipped("one")
+        assert looks("background:one") == "up"
+        finished("one", false, began())
+        assert looks("background:one") == "the last 3 runs failed" && looks("background:two") == "up"
+        assert looks("other") == "there is no check 'other'"
+        finished("one", true, began())
+        assert looks("background:one") == "up"
+        let shown = seroni.metrics.Metrics.text() ?? ""
+        assert shown.contains("fw_background_runs_total{loop=\"one\",outcome=\"failure\"} 5\n") && shown.contains("{loop=\"one\",outcome=\"skipped\"} 1\n")
+        assert shown.contains("fw_background_run_duration_seconds_count{loop=\"one\"} 7\n")
+    } }
+}
