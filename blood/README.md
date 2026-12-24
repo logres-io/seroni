@@ -19,6 +19,7 @@ writes, because the port is not released.
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
 | `partitions` (`seroni.partitions`) | tables that only grow, cut into days, weeks, months or years, and dropped whole when they are old |
 | `doclinks` (`seroni.doclinks`) | a link in a mail that gives its holder one document, without a sign-in |
+| `filesign` (`seroni.filesign`) | signed exports, as a file with a manifest or as one ZIP, and the check of signed files of others |
 | `protect` (`seroni.protect`) | fields about people that only their client's key opens, and erasure by destroying that key |
 | `settings` (`seroni.settings`) | settings that differ from client to client |
 | `flags` (`seroni.flags`), `flags-database` | feature flags: what the code declares, the rules by which an operator changes it, the PostgreSQL tables every language shares, and the API to change them |
@@ -51,7 +52,8 @@ blood build orders.main -o ./orders-service
 
 The example needs `DATABASE_INSTANCES_MAIN_URL`, `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `AUTH_PUBLIC_BASE_URL` and
 `AUTH_COOKIE_KEYS`, `PUSH_TICKET_KEY`, `LOGRES_CLIENT_ID`, `LOGRES_CLIENT_SECRET`, `LOGRES_RECEIVERS_SIGNING_SECRET` and
-`LOGRES_SUBSCRIPTION_TARGET_BASE_URL`, in `.env.local` or the environment, and `AUTH_CLIENT_SECRET` for a confidential client.
+`LOGRES_SUBSCRIPTION_TARGET_BASE_URL`, `FILE_SIGNING_KID` and `FILE_SIGNING_KEY` (`openssl genpkey -algorithm ed25519`), in
+`.env.local` or the environment, and `AUTH_CLIENT_SECRET` for a confidential client.
 
 ```sh
 ./orders-service openapi --out openapi.json    # needs no settings and no database
@@ -619,6 +621,40 @@ seroni.data.Plan.new(cancelled)….step(revoke_about("receipt:$id"))  // later: 
 - Other than in Go: the link is made before the use case and not in it, because a use case here has no randomness. When it runs again after
   a conflict the same link is used, and nothing of the first try was kept. The links are counted and logged when the row is written.
 
+## Signed files
+
+Whoever gets an export can check, also years later, that it is from here, unchanged, and for them (`docs/contracts/file-signing.md`).
+`examples/orders/export.blood` signs a download:
+
+```blood
+let file = seroni.filesign.digest("orders.csv", std.bytes.of_str(text), "text/csv; charset=utf-8")?
+let signed = seroni.filesign.sign([file], About { issuer: base, client_id: client, purpose: "export.orders" })?
+seroni.filesign.with_signature(http.Response.text(200, text), signed)?   // the headers Content-Digest and X-FC-Signature-Manifest
+```
+
+- Or keep `signed.manifest` next to the file as `<name>.fcsig.json`, or make one ZIP of all files and their manifest with `signed_zip(files, about)`.
+  That one is in memory. For a large file `push` its pieces into a `Hashing` while you write it.
+- **The key** is an Ed25519 key for this and nothing else, never the one of tokens: `openssl genpkey -algorithm ed25519`, as `file-signing.key`
+  (the PEM, or the one line in the middle of it), with a name in `file-signing.kid`. Provide `Signer.With(keys, older)` from `keys_of(values)`, and
+  the layer `WithFileKeys`, which publishes the public half at `/.well-known/file-signing-keys.json`.
+- **When the key changes**, put the public half of the old one into `file-signing.older-keys` (a JWKS), for as long as its files are around.
+
+To check a file of somebody else, say who they are and what you expect:
+
+```blood
+provide { TrustedKeys.Of([.Published { name: "billing", url: "https://billing.example.com/.well-known/file-signing-keys.json" }]) } { … }
+
+let got = seroni.filesign.open_zip(bytes, Want { party: "billing", issuer: "https://billing.example.com", client_id: client, purpose: "export.invoices" })?
+for f in got.files { … }   // each of them was signed and is unchanged, and none is missing
+```
+
+- **Name the issuer, the client and the purpose.** Without them a genuine file of another client passes.
+- `verify_file(manifest, bytes, want)` is for one file and its manifest. After `verify` alone only the manifest is proven: `check` each file.
+- Keep the keys of files that must be checked for years yourself, as `.Pinned { name, keys }`. Check `party_problems(…)` at the start.
+- `Refusal.reason` is one of the words that all languages use. `.KeyUnavailable` says nothing about the file: try again later.
+- Keys with RS256 are read too. Of a file that also has a signature with ML-DSA-65 the other one is checked, and `unchecked` names that key.
+- An answer with `Content-Digest` is not compressed, because the digest is of the bytes that are sent.
+
 ## Data protection
 
 Names, numbers and addresses of people can be stored so that a copy of the database says nothing, that a log never shows them, and
@@ -820,6 +856,8 @@ A test provides `seroni.trace.Spans.None`.
 | `workflows/failures.json` | all 11 runs | where another language's handler panics, this one fails |
 | `partitions/bounds.json` | every case | |
 | `document-links/links.json` | every case | |
+| `filesign/fcsig-v1.json`, `zip-v1.json` | all 21 cases, 8 with another result | the policies `hybrid` and `pq` accept nothing without ML-DSA-65, so four genuine and four wrong files are refused with `policy_not_met`. The wrong ones are refused for the right reason under `classical` |
+| `filesign/cms-*.json`, `pgp*.json` | not run | those formats are not built |
 | `openapi/fixture.json`, `openapi/auth.json` | byte for byte, the fixture also with groups | |
 | `auth/mldsa-token.json` | RS256 as written | ML-DSA-65 tokens are refused with `alg` |
 
@@ -836,6 +874,8 @@ A test provides `seroni.trace.Spans.None`.
   the document; `Described(name: ..)` exists for variants only. Do not rename fields.
 - **An error status that the document does not list** is answered without a warning in the log.
 - **No ML-DSA-65.** Blood does not have it. The platform must sign this application's tokens with RS256.
+- **Files are signed with Ed25519 only.** Blood's TLS package can check the signatures of RS256 and not make them. The policies `hybrid` and `pq`
+  accept nothing, and signed files of SAP (CMS) and OpenPGP cannot be checked yet.
 - **Blood's cryptography and TLS are unaudited**, TLS is 1.3 only, and it dials IPv4 only.
 - **A delivery's handler has no time limit.** Blood cannot stop one that runs, so give the database connection a
   `statement_timeout`. The platform gives up after 30 s and sends the job again.

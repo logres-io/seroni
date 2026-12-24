@@ -14,6 +14,8 @@ ISSUER, APP = f"http://127.0.0.1:{PLATFORM}", f"http://127.0.0.1:{PORT}"
 work = tempfile.TemporaryDirectory()
 KEY = os.path.join(work.name, "key.pem")
 subprocess.run(["openssl", "genrsa", "-out", KEY, "2048"], check=True, capture_output=True)
+FILES = os.path.join(work.name, "files.pem")
+subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", FILES], check=True, capture_output=True)
 b64 = lambda raw: base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 modulus = subprocess.run(["openssl", "rsa", "-in", KEY, "-noout", "-modulus"], check=True, capture_output=True, text=True).stdout.strip().split("=")[1]
 
@@ -173,7 +175,7 @@ def check(what, got, want):
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
        "MCP_ENABLED": "true", "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "FLOWCATALYST_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP,
-       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics",
+       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "FILE_SIGNING_KID": "files-1", "FILE_SIGNING_KEY": open(FILES).read(), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics",
        "TRACING_EXPORTER": "otlp", "TRACING_OTLP_ENDPOINT": ISSUER, "TRACING_OTLP_HEADERS": "X-Collector-Key=never-kept-key", "TRACING_SAMPLE_RATIO": "0"}
 log = open(os.path.join(work.name, "log"), "w+")
 twist["own"] = "USER"  # The platform names no service account yet.
@@ -497,6 +499,26 @@ try:
     check("a link to read does not write", follow(r.headers["Location"], "PUT", "x", Content_Type="image/png").status, 403)
     check("no signature is in the log", "sig=" in open(log.name).read(), False)
 
+    # An export for the bookkeeping, who check it with openssl and the published key.
+    odd = json.loads(raw("POST", "/orders", json.dumps({"customer": '=1+1, "Émile"', "quantity": 3}), Authorization=other, Content_Type="application/json").text)["id"]
+    r = raw("GET", "/orders/export", Authorization=other, Accept_Encoding="gzip")
+    data = r.text.encode()
+    check("the export is a file of the client's orders", (r.status, r.headers["Content-Type"], odd + ',"\'=1+1, ""Émile""",3,PLACED\r\n' in r.text, order in r.text), (200, "text/csv; charset=utf-8", True, False))
+    check("with its digests", r.headers["Content-Digest"], f"sha-256=:{base64.b64encode(hashlib.sha256(data).digest()).decode()}:, sha-512=:{base64.b64encode(hashlib.sha512(data).digest()).decode()}:")
+    unb64 = lambda text: base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    manifest = json.loads(unb64(r.headers["X-FC-Signature-Manifest"]))
+    said = json.loads(unb64(manifest["payloadCanonical"]))
+    check("the manifest says whose file it is", (said["issuer"], said["clientId"], said["purpose"], [(f["path"], f["sizeBytes"], f["sha256"]) for f in said["files"]]), (APP, "quiet", "export.orders", [("orders.csv", len(data), b64(hashlib.sha256(data).digest()))]))
+    keys = raw("GET", "/.well-known/file-signing-keys.json")
+    listed = json.loads(keys.text)["keys"]
+    check("the key is published", (keys.status, keys.headers["Cache-Control"], [(k["kid"], k["alg"], sorted(k)) for k in listed]), (200, "public, max-age=300", [("files-1", "EdDSA", ["alg", "crv", "kid", "kty", "use", "x"])]))
+    def signed(payload):
+        for name, content in (("pub.der", bytes.fromhex("302a300506032b6570032100") + unb64(listed[0]["x"])), ("said", b"fc-file-sig/v1\0" + payload), ("sig", unb64(manifest["signatures"][0]["sig"]))):
+            with open(os.path.join(work.name, name), "wb") as f: f.write(content)
+        return subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER", "-inkey", "pub.der", "-in", "said", "-sigfile", "sig"], cwd=work.name, capture_output=True).returncode == 0
+    check("and openssl accepts its signature", (signed(unb64(manifest["payloadCanonical"])), signed(unb64(manifest["payloadCanonical"]) + b" ")), (True, False))
+    check("nobody exports without a sign-in", raw("GET", "/orders/export").status, 401)
+
     # A receipt goes to somebody without an account, as a link in a mail.
     def receipt(order, to, bearer=other): return raw("POST", f"/orders/{order}/receipt", json.dumps({"email": to}), Authorization=bearer, Content_Type="application/json")
     def newest(): return json.loads(rows("SELECT payload FROM outbox_messages WHERE type = 'MAIL' ORDER BY id DESC LIMIT 1"))
@@ -781,9 +803,11 @@ try:
     DONE = 'fw_usecase_runs_total{usecase="place-order",outcome="committed"}'
     before = [metrics()[name] for name in (DONE, "orders_pieces_total")]
     # Several connections, so several of the service's workers: they share one budget.
+    began = time.monotonic()
     with ThreadPoolExecutor(8) as pool:
         got = list(pool.map(lambda _: Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=placer)[0], range(80)))
-    check("a client that places too many orders is stopped", (50 <= got.count(201) <= 55, got.count(201) + got.count(429)), (True, 80))
+    # The budget grows by five a second meanwhile.
+    check("a client that places too many orders is stopped", (50 <= got.count(201) <= 51 + 5 * (time.monotonic() - began), got.count(201) + got.count(429)), (True, 80))
     for path in ("/made-up-1", "/made-up-2"): raw("GET", path)
     check("the metrics need their token", [raw("GET", "/metrics", **h).status for h in ({}, {"Authorization": "Bearer x"}, {"Authorization": other})], [401] * 3)
     shown = raw("GET", "/metrics", Authorization="Bearer never-kept-metrics")

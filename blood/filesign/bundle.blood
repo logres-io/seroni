@@ -1,0 +1,60 @@
+/// A signed ZIP: the files and their manifest in one.
+namespace seroni.filesign
+
+pub struct File { pub path: str, pub content: Vec<u8>, pub content_type: str = "" }
+
+pub struct Bundle { pub zip: Vec<u8>, pub manifest: str }
+/// The files are in memory, so this is for exports of some dozens of megabytes. Sign a larger one with `Hashing` and keep its manifest
+/// next to it.
+pub fn signed_zip(files: [File], about: About) -> Bundle needs { Signer, std.sys.Clock } fails { Refusal } {
+    let archive = zip.Archive.new()
+    let digests: Vec<FileDigest> = []
+    for f in files {
+        digests.push(digest(f.path, f.content, f.content_type)?)
+        archive.put(f.path, f.content, .Deflated) catch { e => fail refusal(.TooLarge, "'${f.path}' does not fit: $e") }
+    }
+    let signed = sign(digests, about)?
+    archive.put(MANIFEST_PATH, std.bytes.of_str(signed.manifest), .Deflated) catch { e => fail refusal(.TooLarge, "the manifest does not fit: $e") }
+    Bundle { zip: archive.to_bytes(), manifest: signed.manifest }
+}
+
+pub struct Unpacked { pub verified: Verified, pub files: Vec<File> }
+
+/// The files of a signed ZIP. Every one of them was signed and is unchanged, and none is missing. `max_bytes` is what they may have together, unpacked.
+pub fn open_zip(bytes: [u8], want: Want, max_bytes: u64 = 67108864) -> Unpacked needs { TrustedKeys, std.sys.Clock } fails { Refusal } {
+    let room = zip.Options { max_archive_bytes: max_bytes, max_entry_bytes: max_bytes, max_inflated_bytes: max_bytes, max_inflate_bytes: max_bytes }
+    let archive = zip.Archive.from_bytes_with(bytes, room) catch { e => fail unreadable(e) }
+    let at: Option<u64> = .None
+    let entries = archive.entries()
+    for i in 0..entries.len() {
+        let path = entries[i].path.clone()
+        if path == MANIFEST_PATH { at = .Some(i); continue }
+        if path.ends_with("/") { fail refusal(.UnexpectedFile, "'$path' is a directory") }
+        check_path(path)?
+    }
+    let .Some(place) = at else { fail refusal(.FileMissing, "the ZIP has no $MANIFEST_PATH") }
+    if entries[place].uncompressed_size > MAX_MANIFEST_BYTES { fail refusal(.TooLarge, "the manifest has ${entries[place].uncompressed_size} bytes") }
+    let manifest = archive.bytes_at(place, room) catch { e => fail unreadable(e) }
+    let verified = verify(manifest, want)?
+    for e in entries {
+        if e.path != MANIFEST_PATH && !verified.files.any({ f => f.path == e.path }) { fail refusal(.UnexpectedFile, "'${e.path}' was not signed") }
+    }
+    let files: Vec<File> = []
+    for f in verified.files {
+        let .Some(i) = archive.find(f.path) else { fail refusal(.FileMissing, "'${f.path}' was signed and is not in the ZIP") }
+        // Before it is unpacked.
+        if entries[i].uncompressed_size != f.size { fail refusal(.SizeMismatch, "'${f.path}' has ${entries[i].uncompressed_size} bytes, and ${f.size} were signed") }
+        let content = archive.bytes_at(i, room) catch { e => fail unreadable(e) }
+        verified.check(digest(f.path, content)?)?
+        files.push(File { path: f.path.clone(), content, content_type: f.content_type.clone() })
+    }
+    Unpacked { verified, files }
+}
+priv fn unreadable(e: zip.Error) -> Refusal {
+    match e {
+        .InvalidName { .. } => refusal(.InvalidPath, "a file of the ZIP has no proper name")
+        .ArchiveTooLarge { .. } => refusal(.TooLarge, "$e"), .EntryTooLarge { .. } => refusal(.TooLarge, "$e")
+        .AggregateTooLarge { .. } => refusal(.TooLarge, "$e"), .TooManyEntries { .. } => refusal(.TooLarge, "$e")
+        _ => refusal(.Malformed, "the ZIP cannot be read: $e")
+    }
+}

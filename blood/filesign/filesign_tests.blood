@@ -1,0 +1,275 @@
+/// The vectors of every language, own files there and back, and what must be refused.
+namespace seroni.filesign
+
+@derive(std.Json)
+priv struct Case {
+    name: str, policy: str = "classical", expectedIssuer: str = "", expectedClientId: str = "", expectedPurpose: str = "",
+    envelope: std.json.Value = .Null, files: Map<str, str> = Map.new(), zipBase64: str = "", expect: str, expectHybrid: bool = false,
+}
+@derive(std.Json)
+priv struct Vector { jwks: std.json.Value, cases: Vec<Case> }
+
+priv fn want_of(c: Case) -> Want {
+    Want {
+        party: "them", issuer: c.expectedIssuer.clone(), client_id: c.expectedClientId.clone(), purpose: c.expectedPurpose.clone(),
+        policy: match c.policy.clone() { "hybrid" => .Hybrid, "pq" => .PostQuantum, _ => .Classical },
+    }
+}
+priv fn bytes_of(text: str) -> Vec<u8> { std.slice.to_vec(std.bytes.of_str(text)) }
+priv fn unbase(text: str) -> Vec<u8> { std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? [] }
+
+priv fn outcome(c: Case, want: Want) -> str needs { TrustedKeys, std.sys.Clock } {
+    let done: Result<Verified, Refusal> = try {
+        if !c.zipBase64.is_empty() { (open_zip(unbase(c.zipBase64), want)?).verified }
+        else {
+            let v = verify(bytes_of(c.envelope.encode()), want)?
+            assert v.files.len() == c.files.len()
+            for f in v.files { v.check(digest(f.path, unbase(c.files.lookup(f.path) ?? ""))?)? }
+            v
+        }
+    }
+    match done { .Ok(v) => if v.unchecked.is_empty() { "valid" } else { "valid, but ${std.text.join(v.unchecked, " ")}" }, .Err(r) => r.reason.code() }
+}
+
+test "fcsig-v1.json and zip-v1.json" {
+    provide { std.sys.Host } {
+        let run: u64 = 0
+        for name in ["fcsig-v1", "zip-v1"] {
+            let v = std.json.decode<Vector>(std.sys.Fs.read_text("../conformance/filesign/$name.json")?)?
+            provide { TrustedKeys.Pinned("them", KeySet.parse(v.jwks.encode())?) } {
+                for c in v.cases {
+                    run += 1
+                    let got = outcome(c, want_of(c))
+                    let quantum = c.expectHybrid || c.policy == "pq" || c.policy == "hybrid"
+                    // Without ML-DSA nothing passes these policies. What else is wrong with a file shows under the usual one.
+                    if quantum && c.policy != "classical" && c.expect != got { assert got == "policy_not_met" }
+                    let usual = want_of(c)
+                    usual.policy = .Classical
+                    let lower = outcome(c, usual)
+                    if c.name == "valid_pq_only" || c.name.starts_with("pq_only") { assert lower == "policy_not_met" }
+                    else if c.name == "classical_only_refused_under_hybrid_policy" { assert got == c.expect && lower == "valid" }
+                    else if c.expect == "valid" && c.expectHybrid { assert lower == "valid, but fs-pq-1" }
+                    else { assert lower == c.expect }
+                }
+            }
+        }
+        assert run == 21
+    }
+}
+
+priv layer Noon(seconds: i64): std.sys.Clock {
+    fn now() -> u64 { 1000000000 * seconds.to_u64() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1000000000 * seconds } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+priv const PEM: str = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEINTuctv5E1hK1bbY8fdp+K06/nwoy/HU++CXqI9EdVhC\n-----END PRIVATE KEY-----\n"
+priv fn a_key(kid: str) -> SigningKey fails { BadKey } { SigningKey.parse(kid, seroni.config.Secret.of(PEM))? }
+priv fn a_stranger() -> PublicKey { PublicKey { kid: "k1", material: .Ed25519(std.slice.to_vec(std.crypto.sha256(b"x"))) } }
+priv fn about() -> About { About { issuer: "https://orders.example.com", client_id: "clt_1", purpose: "export.orders", metadata: [("period", "2026-12")] } }
+priv fn wanted() -> Want { Want { party: "us", issuer: "https://orders.example.com", client_id: "clt_1", purpose: "export.orders" } }
+priv fn why(r: Result<Verified, Refusal>) -> str { match r { .Ok(_) => "valid", .Err(e) => e.reason.code() } }
+
+test "a key in every form it may have" {
+    let k = a_key("k1")?
+    // RFC 8410, section 10.3, has this key and its public half.
+    assert std.enc.base64_str(k.seed, .Standard).starts_with("1O5y2/kTWErVttjx92n4rTr+fCjL8dT74Jeoj0R1WEI=") && k.public().alg() == "EdDSA"
+    assert std.enc.hex_str(std.crypto.ed25519_public_slice(k.seed)) == "19bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1"
+    assert SigningKey.parse("k1", seroni.config.Secret.of("MC4CAQAwBQYDK2VwBCIEINTuctv5E1hK1bbY8fdp+K06/nwoy/HU++CXqI9EdVhC"))?.seed == k.seed
+    for (kid, text) in [("k 1", PEM), ("", PEM), ("k1", ""), ("k1", "?"), ("k1", "MC4CAQAwBQYDK2VuBCIEINTuctv5E1hK1bbY8fdp+K06/nwoy/HU++CXqI9EdVhC")] {
+        let got = try SigningKey.parse(kid, seroni.config.Secret.of(text))
+        let .Err(e) = got else { assert false; return }
+        assert !e.why.contains("MC4C")
+    }
+}
+
+test "key sets" {
+    let ours = a_key("k1")?.public()
+    let set = KeySet.of([ours])?
+    assert KeySet.parse(set.jwks())? == set && !set.jwks().contains("null") && !set.jwks().contains("\"d\"")
+    let x = "\"x\":\"Gb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE\""
+    let good = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"k1\",$x}"
+    assert KeySet.parse("{\"keys\":[$good]}")? == set
+    // For something else, or of a kind nobody asks for.
+    for other in ["{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"k1\",\"use\":\"enc\",$x}", "{\"kty\":\"OKP\",\"crv\":\"X25519\",\"kid\":\"k1\",$x}", "{\"kty\":\"EC\",\"kid\":\"k1\"}", "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",$x}"] { assert KeySet.parse("{\"keys\":[$other]}")?.len() == 0 }
+    for wrong in ["", "[]", "{}", "{\"keys\":1}", "{\"keys\":[$good,$good]}", "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"k1\",\"d\":\"a\",$x}]}", "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"k1\",\"x\":\"AAAA\"}]}", "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"k1\",\"n\":\"AQAB\",\"e\":\"AQAB\"}]}"] { assert (try KeySet.parse(wrong)) is .Err(_) }
+}
+
+test "there and back" {
+    provide { Noon(1796292000), Signer.With([a_key("k1")?], KeySet.of([])?), TrustedKeys.Pinned("us", KeySet.of([a_key("k1")?.public()])?) } {
+        let h = Hashing.new()
+        h.push(b"id,am")
+        h.push(b"ount\n")
+        let d = h.done("orders.csv", "text/csv")?
+        assert d == digest("orders.csv", b"id,amount\n", "text/csv")? && d.size == 10
+        let s = sign([d.clone()], about())?
+        let v = verify_file(bytes_of(s.manifest), b"id,amount\n", wanted())?
+        assert v.files == s.files && v.signed_by == ["k1"] && v.unchecked.is_empty() && v.metadata == [("period", "2026-12")] && std.time.format_rfc3339(v.issued_at) == "2026-12-03T10:00:00Z"
+        assert why(try verify_file(bytes_of(s.manifest), b"id,amounts\n", wanted())) == "size_mismatch"
+        // Both digests count.
+        for (short, long) in [(d.sha256.clone(), digest("a", b"b")?.sha512), (digest("a", b"b")?.sha256, d.sha512.clone())] {
+            assert (try v.check(FileDigest { path: d.path.clone(), sha256: short.clone(), sha512: long.clone(), size: 10 })) is .Err(e) && e.reason == .DigestMismatch
+        }
+        // Of files that were signed together one alone proves nothing about the rest, and an answer has one.
+        let pair = sign([d.clone(), digest("b.csv", b"b")?], about())?
+        assert why(try verify_file(bytes_of(pair.manifest), b"id,amount\n", wanted())) == "file_missing" && (try with_signature(http.Response.text(200, "id,amount\n"), pair)) is .Err(_)
+        assert why(try verify_file(bytes_of(s.manifest), b"id,Amount\n", wanted())) == "digest_mismatch"
+        assert (try v.check(digest("other.csv", b"id,amount\n")?)) is .Err(e) && e.reason == .FileMissing
+        for path in ["", "/a", "a/", "a//b", "../a", "a/./b", "a b", "a\\b", "é", "a".repeat(513), MANIFEST_PATH] { assert (try digest(path, b"")) is .Err(e) && e.reason == .InvalidPath }
+        assert (try sign([d.clone(), d.clone()], about())) is .Err(_) && (try sign([], about())) is .Err(_) && (try sign([d.clone()], About { issuer: "" })) is .Err(_)
+
+        let all = [File { path: "orders.csv", content: bytes_of("a\n"), content_type: "text/csv" }, File { path: "more/lines.csv", content: bytes_of("b\n".repeat(1000)) }]
+        let b = signed_zip(all, about())?
+        let u = open_zip(b.zip, wanted())?
+        assert u.files.len() == 2 && u.files[1].path == "more/lines.csv" && u.files[1].content == all[1].content && u.files[0].content_type == "text/csv"
+        // Little that unpacks to more than there is room for.
+        assert (try open_zip(b.zip, wanted(), 1500)) is .Err(e) && e.reason == .TooLarge
+
+        for (extra, less, what) in [("more/", "", "unexpected_file"), ("more/x", "", "unexpected_file"), ("", "orders.csv", "file_missing"), ("", MANIFEST_PATH, "file_missing")] {
+            let z = zip.Archive.from_bytes(b.zip)?
+            if !extra.is_empty() { z.put(extra, b"", .Stored)? }
+            if !less.is_empty() { assert z.remove(less) }
+            assert (try open_zip(z.to_bytes(), wanted())) is .Err(e) && e.reason.code() == what
+        }
+        assert (try open_zip(b"PK", wanted())) is .Err(e) && e.reason == .Malformed
+
+        let r = with_signature(http.Response.text(200, "id,amount\n"), s)?
+        assert r.header("content-digest") == .Some("sha-256=:${std.enc.base64_str(std.crypto.sha256(b"id,amount\n"), .Standard)}:, sha-512=:${std.enc.base64_str(std.crypto.sha512(b"id,amount\n"), .Standard)}:")
+        assert manifest_of(r.header(MANIFEST_HEADER) ?? "")? == bytes_of(s.manifest)
+        assert (try manifest_of("")) is .Err(_) && (try manifest_header("a".repeat(12289))) is .Err(e) && e.reason == .TooLarge && manifest_header("a".repeat(12288))?.len() == 16384
+    }
+}
+
+test "what is asked of a file" {
+    provide { Signer.With([a_key("k1")?], KeySet.of([])?), TrustedKeys.Pinned("us", KeySet.of([a_key("k1")?.public()])?) } {
+        let d = digest("a.csv", b"a")?
+        let s = ""
+        provide { Noon(1796292000) } { s = sign([d], about())?.manifest }
+        provide { Noon(1796292100) } {
+            let m = bytes_of(s)
+            let w = wanted()
+            w.max_age_seconds = 100
+            assert why(try verify(m, w)) == "valid"
+            w.max_age_seconds = 99
+            assert why(try verify(m, w)) == "manifest_expired"
+            for what in ["issuer_mismatch", "client_mismatch", "purpose_mismatch", "key_unavailable"] {
+                let w = wanted()
+                if what.starts_with("i") { w.issuer = "x" } else if what.starts_with("c") { w.client_id = "x" } else if what.starts_with("p") { w.purpose = "x" } else { w.party = "x" }
+                assert why(try verify(m, w)) == what
+            }
+            assert why(try verify(bytes_of(" ".repeat(262145)), wanted())) == "envelope_too_large"
+            assert why(try verify(bytes_of(s.replace("sig/v1\"", "sig/v2\"")), wanted())) == "unsupported_version"
+        }
+    }
+}
+
+/// A payload that somebody signed who has a key and writes it in another way.
+priv fn read_as(payload: str) -> str needs { Signer, TrustedKeys, std.sys.Clock } fails { Refusal } {
+    let s = Signer.sign(std.bytes.of_str(payload))?
+    let m = std.json.encode(Envelope { version: VERSION.clone(), payloadCanonical: encoded(std.bytes.of_str(payload)), signatures: [SignatureLine { alg: "EdDSA", kid: "k1", sig: encoded(s[0].sig) }] })
+    why(try verify(bytes_of(m), Want { party: "us" }))
+}
+test "a payload has one meaning" {
+    provide { Noon(1796292000), Signer.With([a_key("k1")?], KeySet.of([])?), TrustedKeys.Pinned("us", KeySet.of([a_key("k1")?.public()])?) } {
+        let d = digest("a.csv", b"a")?
+        let file = "{\"path\":\"a.csv\",\"sha256\":\"${d.sha256}\",\"sha512\":\"${d.sha512}\",\"sizeBytes\":1}"
+        let head = "\"version\":\"fc-file-sig/v1\",\"issuer\":\"i\",\"issuedAt\":\"2026-12-24T10:00:00.5+02:00\""
+        assert read_as("{$head,\"files\":[$file]}")? == "valid" && read_as("{$head,\"files\":[$file],\"clientId\":null,\"later\":{\"a\":[1]}}")? == "valid"
+        for p in ["", "[]", "{$head}", "{$head,\"files\":[]}", "{$head,\"files\":[$file,$file]}", "{$head,\"files\":[1]}", "{$head,\"files\":[$file],\"files\":[$file]}", "{$head,\"files\":[$file],\"ClientId\":\"c\"}",
+            "{$head,\"files\":[${file.replace("\"path\"", "\"Path\"")}]}", "{$head,\"files\":[${file.replace(":1}", ":-1}")}]}", "{$head,\"files\":[${file.replace(":1}", ":1,\"later\":{\"a\":1,\"a\":2}}")}]}", "{$head,\"files\":[$file],\"clientId\":1}",
+            "{$head,\"files\":[$file]} x", "{$head,\"files\":[${file.replace(d.sha256, "AAAA")}]}", "{\"version\":\"fc-file-sig/v1\",\"issuer\":\"\",\"issuedAt\":\"2026-12-24T10:00:00Z\",\"files\":[$file]}", "{\"version\":\"fc-file-sig/v1\",\"issuer\":\"i\",\"issuedAt\":\"soon\",\"files\":[$file]}"] {
+            assert read_as(p)? == "malformed"
+        }
+        assert read_as("{$head,\"files\":[${file.replace("a.csv", "../a.csv")}]}")? == "invalid_path"
+        assert read_as("{${head.replace("v1", "v2")},\"files\":[$file]}")? == "unsupported_version"
+    }
+}
+
+test "two keys at once, a stranger's, and one of a kind that cannot be checked" {
+    provide { Noon(1796292000) } {
+        let other = SigningKey { kid: "k2", seed: std.slice.to_vec(std.crypto.sha256(b"other")) }
+        let m: Vec<u8> = []
+        provide { Signer.With([a_key("k1")?, SigningKey { kid: "k2", seed: other.seed.clone() }], KeySet.of([])?) } { m = bytes_of(sign([digest("a.csv", b"a")?], about())?.manifest) }
+        let (one, both) = (KeySet.of([other.public()])?, KeySet.of([a_key("k1")?.public(), other.public()])?)
+        let strict = wanted()
+        strict.strict = true
+        provide { TrustedKeys.Pinned("us", both) } { assert verify(m, strict)?.signed_by == ["k1", "k2"] }
+        provide { TrustedKeys.Pinned("us", one) } {
+            let v = verify(m, wanted())?
+            assert v.signed_by == ["k2"] && v.unchecked == ["k1"] && why(try verify(m, strict)) == "unknown_key"
+        }
+        // The kinds that cannot be checked are not passed over when everything must be.
+        let e: Envelope = std.json.decode_bytes(m)?
+        let one_more: [u8; 3309] = [0u8; 3309]
+        e.signatures.push(SignatureLine { alg: ML_DSA.clone(), kid: "q", sig: encoded(one_more) })
+        let quantum = PublicKey { kid: "q", material: .MlDsa65([1]) }
+        provide { TrustedKeys.Pinned("us", KeySet.of([a_key("k1")?.public(), other.public(), quantum])?) } {
+            let m = bytes_of(std.json.encode(e))
+            assert verify(m, wanted())?.unchecked == ["q"] && why(try verify(m, strict)) == "unsupported_alg"
+            let _ = e.signatures.pop()?
+            e.signatures.push(SignatureLine { alg: "EdDSA", kid: "k1", sig: e.signatures[0].sig.clone() })
+            assert why(try verify(bytes_of(std.json.encode(e)), wanted())) == "malformed"
+            let _ = e.signatures.pop()?
+            for i in 0..15 { e.signatures.push(SignatureLine { alg: "EdDSA", kid: "x$i", sig: "AAAA" }) }
+            assert why(try verify(bytes_of(std.json.encode(e)), wanted())) == "malformed"
+            let _ = e.signatures.pop()?
+            assert why(try verify(bytes_of(std.json.encode(e)), wanted())) == "valid"
+        }
+        // A good signature next to a wrong one of a known key does not help.
+        provide { TrustedKeys.Pinned("us", KeySet.of([PublicKey { kid: "k1", material: other.public().material }, other.public()])?) } { assert why(try verify(m, wanted())) == "invalid_signature" }
+        provide { TrustedKeys.Pinned("us", KeySet.of([])?) } { assert why(try verify(m, wanted())) == "unknown_key" }
+        assert key_problems([], one).len() == 1 && key_problems([other], one).len() == 1 && key_problems([a_key("k1")?], one).is_empty()
+    }
+}
+
+test "when published keys are read" {
+    let some = KeySet.of([])?
+    let at = 10000 * SECOND
+    for (h, known, due) in [
+        (Held {}, false, true), (Held { tried: at - 4 * SECOND }, false, false), (Held { tried: at - 5 * SECOND }, false, true),
+        (Held { keys: .Some(some.clone()), read: at - 59 * SECOND, tried: at - 59 * SECOND }, false, false), (Held { keys: .Some(some.clone()), read: at - 60 * SECOND, tried: at - 60 * SECOND }, false, true),
+        (Held { keys: .Some(some.clone()), read: at - 3599 * SECOND, tried: at - 3599 * SECOND }, true, false), (Held { keys: .Some(some.clone()), read: at - 3600 * SECOND, tried: at - 3600 * SECOND }, true, true),
+        (Held { keys: .Some(some.clone()), read: at - 4000 * SECOND, tried: at - 59 * SECOND }, true, false),
+    ] { assert is_due(h, known, at) == due }
+}
+
+test "old keys stay when new ones cannot be read" {
+    provide { seroni.http.RequestLog.Quiet, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let h = read_again("https://a.test/keys", "a", Held { keys: .Some(KeySet.of([a_stranger()])?), read: 5, tried: 5 }, 9)
+        assert h.keys is .Some(s) && s.len() == 1 && h.read == 5 && h.tried == 9
+    }
+}
+test "one spelling of the same bytes" {
+    assert decoded("QQ") == .Some([65])
+    for other in ["QR", "QQ==", "QQ\n", " QQ", "Q", "+/"] { assert decoded(other) is .None }
+}
+
+test "the keys of others, each from its own place" {
+    let (ours, theirs) = (KeySet.of([a_key("k1")?.public()])?, KeySet.of([a_stranger()])?)
+    let config = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get, http.StubMatch.Exact { path: "/keys" }, 200, ours.jwks()))
+        .with_route(http.StubRoute.text(.Get, http.StubMatch.Exact { path: "/moved" }, 302, ours.jwks())).with_route(http.StubRoute.text(.Get, http.StubMatch.Exact { path: "/page" }, 200, "<html>"))
+    let parties: Vec<Party> = [.Published { name: "a", url: "https://a.test/keys" }, .Pinned { name: "b", keys: theirs.clone() }, .Published { name: "c", url: "https://c.test/moved" }, .Published { name: "d", url: "https://d.test/page" }]
+    assert party_problems(parties, false).is_empty()
+    let wrong: Vec<Party> = [.Published { name: "a", url: "http://a.test/keys" }, .Published { name: "a", url: "ftp://a.test" }, .Pinned { name: "", keys: KeySet.of([])? }]
+    assert party_problems(wrong, false).len() == 5 && party_problems(wrong, true).len() == 4
+    provide { Noon(1796292000), seroni.http.RequestLog.Quiet, http.Client.Stub(move config) } { provide { TrustedKeys.Of(parties) } {
+        assert TrustedKeys.find("a", "k1") is .Found(k) && k == a_key("k1")?.public()
+        assert TrustedKeys.find("b", "k1") is .Found(k) && k == a_stranger()
+        assert TrustedKeys.find("a", "k9") is .Unknown && TrustedKeys.find("b", "k9") is .Unknown
+        for p in ["c", "d", "e"] { assert TrustedKeys.find(p, "k1") is .Unavailable(_) && TrustedKeys.find(p, "k1") is .Unavailable(_) }
+        // Once for each, however often somebody asks.
+        assert http.ClientStubCtrl.request_count() == 3
+    } }
+}
+
+test "the route" {
+    provide { std.sys.Host } {
+        let keys: Vec<SigningKey> = [a_key("k2")?]
+        provide { Nothing, Signer.With(move keys, KeySet.of([a_key("k1")?.public()])?), seroni.Ids.Live, seroni.http.RequestLog.Quiet, seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.http.Limiters.Memory(10), seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere } { provide { WithFileKeys } {
+            let r = seroni.http.read_answer(seroni.http.send("GET /.well-known/file-signing-keys.json HTTP/1.1\r\nHost: a\r\n\r\n") ?? "HTTP/1.1 998 x\r\n\r\n")
+            assert r.status == 200 && r.header("cache-control") == "public, max-age=300" && r.header("content-type").starts_with("application/json")
+            assert KeySet.parse(r.body)?.len() == 2
+        } }
+    }
+}
+priv layer Nothing: seroni.http.Api { fn routes() -> Vec<seroni.http.Route> { [] } fn handle(_call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.empty(404) } }

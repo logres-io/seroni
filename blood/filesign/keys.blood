@@ -1,0 +1,139 @@
+/// The keys: the service's own to sign with, and those of others to check with. Never use the key of a token here.
+namespace seroni.filesign
+
+@derive(Eq, Show)
+pub struct BadKey { pub why: str }
+priv fn bad(why: str) -> BadKey { BadKey { why: why.clone() } }
+
+/// An Ed25519 key. Blood has no safe way yet to sign with RSA in the form that RS256 wants, nor ML-DSA.
+pub struct SigningKey { pub kid: str, priv seed: Vec<u8> }
+
+/// What every PKCS#8 file of an Ed25519 key begins with.
+priv const HEAD: str = "302e020100300506032b657004220420"
+
+/// `key` is the PEM that `openssl genpkey -algorithm ed25519` writes, or the one line in the middle of it.
+pub fn SigningKey.parse(kid: str, key: seroni.config.Secret) -> SigningKey fails { BadKey } {
+    if !is_kid(kid) { fail bad("the name of a key has 1 to 64 letters, digits, dots, underscores and dashes") }
+    let line = ""
+    for l in key.reveal().split("\n") { if !l.trim().starts_with("-----") { line.push(l.trim()) } }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(line), .Standard) catch { _ => fail bad("the key '$kid' is not base64") }
+    if bytes.len() != 48 || std.enc.hex_str(bytes[0..16]) != HEAD { fail bad("the key '$kid' is not an Ed25519 key in PKCS#8") }
+    SigningKey { kid: kid.clone(), seed: std.slice.to_vec(bytes[16..48]) }
+}
+/// A new one, for a test or for the start on a developer's machine.
+pub fn SigningKey.generate(kid: str) -> SigningKey needs { std.sys.Random } fails { BadKey } {
+    if !is_kid(kid) { fail bad("the name of a key has 1 to 64 letters, digits, dots, underscores and dashes") }
+    let seed = std.crypto.ed25519_keygen() catch { _ => fail bad("no random bytes for a key") }
+    SigningKey { kid: kid.clone(), seed: std.slice.to_vec(seed) }
+}
+pub fn SigningKey.public(k: SigningKey) -> PublicKey { PublicKey { kid: k.kid.clone(), material: .Ed25519(std.slice.to_vec(std.crypto.ed25519_public_slice(k.seed))) } }
+
+/// An ML-DSA-65 key is kept to be published, and to know what it is that cannot be checked.
+@derive(Eq)
+pub enum Material { Ed25519(Vec<u8>), Rsa { n: Vec<u8>, e: Vec<u8> }, MlDsa65(Vec<u8>) }
+@derive(Eq)
+pub struct PublicKey { pub kid: str, pub material: Material }
+pub fn PublicKey.alg(k: PublicKey) -> str { match k.material { .Ed25519(_) => "EdDSA", .Rsa { .. } => "RS256", .MlDsa65(_) => ML_DSA } }
+const ML_DSA: str = "ML-DSA-65"
+
+/// Whether the signature is of this key. Nobody can say so for ML-DSA-65 here.
+fn PublicKey.signed(k: PublicKey, message: [u8], sig: [u8]) -> bool {
+    match k.material {
+        .Ed25519(x) => {
+            if sig.len() != 64 { return false }
+            let key: [u8; 32] = [0; 32]
+            for i in 0..32 { key[i] = x[i] }
+            std.crypto.ed25519_verify_bytes(key, message, sig) is .Valid
+        }
+        .Rsa { n, e } => {
+            tls.rsa_pkcs1_verify(n, e, .Sha256, std.crypto.sha256(message), sig) catch { _ => return false }
+            true
+        }
+        .MlDsa65(_) => false
+    }
+}
+
+/// Public keys, each with a name of its own.
+@derive(Eq)
+pub struct KeySet { priv keys: Vec<PublicKey> }
+pub fn KeySet.of(keys: [PublicKey]) -> KeySet fails { BadKey } {
+    let out = KeySet { keys: [] }
+    for k in keys { out.add(k)? }
+    out
+}
+priv fn KeySet.add(mut s: KeySet, k: PublicKey) fails { BadKey } {
+    if !is_kid(k.kid) { fail bad("the name of a key has 1 to 64 letters, digits, dots, underscores and dashes") }
+    if s.find(k.kid) is .Some(_) { fail bad("two keys are named '${k.kid}'") }
+    s.keys.push(k.clone())
+}
+pub fn KeySet.find(s: KeySet, kid: str) -> Option<PublicKey> {
+    for k in s.keys { if k.kid == kid { return .Some(k.clone()) } }
+    .None
+}
+pub fn KeySet.len(s: KeySet) -> u64 { s.keys.len() }
+
+@derive(std.Json)
+priv struct Jwk {
+    kty: str, r#use: str = "sig", alg: str, kid: str, @std.Json(omit_empty: true) crv: Option<str> = .None, @std.Json(omit_empty: true) x: Option<str> = .None,
+    @std.Json(omit_empty: true) n: Option<str> = .None, @std.Json(omit_empty: true) e: Option<str> = .None, @std.Json(omit_empty: true) r#pub: Option<str> = .None,
+}
+@derive(std.Json)
+priv struct Jwks { keys: Vec<Jwk> }
+
+/// The document that others read the keys from (a JWKS).
+pub fn KeySet.jwks(s: KeySet) -> str {
+    let out: Vec<Jwk> = []
+    for k in s.keys {
+        let (kid, alg) = (k.kid.clone(), k.alg())
+        out.push(match k.material {
+            .Ed25519(x) => Jwk { kty: "OKP", alg, kid, crv: .Some("Ed25519"), x: .Some(encoded(x)) }
+            .Rsa { n, e } => Jwk { kty: "RSA", alg, kid, n: .Some(encoded(n)), e: .Some(encoded(e)) }
+            .MlDsa65(p) => Jwk { kty: "AKP", alg, kid, r#pub: .Some(encoded(p)) }
+        })
+    }
+    std.json.encode(Jwks { keys: out })
+}
+
+/// Reads such a document. Keys for something else are left out. One that should be of use and is wrong, or that has its private
+/// half with it, spoils the document.
+pub fn KeySet.parse(jwks: str) -> KeySet fails { BadKey } {
+    let doc = std.json.Value.parse(jwks) catch { _ => fail bad("the key set is not JSON") }
+    let .Some(list) = doc.get_view("keys") else { fail bad("the key set has no keys") }
+    let out = KeySet { keys: [] }
+    if !list.is_array() { fail bad("the key set has no keys") }
+    for i in 0..list.len() {
+        let .Some(one) = list.at_view(i) else { continue }
+        if read_key(one)? is .Some(k) { out.add(k)? }
+    }
+    out
+}
+fn text_of(v: std.json.Value, key: str) -> str { match v.get_view(key) { .Some(t) => t.as_str() ?? "", .None => "" } }
+
+priv fn read_key(v: std.json.Value) -> Option<PublicKey> fails { BadKey } {
+    let (kid, alg, purpose) = (text_of(v, "kid"), text_of(v, "alg"), text_of(v, "use"))
+    if !is_kid(kid) || !(purpose.is_empty() || purpose == "sig") { return .None }
+    let kind = text_of(v, "kty")
+    let secret = v.get_view("d") is .Some(_) || v.get_view("priv") is .Some(_)
+    if kind == "OKP" {
+        if text_of(v, "crv") != "Ed25519" || !(alg.is_empty() || alg == "EdDSA") { return .None }
+        if secret { fail private(kid) }
+        let x = decoded(text_of(v, "x")) ?? []
+        if x.len() != 32 { fail bad("the Ed25519 key '$kid' does not have 32 bytes") }
+        return .Some(PublicKey { kid, material: .Ed25519(x) })
+    }
+    if kind == "RSA" {
+        if !(alg.is_empty() || alg == "RS256") { return .None }
+        if secret { fail private(kid) }
+        let (n, e) = (decoded(text_of(v, "n")) ?? [], decoded(text_of(v, "e")) ?? [])
+        if !tls.rsa_key_ok(n, e) { fail bad("the RSA key '$kid' is too short, or its exponent is not accepted") }
+        return .Some(PublicKey { kid, material: .Rsa { n, e } })
+    }
+    if kind == "AKP" && alg == ML_DSA {
+        if secret { fail private(kid) }
+        let p = decoded(text_of(v, "pub")) ?? []
+        if p.len() != 1952 { fail bad("the ML-DSA-65 key '$kid' does not have 1952 bytes") }
+        return .Some(PublicKey { kid, material: .MlDsa65(p) })
+    }
+    .None
+}
+priv fn private(kid: str) -> BadKey { bad("the key set has the private half of '$kid'") }

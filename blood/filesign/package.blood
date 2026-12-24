@@ -1,0 +1,17 @@
+/// Signs exported files so that anybody can check later where they came from, and checks signed files of others.
+Package {
+    name: "seroni.filesign"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.config", caps: [.Env, .Fs] }
+        Dep { name: "seroni.metrics", caps: [] }
+        Dep { name: "seroni.trace", caps: [.Clock, .Random] }
+        Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "zip", source: .Blood, caps: [] }
+    ]
+}

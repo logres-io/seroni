@@ -24,6 +24,7 @@ priv fn settings() -> Vec<seroni.config.Declared> {
     for d in seroni.mail.senders.settings() { all.push(d.clone()) }
     for d in seroni.objectstore.settings() { all.push(d.clone()) }
     for d in seroni.doclinks.settings() { all.push(d.clone()) }
+    for d in seroni.filesign.settings() { all.push(d.clone()) }
     for d in seroni.mcp.settings() { all.push(d.clone()) }
     all
 }
@@ -110,6 +111,9 @@ priv fn start(args: [str]) -> u8 needs {
     let uploads = try seroni.objectstore.cleaning_of(values)
     if uploads is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
     let receipts = seroni.doclinks.links_of(values, sign_in.base_url, seroni.http.Limit { name: "document-links", policy: seroni.http.per_minute(120), by: .Everyone })
+    let (file_key, older_keys) = seroni.filesign.keys_of(values) catch { e => fail not_started("file-signing: ${e.why}") }
+    let file_keys: Vec<seroni.filesign.SigningKey> = [file_key]
+    for p in seroni.filesign.key_problems(file_keys, older_keys) { problems.push(p.clone()) }
     let agents = try seroni.mcp.endpoint_of(values, sign_in.base_url, issuer, seroni.http.Limit { name: "mcp", policy: seroni.http.per_minute(120).with_burst(60), by: .Principal })
     if agents is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
     // The platform's address as a browser reaches it. Here it is the one that signs people in.
@@ -170,9 +174,9 @@ priv fn start(args: [str]) -> u8 needs {
                     // Each client's key is its secret `data-key` at the platform.
                     provide { seroni.logres.secrets.Platform(seroni.logres.secrets.SecretSection { platform: issuer.clone(), application: "orders" }), seroni.secrets.Secrets.Of("platform", seroni.secrets.Policy {}), seroni.protect.Protection.Of([(Phone {}).label()], data_key) } {
                     // Photos are forgotten with the process here. A real service keeps them in S3: seroni.objectstore.s3.Objects(bucket).
-                    provide { seroni.objectstore.Objects.Memory(photo_links), seroni.objectstore.Stores.With("photos"), Around, OrdersApi(pool, issuer.clone(), site, webhooks, chasing, receipts), seroni.auth.Browser(sign_in, "orders") } {
+                    provide { seroni.objectstore.Objects.Memory(photo_links), seroni.objectstore.Stores.With("photos"), Around, seroni.filesign.Signer.With(move file_keys, older_keys), OrdersApi(pool, issuer.clone(), sign_in.base_url.clone(), site, webhooks, chasing, receipts), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
-                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.flags.database.WithAdmin("orders", pool), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.kit.WithKit, seroni.kit.WithClientThemes, seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.doclinks.WithDocumentLinks(receipts, pool), seroni.mcp.WithTools(tools, endpoint), seroni.http.WithCompression } {
+                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.flags.database.WithAdmin("orders", pool), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.kit.WithKit, seroni.kit.WithClientThemes, seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.doclinks.WithDocumentLinks(receipts, pool), seroni.filesign.WithFileKeys, seroni.mcp.WithTools(tools, endpoint), seroni.http.WithCompression } {
                             provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.flags.FlagsCheck, seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)), seroni.trace.export.TracingCheck, seroni.background.LoopsCheck([seroni.objectstore.LOOP, seroni.logres.workflows.LOOP, seroni.partitions.LOOP]), seroni.partitions.PartitionsCheck(pool, cut()) } {
                             let unfit = seroni.protect.problems([(Phone {}).label()], data_key)
                             for p in receipts.problems(cut(), local) { unfit.push(p.clone()) }

@@ -1,0 +1,47 @@
+/// Over HTTP: the headers of a signed download, and the public keys.
+namespace seroni.filesign
+
+pub const KEYS_PATH: str = "/.well-known/file-signing-keys.json"
+pub const MANIFEST_HEADER: str = "X-FC-Signature-Manifest"
+
+/// The answer with the headers `Content-Digest` and `X-FC-Signature-Manifest`. It must have exactly the bytes of the one signed file.
+/// A manifest that is too long for a header is refused: give its address, or a signed ZIP.
+pub fn with_signature(move r: http.Response, signed: Signed) -> http.Response fails { Refusal } {
+    if signed.files.len() != 1 { fail refusal(.Malformed, "${signed.files.len()} files were signed, and an answer has one") }
+    r.with_header("Content-Digest", content_digest(signed.files[0])?).with_header(MANIFEST_HEADER, manifest_header(signed.manifest)?)
+}
+/// As RFC 9530 writes them.
+pub fn content_digest(f: FileDigest) -> str fails { Refusal } {
+    let .Some(short) = decoded(f.sha256) else { fail refusal(.Malformed, "the digests of '${f.path}' are not digests") }
+    let .Some(long) = decoded(f.sha512) else { fail refusal(.Malformed, "the digests of '${f.path}' are not digests") }
+    "sha-256=:${std.enc.base64_str(short, .Standard)}:, sha-512=:${std.enc.base64_str(long, .Standard)}:"
+}
+pub fn manifest_header(manifest: str) -> str fails { Refusal } {
+    if manifest.len() > MAX_HEADER_MANIFEST_BYTES { fail refusal(.TooLarge, "the manifest has ${manifest.len()} bytes, too many for a header") }
+    encoded(std.bytes.of_str(manifest))
+}
+/// The manifest in such a header, for `verify`.
+pub fn manifest_of(header: str) -> Vec<u8> fails { Refusal } {
+    let text = header.trim()
+    if text.len() > (MAX_MANIFEST_BYTES * 4 + 2) / 3 { fail refusal(.TooLarge, "the header has ${text.len()} characters") }
+    let bytes = decoded(text) ?? []
+    if bytes.is_empty() { fail refusal(.Malformed, "the header has no manifest") }
+    bytes
+}
+
+priv const ROUTE: str = "file-signing.keys"
+priv fn inner_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn inner_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }
+
+/// Adds `GET /.well-known/file-signing-keys.json`, for whoever checks the files.
+pub layer WithFileKeys: seroni.http.Api needs { seroni.http.Api, Signer } {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = inner_routes()
+        all.push(seroni.http.get(ROUTE, KEYS_PATH, .Public))
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != ROUTE { return inner_handle(call)? }
+        http.Response.text(200, Signer.published()).with_content_type("application/json").with_header("Cache-Control", "public, max-age=300")
+    }
+}

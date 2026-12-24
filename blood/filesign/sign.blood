@@ -1,0 +1,123 @@
+/// Signing.
+namespace seroni.filesign
+
+/// Keeps the signed bytes apart from those of tokens and of everything else.
+priv const DOMAIN: str = "fc-file-sig/v1\0"
+fn message_of(payload: [u8]) -> Vec<u8> {
+    let out = std.slice.to_vec(std.bytes.of_str(DOMAIN))
+    for b in payload { out.push(b) }
+    out
+}
+
+pub struct Signature { pub alg: str, pub kid: str, pub sig: Vec<u8> }
+
+/// Who signs. The keys stay inside: everything else gets signatures and the public halves.
+pub shareable service Signer {
+    /// One signature for each key. `payload` is what the manifest says.
+    fn sign(payload: [u8]) -> Vec<Signature> fails { Refusal }
+    /// The keys that others check with, as a JWKS.
+    fn published() -> str
+}
+
+/// Signs with every one of `keys`, usually one. `older` are the public halves of keys that signed files which are still around.
+pub layer Signer.With(move keys: Vec<SigningKey>, older: KeySet): Signer {
+    let held: Vec<SigningKey> = move keys
+    let shown: str = published_of(held, older)
+    fn sign(payload: [u8]) -> Vec<Signature> fails { Refusal } {
+        let message = message_of(payload)
+        let out: Vec<Signature> = []
+        for k in held { out.push(Signature { alg: "EdDSA", kid: k.kid.clone(), sig: std.slice.to_vec(std.crypto.ed25519_sign_slice(k.seed, message)) }) }
+        out
+    }
+    fn published() -> str { shown.clone() }
+}
+priv fn all_keys(keys: [SigningKey], older: KeySet) -> KeySet fails { BadKey } {
+    let all: Vec<PublicKey> = []
+    for k in keys { all.push(k.public()) }
+    for k in older.keys { all.push(k.clone()) }
+    KeySet.of(all)?
+}
+priv fn published_of(keys: [SigningKey], older: KeySet) -> str {
+    let all = all_keys(keys, older) catch { _ => return "{\"keys\":[]}" }
+    all.jwks()
+}
+/// What is wrong with the keys, for the start.
+pub fn key_problems(keys: [SigningKey], older: KeySet) -> Vec<str> {
+    if keys.is_empty() { return ["file signing: there is no key to sign with"] }
+    let _ = all_keys(keys, older) catch { e => return ["file signing: ${e.why}"] }
+    []
+}
+
+/// What the signature says about the files. `issuer` is the address of the service. Say for which client and for what the files are,
+/// because a reader that expects that refuses a file of another client. `issued_at` is now.
+pub struct About {
+    pub issuer: str,
+    pub client_id: str = "",
+    pub purpose: str = "",
+    pub metadata: Vec<(str, str)> = [],
+    pub issued_at: Option<std.time.Timestamp> = .None,
+}
+/// The manifest: keep it next to the file as `<name>.fcsig.json`, or send it in the headers.
+pub struct Signed { pub manifest: str, pub files: Vec<FileDigest> }
+
+@derive(std.Json)
+priv struct FileLine { path: str, sha256: str, sha512: str, sizeBytes: u64, @std.Json(omit_empty: true) contentType: Option<str> = .None }
+@derive(std.Json)
+priv struct PayloadText {
+    version: str, issuer: str, issuedAt: str, @std.Json(omit_empty: true) clientId: Option<str> = .None, @std.Json(omit_empty: true) purpose: Option<str> = .None,
+    files: Vec<FileLine>, @std.Json(omit_empty: true) metadata: Option<std.json.Value> = .None,
+}
+@derive(std.Json)
+struct SignatureLine { alg: str, kid: str, sig: str }
+@derive(std.Json)
+struct Envelope { version: str, payloadCanonical: str, signatures: Vec<SignatureLine> }
+
+priv fn given(text: str) -> Option<str> { if text.is_empty() { .None } else { .Some(text.clone()) } }
+
+pub fn sign(files: [FileDigest], about: About) -> Signed needs { Signer, std.sys.Clock } fails { Refusal } {
+    if about.issuer.is_empty() { fail refusal(.Malformed, "nobody is named who signs") }
+    if files.is_empty() { fail refusal(.Malformed, "there is no file to sign") }
+    let lines: Vec<FileLine> = []
+    let kept: Vec<FileDigest> = []
+    for f in files {
+        check_path(f.path)?
+        if lines.any({ l => l.path == f.path }) { fail refusal(.InvalidPath, "two files are named '${f.path}'") }
+        lines.push(FileLine { path: f.path.clone(), sha256: f.sha256.clone(), sha512: f.sha512.clone(), sizeBytes: f.size, contentType: given(f.content_type) })
+        kept.push(f.clone())
+    }
+    let metadata: Option<std.json.Value> = .None
+    if !about.metadata.is_empty() {
+        let o = std.json.object()
+        for (k, v) in about.metadata { o.push(k, .Str { value: v.clone() }) }
+        metadata = .Some(o.finish())
+    }
+    let at = about.issued_at ?? std.sys.Clock.wall()
+    let payload = std.json.encode(PayloadText {
+        version: VERSION.clone(), issuer: about.issuer.clone(), issuedAt: std.time.format_rfc3339(at), clientId: given(about.client_id), purpose: given(about.purpose), files: lines, metadata,
+    })
+    let signatures: Vec<SignatureLine> = []
+    for s in Signer.sign(std.bytes.of_str(payload))? { signatures.push(SignatureLine { alg: s.alg.clone(), kid: s.kid.clone(), sig: encoded(s.sig) }) }
+    if signatures.is_empty() { fail refusal(.KeyUnavailable, "there is no key to sign with") }
+    let manifest = std.json.encode(Envelope { version: VERSION.clone(), payloadCanonical: encoded(std.bytes.of_str(payload)), signatures })
+    if manifest.len() > MAX_MANIFEST_BYTES { fail refusal(.TooLarge, "the manifest has ${manifest.len()} bytes") }
+    Signed { manifest, files: kept }
+}
+
+priv const MODULE: str = "file-signing"
+/// `file-signing.key` belongs in the secrets of the service.
+pub fn settings() -> Vec<seroni.config.Declared> {
+    [
+        seroni.config.Declared { module: MODULE.clone(), setting: seroni.config.text("file-signing.kid", "The name of the key that signs files.").must() },
+        seroni.config.Declared { module: MODULE.clone(), setting: seroni.config.secret("file-signing.key", "The Ed25519 key that signs files: PKCS#8 as PEM, or the one line in the middle of it.").must() },
+        seroni.config.Declared { module: MODULE.clone(), setting: seroni.config.text("file-signing.older-keys", "The public keys of files that are still around, as a JWKS.") },
+    ]
+}
+/// The key and the older ones, for `Signer.With`.
+pub fn keys_of(values: seroni.config.Values) -> (SigningKey, KeySet) fails { BadKey } {
+    let kid = values.text("file-signing.kid") catch { e => fail BadKey { why: "$e" } }
+    let key = values.secret("file-signing.key") catch { e => fail BadKey { why: "$e" } }
+    let signing = SigningKey.parse(kid, key)?
+    let older = values.text("file-signing.older-keys") ?? ""
+    let rest = if older.is_empty() { KeySet.of([])? } else { KeySet.parse(older)? }
+    (signing, rest)
+}

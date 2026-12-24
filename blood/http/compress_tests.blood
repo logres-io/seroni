@@ -47,6 +47,8 @@ test "a compressed file has a tag of its own" {
 test "what is left as it is" {
     assert seroni.http.compressed(http.Response.text(200, std.text.repeat("a", 999)).with_content_type("application/json"), "gzip", "").header("vary") is .None
     assert seroni.http.compressed(page().with_header("Content-Encoding", "br"), "gzip", "").header("content-encoding") == .Some("br")
+    let signed = seroni.http.compressed(page().with_header("Content-Digest", "sha-256=:AA==:"), "gzip", "")
+    assert signed.header("content-encoding") is .None && signed.header("vary") is .None
     let part = page()
     part.status = 206
     assert seroni.http.compressed(part, "gzip", "").header("content-encoding") is .None

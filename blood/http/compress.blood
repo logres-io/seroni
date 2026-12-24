@@ -18,6 +18,8 @@ fn compressed(move r: http.Response, accept: str, known: str) -> http.Response {
     if kind != "text/html" && kind != "text/event-stream" && kind != "text/css" && kind != "text/javascript" && kind != "image/svg+xml" { return r }
     // A part of a file is a part of what it is without compression.
     if r.status == 206 || r.header("content-encoding") is .Some(_) { return r }
+    // The digest is of the bytes that are sent, and somebody has signed it.
+    if r.header("content-digest") is .Some(_) { return r }
     let out = varied(r)
     if out.status == 204 || out.status == 304 || !accepts_gzip(accept) { return out }
     // The compressed file is another one, so it has its own tag.

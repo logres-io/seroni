@@ -1,0 +1,103 @@
+/// Whose signatures count.
+namespace seroni.filesign
+
+pub enum Lookup { Found(PublicKey), Unknown, Unavailable(str) }
+
+/// The keys of the parties that files come from. Each party has a name of its own here, because two of them may give their keys the
+/// same name, and a file of one must not pass for a file of the other.
+pub shareable service TrustedKeys { fn find(party: str, kid: str) -> Lookup }
+
+pub enum Party {
+    /// Its keys were exchanged once and are written down here. Files from years ago need this.
+    Pinned { name: str, keys: KeySet },
+    /// It publishes them, such as at `https://billing.example.com/.well-known/file-signing-keys.json`.
+    Published { name: str, url: str },
+}
+fn Party.name(p: Party) -> str { match p { .Pinned { name, .. } => name.clone(), .Published { name, .. } => name.clone() } }
+
+/// What is wrong with them, for the start. `local` is whether `APP_ENV` is local or test, where plain http is fine.
+pub fn party_problems(parties: [Party], local: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..parties.len() {
+        let name = parties[i].name()
+        if name.is_empty() { out.push("file signing: a party has no name") }
+        for j in 0..i { if parties[j].name() == name { out.push("file signing: two parties are named '$name'") } }
+        match parties[i] {
+            .Pinned { keys, .. } => { if keys.len() == 0 { out.push("file signing: there is no key of '$name'") } }
+            .Published { url, .. } => {
+                if (try http.parse_url(url)) is .Err(_) || !(url.starts_with("https://") || (local && url.starts_with("http://"))) { out.push("file signing: the keys of '$name' need an https address") }
+            }
+        }
+    }
+    out
+}
+
+/// One party whose keys are known: for tests, and for a service that needs no other.
+pub layer TrustedKeys.Pinned(party: str, keys: KeySet): TrustedKeys {
+    fn find(asked: str, kid: str) -> Lookup {
+        if asked != party { return .Unavailable("there is no party '$asked'") }
+        match keys.find(kid) { .Some(k) => .Found(k), .None => .Unknown }
+    }
+}
+
+priv const SECOND: u64 = 1000000000
+/// Published keys are read again after an hour,
+priv const FRESH: u64 = 3600 * SECOND
+/// and for a name that is not among them, at most once a minute, so that made-up names cause no flood.
+priv const AGAIN: u64 = 60 * SECOND
+/// While nothing was read yet, a failure holds this long.
+priv const RETRY: u64 = 5 * SECOND
+priv const MAX_KEYS_BYTES: u64 = 1048576
+
+/// Times are monotonic; 0 is never.
+struct Held { keys: Option<KeySet> = .None, read: u64 = 0, tried: u64 = 0, why: str = "" }
+fn is_due(h: Held, known: bool, now: u64) -> bool {
+    if h.tried == 0 { return true }
+    if h.keys is .None { return now - h.tried >= RETRY }
+    (!known || now - h.read >= FRESH) && now - h.tried >= AGAIN
+}
+
+pub layer TrustedKeys.Of(move parties: Vec<Party>): TrustedKeys needs { http.Client, seroni.http.RequestLog, std.sys.Clock } {
+    let known: Vec<Party> = move parties
+    let held: std.sync.Shared<std.sync.Mutex<Map<str, Held>>> = std.sync.Shared.new_mutex<Map<str, Held>>(Map.new())
+    fn find(asked: str, kid: str) -> Lookup {
+        for p in known {
+            if p.name() != asked { continue }
+            return match p {
+                .Pinned { keys, .. } => match keys.find(kid) { .Some(k) => Lookup.Found(k), .None => Lookup.Unknown }
+                .Published { url, .. } => {
+                    let now = std.sys.Clock.now()
+                    let old = std.sync.Shared.with_mutex(held, { mut m => m.lookup(asked) ?? Held {} })
+                    let there = match old.keys { .Some(s) => s.find(kid) is .Some(_), .None => false }
+                    // Others may read meanwhile as well: that is better than telling them that there are no keys.
+                    let h = if is_due(old, there, now) { read_again(url, asked, old, now) } else { old.clone() }
+                    std.sync.Shared.with_mutex(held, { mut m => m.insert(asked.clone(), h.clone()) })
+                    match h.keys {
+                        .Some(s) => match s.find(kid) { .Some(k) => Lookup.Found(k), .None => Lookup.Unknown }
+                        .None => Lookup.Unavailable(h.why.clone())
+                    }
+                }
+            }
+        }
+        .Unavailable("there is no party '$asked'")
+    }
+}
+/// When the reading fails, the old keys stay.
+priv fn read_again(url: str, party: str, old: Held, now: u64) -> Held needs { http.Client, seroni.http.RequestLog } {
+    match read_keys(url) {
+        .Ok(keys) => Held { keys: .Some(keys.clone()), read: now, tried: now }
+        .Err(why) => {
+            seroni.http.RequestLog.line("warning the file signing keys of '$party' could not be read: $why")
+            Held { keys: old.keys.clone(), read: old.read, tried: now, why: why.clone() }
+        }
+    }
+}
+priv fn read_keys(url: str) -> Result<KeySet, str> needs { http.Client } {
+    let times = http.ClientTimeout { connect_ms: 10000, headers_ms: 10000, total_ms: 10000, idle_ms: 10000 }
+    let r = http.Client.execute(http.ClientRequest.get(url).with_timeout(times).with_max_response_bytes(MAX_KEYS_BYTES)) catch { e => return .Err("$e") }
+    // A redirect is a failure too: the keys are where the party said.
+    if r.status != 200 { return .Err("status ${r.status}") }
+    let text = std.text.from_utf8_slice(r.body.view_of()) catch { _ => return .Err("not text") }
+    let keys = KeySet.parse(text) catch { e => return .Err(e.why.clone()) }
+    .Ok(keys)
+}

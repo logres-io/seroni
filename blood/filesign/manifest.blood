@@ -1,0 +1,84 @@
+/// The words of `fc-file-sig/v1` (contract `docs/contracts/file-signing.md`): files, their digests, and why one is refused.
+namespace seroni.filesign
+
+pub const VERSION: str = "fc-file-sig/v1"
+/// Where a signed ZIP has its manifest.
+pub const MANIFEST_PATH: str = "META-INF/signature.fcsig.json"
+pub const MAX_MANIFEST_BYTES: u64 = 262144
+pub const MAX_HEADER_MANIFEST_BYTES: u64 = 12288
+priv const MAX_SIGNATURES: u64 = 16
+priv const MAX_PATH: u64 = 512
+
+/// Why a file or a manifest is not accepted. `code` is the word that every language uses.
+@derive(Copy, Eq, Show)
+pub enum Reason {
+    TooLarge, Malformed, UnsupportedVersion, UnsupportedAlg, UnknownKey, KeyAlgMismatch, InvalidSignature, PolicyNotMet,
+    IssuerMismatch, ClientMismatch, PurposeMismatch, DigestMismatch, SizeMismatch, FileMissing, UnexpectedFile, InvalidPath, KeyUnavailable, Expired
+}
+pub fn Reason.code(r: Reason) -> str {
+    match r {
+        .TooLarge => "envelope_too_large", .Malformed => "malformed", .UnsupportedVersion => "unsupported_version", .UnsupportedAlg => "unsupported_alg"
+        .UnknownKey => "unknown_key", .KeyAlgMismatch => "key_alg_mismatch", .InvalidSignature => "invalid_signature", .PolicyNotMet => "policy_not_met"
+        .IssuerMismatch => "issuer_mismatch", .ClientMismatch => "client_mismatch", .PurposeMismatch => "purpose_mismatch"
+        .DigestMismatch => "digest_mismatch", .SizeMismatch => "size_mismatch", .FileMissing => "file_missing", .UnexpectedFile => "unexpected_file"
+        .InvalidPath => "invalid_path", .KeyUnavailable => "key_unavailable", .Expired => "manifest_expired"
+    }
+}
+
+/// `detail` is for the log: it repeats words of the file, which somebody else wrote.
+@derive(Eq, Show)
+pub struct Refusal { pub reason: Reason, pub detail: str }
+fn refusal(reason: Reason, detail: str) -> Refusal { Refusal { reason, detail: detail.clone() } }
+
+/// For an answer to whoever sent the file. That the keys cannot be read now is the service's trouble and not the file's.
+pub fn Refusal.error(r: Refusal) -> seroni.Error {
+    if r.reason == .KeyUnavailable { return seroni.internal("FILE_SIGNATURE_KEYS", r.detail) }
+    seroni.validation("FILE_SIGNATURE_REFUSED", "The signature of the file is not accepted.").with_detail("reason", r.reason.code())
+}
+
+/// One signed file, without its content. The digests are base64url.
+@derive(Eq, Show)
+pub struct FileDigest { pub path: str, pub sha256: str, pub sha512: str, pub size: u64, pub content_type: str = "" }
+
+/// Digests a file that does not fit in memory: `push` its pieces, then `done`.
+pub struct Hashing { priv short: std.crypto.Sha256, priv long: std.crypto.Sha512, priv size: u64 }
+pub fn Hashing.new() -> Hashing { Hashing { short: std.crypto.Sha256.new(), long: std.crypto.Sha512.new(), size: 0 } }
+pub fn Hashing.push(mut h: Hashing, bytes: [u8]) {
+    h.short.update(bytes)
+    h.long.update(bytes)
+    h.size += bytes.len()
+}
+pub fn Hashing.done(mut h: Hashing, path: str, content_type: str = "") -> FileDigest fails { Refusal } {
+    check_path(path)?
+    let (short, long) = (h.short.finish(), h.long.finish())
+    FileDigest { path: path.clone(), sha256: encoded(short), sha512: encoded(long), size: h.size, content_type: content_type.clone() }
+}
+pub fn digest(path: str, bytes: [u8], content_type: str = "") -> FileDigest fails { Refusal } {
+    let h = Hashing.new()
+    h.push(bytes)
+    h.done(path, content_type)?
+}
+
+fn encoded(bytes: [u8]) -> str { std.enc.base64_str(bytes, .UrlNoPad) }
+/// One spelling only: the decoder refuses another one of the same bytes.
+fn decoded(text: str) -> Option<Vec<u8>> {
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(text), .UrlNoPad) catch { _ => return .None }
+    .Some(bytes)
+}
+
+priv fn is_plain(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' }
+
+/// A path that is safe to unpack anywhere: relative, plain letters, no `.` or `..`.
+fn check_path(path: str) fails { Refusal } {
+    if path.is_empty() || path.len() > MAX_PATH { fail refusal(.InvalidPath, "the path is empty or too long") }
+    if path == MANIFEST_PATH { fail refusal(.InvalidPath, "that path is of the manifest") }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { fail refusal(.InvalidPath, "a part of the path '$path' is not allowed") }
+        for i in 0..part.len() { if !is_plain(part.byte(i)) { fail refusal(.InvalidPath, "a character of the path '$path' is not allowed") } }
+    }
+}
+fn is_kid(kid: str) -> bool {
+    if kid.is_empty() || kid.len() > 64 { return false }
+    for i in 0..kid.len() { if !is_plain(kid.byte(i)) { return false } }
+    true
+}

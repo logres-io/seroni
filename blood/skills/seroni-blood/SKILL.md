@@ -186,6 +186,14 @@ Use one for work that waits for people, for other services or for days. For one 
   `.step(cmd.link.step())` beside the mail, `revoke_about(…)` in the use case that withdraws the document.
 - `link.reveal()` goes into the message only. Whoever has the mail has the document, so ask the user when it is about one person.
 
+## Signed files
+
+- An export for another company, for bookkeeping or for an archive is signed: follow `examples/orders/export.blood`. Give `client_id` and `purpose` always.
+- To accept a signed file use `open_zip` or `verify_file` with a `Want` that names the party, the issuer, the client and the purpose. After `verify`
+  alone the files are not checked yet. Never read a file first and check it afterwards.
+- The key is for files only. Never sign with a key of tokens, and never write one into the repository.
+- A customer chooses their own name: pass every text of a CSV file through a function like `csv_field` there.
+
 ## Data about people
 
 - Store names, addresses, phone and identity numbers sealed: a `seroni.protect.Field`, `seal` for the column, and `index` beside it when

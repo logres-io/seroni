@@ -1,0 +1,171 @@
+/// Checking.
+namespace seroni.filesign
+
+/// Which signatures a file needs. Blood has no ML-DSA-65 yet, so with `Hybrid` and `PostQuantum` nothing passes: they are here to
+/// say so, instead of accepting less than was asked for.
+@derive(Copy, Eq, Show)
+pub enum Policy { Classical, Hybrid, PostQuantum }
+
+/// What is expected. `party` is one of `TrustedKeys`. Name the issuer, the client and the purpose wherever you know them: without
+/// that a genuine file of another client, or for something else, passes.
+pub struct Want {
+    pub party: str,
+    pub issuer: str = "",
+    pub client_id: str = "",
+    pub purpose: str = "",
+    pub policy: Policy = .Classical,
+    /// Refuse a file that has a signature which could not be checked.
+    pub strict: bool = false,
+    /// Refuse a file that was signed longer ago than this. 0 is any age.
+    pub max_age_seconds: u64 = 0,
+}
+
+/// What a manifest says whose signature is good. About the files themselves it proves nothing until `check` has seen each.
+pub struct Verified {
+    pub issuer: str,
+    pub issued_at: std.time.Timestamp,
+    pub client_id: str,
+    pub purpose: str,
+    pub files: Vec<FileDigest>,
+    pub metadata: Vec<(str, str)>,
+    /// The names of the keys whose signatures were checked and are good,
+    pub signed_by: Vec<str>,
+    /// and of those nobody could check here.
+    pub unchecked: Vec<str>,
+}
+
+pub fn verify(manifest: [u8], want: Want) -> Verified needs { TrustedKeys, std.sys.Clock } fails { Refusal } {
+    let (envelope, payload) = envelope_of(manifest)?
+    let message = message_of(payload)
+    let (good, unchecked, seen): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    let quantum = false
+    for s in envelope.signatures {
+        if s.alg != "EdDSA" && s.alg != "RS256" && s.alg != ML_DSA { fail refusal(.UnsupportedAlg, "a signature is of the kind '${s.alg}'") }
+        if !is_kid(s.kid) { fail refusal(.Malformed, "a signature has no proper key name") }
+        if seen.contains(s.kid) { fail refusal(.Malformed, "two signatures are of the key '${s.kid}'") }
+        seen.push(s.kid.clone())
+        let sig = decoded(s.sig) ?? []
+        if sig.is_empty() { fail refusal(.Malformed, "the signature of '${s.kid}' is not base64url") }
+        if s.alg == ML_DSA && sig.len() != 3309 { fail refusal(.InvalidSignature, "the signature of '${s.kid}' has ${sig.len()} bytes") }
+        let key = match TrustedKeys.find(want.party, s.kid) {
+            .Found(k) => k
+            .Unavailable(why) => fail refusal(.KeyUnavailable, why)
+            .Unknown => {
+                if want.strict { fail refusal(.UnknownKey, "the key '${s.kid}' is not known") }
+                unchecked.push(s.kid.clone())
+                continue
+            }
+        }
+        if key.alg() != s.alg { fail refusal(.KeyAlgMismatch, "the key '${s.kid}' is of the kind ${key.alg()}, and its signature of ${s.alg}") }
+        if s.alg == ML_DSA {
+            if want.strict { fail refusal(.UnsupportedAlg, "the signature of '${s.kid}' cannot be checked: Blood has no ML-DSA-65 yet") }
+            quantum = true
+            unchecked.push(s.kid.clone())
+            continue
+        }
+        if !key.signed(message, sig) { fail refusal(.InvalidSignature, "the signature of '${s.kid}' is not of this manifest") }
+        good.push(s.kid.clone())
+    }
+    if want.policy != .Classical { fail refusal(.PolicyNotMet, "a signature with ML-DSA-65 is asked for, and Blood cannot check one yet") }
+    if good.is_empty() {
+        if quantum { fail refusal(.PolicyNotMet, "it has only a signature with ML-DSA-65, which cannot be checked here") }
+        fail refusal(.UnknownKey, "no signature is of a known key")
+    }
+    let v = payload_of(payload, good, unchecked)?
+    if want.max_age_seconds > 0 {
+        let age = std.sys.Clock.wall().ns / 1000000000 - v.issued_at.ns / 1000000000
+        if age > want.max_age_seconds.to_i64() { fail refusal(.Expired, "it was signed $age seconds ago") }
+    }
+    if !want.issuer.is_empty() && v.issuer != want.issuer { fail refusal(.IssuerMismatch, "it is of '${v.issuer}'") }
+    if !want.client_id.is_empty() && v.client_id != want.client_id { fail refusal(.ClientMismatch, "it is for the client '${v.client_id}'") }
+    if !want.purpose.is_empty() && v.purpose != want.purpose { fail refusal(.PurposeMismatch, "it is for '${v.purpose}'") }
+    v
+}
+
+/// Whether this is one of the signed files, unchanged. For a large file make `found` with `Hashing`.
+pub fn Verified.check(v: Verified, found: FileDigest) fails { Refusal } {
+    for f in v.files {
+        if f.path != found.path { continue }
+        if f.size != found.size { fail refusal(.SizeMismatch, "'${f.path}' has ${found.size} bytes, and ${f.size} were signed") }
+        if f.sha256 != found.sha256 || f.sha512 != found.sha512 { fail refusal(.DigestMismatch, "'${f.path}' is not what was signed") }
+        return
+    }
+    fail refusal(.FileMissing, "'${found.path}' is not among the signed files")
+}
+/// A manifest and its one file, whatever name it has now.
+pub fn verify_file(manifest: [u8], bytes: [u8], want: Want) -> Verified needs { TrustedKeys, std.sys.Clock } fails { Refusal } {
+    let v = verify(manifest, want)?
+    if v.files.len() != 1 { fail refusal(.FileMissing, "${v.files.len()} files were signed together, and here is one") }
+    v.check(digest(v.files[0].path, bytes)?)?
+    v
+}
+
+priv fn envelope_of(manifest: [u8]) -> (Envelope, Vec<u8>) fails { Refusal } {
+    if manifest.len() > MAX_MANIFEST_BYTES { fail refusal(.TooLarge, "the manifest has ${manifest.len()} bytes") }
+    let v = std.json.decode_value_bytes(manifest, 32) catch { _ => fail refusal(.Malformed, "the manifest is not JSON") }
+    if text_of(v, "version") != VERSION { fail refusal(.UnsupportedVersion, "the manifest is of the version '${text_of(v, "version")}'") }
+    let e: Envelope = std.json.decode_bytes(manifest) catch { _ => fail refusal(.Malformed, "the manifest does not have the fields of one") }
+    if e.signatures.is_empty() || e.signatures.len() > MAX_SIGNATURES { fail refusal(.Malformed, "the manifest has ${e.signatures.len()} signatures") }
+    let payload = decoded(e.payloadCanonical) ?? []
+    if payload.is_empty() { fail refusal(.Malformed, "the payload is not base64url") }
+    (e, payload)
+}
+
+priv const PAYLOAD_FIELDS: [str; 7] = ["version", "issuer", "issuedAt", "clientId", "purpose", "files", "metadata"]
+priv const FILE_FIELDS: [str; 5] = ["path", "sha256", "sha512", "sizeBytes", "contentType"]
+
+/// Two readers must not see two things in one payload: no name twice, and none that differs from a known one only by capitals.
+priv fn unambiguous(v: std.json.Value, fields: [str]) fails { Refusal } {
+    match v {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                for j in 0..i { if keys[j] == keys[i] { fail refusal(.Malformed, "the payload has '${keys[i]}' twice") } }
+                for f in fields { if keys[i] != f && std.text.ascii_lower_str(keys[i]) == std.text.ascii_lower_str(f) { fail refusal(.Malformed, "the payload writes '$f' as '${keys[i]}'") } }
+                let inner: Vec<str> = if fields.len() == 7 && keys[i] == "files" { std.slice.to_vec(FILE_FIELDS) } else { [] }
+                unambiguous(values[i], inner)?
+            }
+        }
+        .List { items } => { for i in 0..items.len() { unambiguous(items[i], fields)? } }
+        _ => {}
+    }
+}
+/// The text of a field, empty when it is not there. Another type is an error.
+priv fn field(v: std.json.Value, key: str) -> str fails { Refusal } {
+    match v.get_view(key) {
+        .None => ""
+        .Some(t) => { if t.is_null() { "" } else if t.is_str() { t.as_str() ?? "" } else { fail refusal(.Malformed, "'$key' is not a text") } }
+    }
+}
+
+priv fn payload_of(payload: [u8], signed_by: Vec<str>, unchecked: Vec<str>) -> Verified fails { Refusal } {
+    let v = std.json.decode_value_bytes(payload, 32) catch { _ => fail refusal(.Malformed, "the payload is not JSON") }
+    if !v.is_object() { fail refusal(.Malformed, "the payload is not an object") }
+    unambiguous(v, PAYLOAD_FIELDS)?
+    if field(v, "version")? != VERSION { fail refusal(.UnsupportedVersion, "the payload is of another version") }
+    let issuer = field(v, "issuer")?
+    if issuer.is_empty() { fail refusal(.Malformed, "the payload does not say who signed") }
+    let issued_at = std.time.parse_rfc3339(field(v, "issuedAt")?) catch { _ => fail refusal(.Malformed, "the payload does not say when it was signed") }
+    let files: Vec<FileDigest> = []
+    let .Some(list) = v.get_view("files") else { fail refusal(.Malformed, "the payload has no files") }
+    if !list.is_array() || list.len() == 0 { fail refusal(.Malformed, "the payload has no files") }
+    for i in 0..list.len() {
+        let .Some(f) = list.at_view(i) else { continue }
+        if !f.is_object() { fail refusal(.Malformed, "a file of the payload is not an object") }
+        let path = field(f, "path")?
+        check_path(path)?
+        if files.any({ x => x.path == path }) { fail refusal(.Malformed, "the payload has '$path' twice") }
+        let size: Option<u64> = match f.get_view("sizeBytes") { .Some(n) => n.as_u64(), .None => .None }
+        let .Some(bytes) = size else { fail refusal(.Malformed, "the size of '$path' is not a number of bytes") }
+        let (short, long) = (field(f, "sha256")?, field(f, "sha512")?)
+        if (decoded(short) ?? []).len() != 32 || (decoded(long) ?? []).len() != 64 { fail refusal(.Malformed, "the digests of '$path' are not digests") }
+        files.push(FileDigest { path, sha256: short, sha512: long, size: bytes, content_type: field(f, "contentType")? })
+    }
+    let metadata: Vec<(str, str)> = []
+    if v.get_view("metadata") is .Some(m) && !m.is_null() {
+        match m {
+            .Object { keys, .. } => { for i in 0..keys.len() { metadata.push((keys[i].clone(), field(m, keys[i])?)) } }
+            _ => fail refusal(.Malformed, "the metadata is not an object")
+        }
+    }
+    Verified { issuer, issued_at, client_id: field(v, "clientId")?, purpose: field(v, "purpose")?, files, metadata, signed_by: signed_by.clone(), unchecked: unchecked.clone() }
+}

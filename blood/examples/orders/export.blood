@@ -1,0 +1,27 @@
+/// The orders as a file for the bookkeeping. It is signed, so that they can check later that it is from here and unchanged.
+namespace orders
+
+const EXPORT_MOST: i64 = 1000
+
+/// A field of a CSV file. A spreadsheet runs what begins like a formula, and a customer chooses their own name.
+fn csv_field(text: str) -> str {
+    let first: u8 = if text.is_empty() { 'a' } else { text.byte(0) }
+    let safe = if first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r' { "'$text" } else { text.clone() }
+    if safe.contains(",") || safe.contains("\"") || safe.contains("\n") || safe.contains("\r") { "\"${safe.replace("\"", "\"\"")}\"" } else { safe }
+}
+
+/// `base` is the address of the service, where the public keys are.
+fn signed_export(all: [Order], client: str, base: str) -> http.Response needs { seroni.filesign.Signer, std.sys.Clock } fails { seroni.Error } {
+    let text = "id,customer,quantity,status\r\n"
+    for o in all { text.push("${csv_field(o.id)},${csv_field(o.customer)},${o.quantity},${csv_field(o.status)}\r\n") }
+    let kind = "text/csv; charset=utf-8"
+    let done: Result<http.Response, seroni.filesign.Refusal> = try {
+        let file = seroni.filesign.digest("orders.csv", std.bytes.of_str(text), kind)?
+        let signed = seroni.filesign.sign([file], seroni.filesign.About { issuer: base.clone(), client_id: client.clone(), purpose: "export.orders" })?
+        seroni.filesign.with_signature(http.Response.text(200, text).with_content_type(kind), signed)?
+    }
+    match done {
+        .Ok(r) => r.with_header("Content-Disposition", "attachment; filename=\"orders.csv\"").with_header("Cache-Control", "private, no-store")
+        .Err(e) => fail seroni.internal("EXPORT", "the export could not be signed: ${e.detail}")
+    }
+}
