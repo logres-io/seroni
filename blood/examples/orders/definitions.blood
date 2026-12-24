@@ -18,7 +18,7 @@ priv fn definitions() -> seroni.logres.Definitions {
         connections: [seroni.logres.ConnectionDef { code: "self", name: "Orders service" }],
         subscriptions: [seroni.logres.SubscriptionDef {
             code: "parcel-sent", name: "Parcel sent", target: "/fc/dispatch", event_types: [PARCEL_SENT], connection_code: .Some("self"),
-        }],
+        }, seroni.logres.mail_outcomes()],
         scheduled_jobs: [seroni.logres.ScheduledJobDef { code: SUMMARY, name: "Orders summary", crons: ["0 0 3 * * *"], tracks_completion: true }],
         processes: seroni.logres.workflows.processes(seroni.workflow.Workflows { application: "orders", target_url: "", flows: flows() }),
     }

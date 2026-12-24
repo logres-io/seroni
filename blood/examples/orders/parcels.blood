@@ -1,4 +1,4 @@
-/// What the service is sent: the warehouse says that an order's parcel left.
+/// What the service is sent: the warehouse says that an order's parcel left, and the platform what became of a mail.
 namespace orders
 
 priv const PARCEL_SENT: str = "warehouse:shipping:parcel:sent"
@@ -7,11 +7,12 @@ priv const PARCEL_SENT: str = "warehouse:shipping:parcel:sent"
 priv struct ParcelSent { orderId: str, carrier: str = "" }
 
 pub layer Parcels(pool: sql.pg.Pool): seroni.logres.Handlers needs {
-    seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.http.RequestLog
 } {
-    fn patterns() -> Vec<str> { [PARCEL_SENT] }
+    fn patterns() -> Vec<str> { [PARCEL_SENT, seroni.logres.MAIL_OUTCOMES] }
 
     fn receive(cx: seroni.Context, d: seroni.logres.Delivery) -> seroni.logres.Outcome fails { seroni.Error, seroni.logres.Reject } {
+        if d.pattern == seroni.logres.MAIL_OUTCOMES { follow(d.mail_outcome()?); return .Done }
         let sent: ParcelSent = d.json()?
         let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
         defer seroni.data.give(pool, move lease)
@@ -22,5 +23,14 @@ pub layer Parcels(pool: sql.pg.Pool): seroni.logres.Handlers needs {
             .Err(e) if e.kind == .NotFound || e.kind == .BusinessRule => fail seroni.logres.reject(e.message)
             .Err(e) => fail e.clone()
         }
+    }
+}
+
+/// A real service would mark the order. A line that is written twice does no harm, so this needs no `run_once`.
+priv fn follow(o: seroni.logres.MailOutcome) needs { seroni.http.RequestLog } {
+    match o {
+        .Bounced { mail, permanent: true } => seroni.http.RequestLog.line("warning the mail about ${mail.reference} cannot be delivered")
+        .Dropped { mail, reason } => seroni.http.RequestLog.line("warning the mail about ${mail.reference} was not sent: $reason")
+        _ => {}
     }
 }

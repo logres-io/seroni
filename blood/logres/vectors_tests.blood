@@ -235,3 +235,19 @@ test "the platform's field revocations are read, and one that names nobody is re
         assert (try told(kind, "{\"clientId\":\"clt_1\"}").field_revocation()) is .Err(_)
     }
 }
+
+test "what became of a mail is read, and what cannot be read is rejected" {
+    let mail = seroni.logres.MailDelivery { message: "m1", kind: "orders:sales:order:confirmation", reference: "order:o1", client: "acme", recipient: "ada@example.com" }
+    let data = "{\"messageId\":\"m1\",\"type\":\"orders:sales:order:confirmation\",\"reference\":\"order:o1\",\"clientCode\":\"acme\",\"recipient\":\"ada@example.com\""
+    let cases: Vec<(str, str, seroni.logres.MailOutcome)> = [
+        (seroni.logres.MAIL_SENT, "$data}", .Sent(mail.clone())), (seroni.logres.MAIL_DELIVERED, "$data}", .Delivered(mail.clone())), (seroni.logres.MAIL_COMPLAINED, "$data,\"more\":1}", .Complained(mail.clone())),
+        (seroni.logres.MAIL_BOUNCED, "$data,\"permanent\":true}", .Bounced { mail: mail.clone(), permanent: true }), (seroni.logres.MAIL_DROPPED, "$data,\"reason\":\"SUPPRESSED\"}", .Dropped { mail, reason: "SUPPRESSED" }),
+        (seroni.logres.MAIL_TYPE_PAUSED, "{\"type\":\"orders:a:b:c\"}", .TypePaused { kind: "orders:a:b:c", client: "" }),
+        (seroni.logres.MAIL_TYPE_RESUMED, "{\"type\":\"orders:a:b:c\",\"clientCode\":\"acme\"}", .TypeResumed { kind: "orders:a:b:c", client: "acme" }),
+        ("platform:mail:delivery:opened", "[]", .Unknown),
+    ]
+    for (kind, text, want) in cases { assert told(kind, text).mail_outcome()? == want }
+    for kind in seroni.logres.mail_outcomes().event_types { assert (try told(kind, "[1]").mail_outcome()) is .Err(_) }
+    assert (try told(seroni.logres.MAIL_BOUNCED, "$data,\"permanent\":\"yes\"}").mail_outcome()) is .Err(_)
+    assert seroni.logres.mail_outcomes().target == "/fc/dispatch/mail-outcomes" && seroni.logres.mail_outcomes().event_types.len() == 7
+}

@@ -1,0 +1,71 @@
+/// What became of a mail: the platform's events, on a dispatch endpoint of their own (mail contract section 9).
+namespace seroni.logres
+
+pub const MAIL_SENT: str = "platform:mail:delivery:sent"
+pub const MAIL_DELIVERED: str = "platform:mail:delivery:delivered"
+pub const MAIL_BOUNCED: str = "platform:mail:delivery:bounced"
+pub const MAIL_COMPLAINED: str = "platform:mail:delivery:complained"
+pub const MAIL_DROPPED: str = "platform:mail:delivery:dropped"
+pub const MAIL_TYPE_PAUSED: str = "platform:mail:type:paused"
+pub const MAIL_TYPE_RESUMED: str = "platform:mail:type:resumed"
+/// For `Handlers.patterns`.
+pub const MAIL_OUTCOMES: str = "platform:mail:*"
+/// For `Receivers.endpoints`.
+pub const MAIL_OUTCOMES_ENDPOINT: str = "mail-outcomes"
+
+/// One mail to one recipient. The address is personal data: never log it. `reference` is what the message was given.
+@derive(Eq, Show, std.Json)
+pub struct MailDelivery {
+    @std.Json(rename: "messageId") pub message: str = "",
+    @std.Json(rename: "type") pub kind: str = "",
+    pub reference: str = "",
+    @std.Json(rename: "clientCode") pub client: str = "",
+    pub recipient: str = "",
+}
+
+@derive(Eq, Show)
+pub enum MailOutcome {
+    /// The provider took it.
+    Sent(MailDelivery),
+    Delivered(MailDelivery),
+    /// After a `permanent` one the platform sends nothing more to that address for this client.
+    Bounced { mail: MailDelivery, permanent: bool },
+    /// The recipient called it spam. Nothing more is sent there either.
+    Complained(MailDelivery),
+    /// Not sent: `REPEAT`, `SUPPRESSED`, `RECIPIENT_LIMITED`, `LIMITED`, `SANDBOXED` or `EXPIRED`.
+    Dropped { mail: MailDelivery, reason: str },
+    /// Its mails wait until it is resumed. An empty `client` is every client.
+    TypePaused { kind: str, client: str },
+    TypeResumed { kind: str, client: str },
+    /// An outcome that is newer than this version. Answer `Done`.
+    Unknown,
+}
+
+/// Reads one of these events. It may come more than once, so do the work in `run_once`.
+pub fn Delivery.mail_outcome(d: Delivery) -> MailOutcome fails { Reject } {
+    let text = d.data.clone() ?? "{}"
+    let body = std.json.Cursor.new(text)
+    if d.event_type == MAIL_TYPE_PAUSED { let m = mail_of(d, text)?; return .TypePaused { kind: m.kind, client: m.client } }
+    if d.event_type == MAIL_TYPE_RESUMED { let m = mail_of(d, text)?; return .TypeResumed { kind: m.kind, client: m.client } }
+    match d.event_type {
+        x if x == MAIL_SENT => .Sent(mail_of(d, text)?)
+        x if x == MAIL_DELIVERED => .Delivered(mail_of(d, text)?)
+        x if x == MAIL_BOUNCED => .Bounced { mail: mail_of(d, text)?, permanent: body.bool_or("permanent", false) catch { _ => fail unread(d) } }
+        x if x == MAIL_COMPLAINED => .Complained(mail_of(d, text)?)
+        x if x == MAIL_DROPPED => .Dropped { mail: mail_of(d, text)?, reason: member(body, "reason") }
+        _ => .Unknown
+    }
+}
+
+priv fn mail_of(d: Delivery, text: str) -> MailDelivery fails { Reject } { std.json.decode<MailDelivery>(text) catch { _ => fail unread(d) } }
+priv fn unread(d: Delivery) -> Reject { reject("the data of ${d.event_type} does not decode into its mail outcome") }
+
+/// The subscription that sends them here, for `Definitions.subscriptions`. `prefix` is that of the `Receivers`.
+pub fn mail_outcomes(prefix: str = "/fc") -> SubscriptionDef {
+    SubscriptionDef {
+        code: MAIL_OUTCOMES_ENDPOINT, name: "Mail outcomes ($MAIL_OUTCOMES_ENDPOINT)",
+        description: .Some("The platform's mail outcome events for this application's mails, delivered to its named dispatch endpoint '$MAIL_OUTCOMES_ENDPOINT'."),
+        target: "$prefix/dispatch/$MAIL_OUTCOMES_ENDPOINT",
+        event_types: [MAIL_SENT, MAIL_DELIVERED, MAIL_BOUNCED, MAIL_COMPLAINED, MAIL_DROPPED, MAIL_TYPE_PAUSED, MAIL_TYPE_RESUMED],
+    }
+}

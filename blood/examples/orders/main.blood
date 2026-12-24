@@ -71,9 +71,10 @@ priv fn start(args: [str]) -> u8 needs {
     let receivers = seroni.logres.Receivers {
         application: "orders",
         signing: seroni.logres.Signing { secret: (values.secret("logres.receivers.signing-secret") catch { e => fail not_started("$e") }).reveal() },
+        endpoints: [seroni.logres.MAIL_OUTCOMES_ENDPOINT],
     }
     let problems = sign_in.problems(local)
-    for p in receivers.problems([PARCEL_SENT]) { problems.push(p.clone()) }
+    for p in receivers.problems([PARCEL_SENT, seroni.logres.MAIL_OUTCOMES]) { problems.push(p.clone()) }
     let base = values.text("logres.subscription-target-base-url") catch { e => fail not_started("$e") }
     let reach = seroni.logres.Reach { jobs: true, base: .Some(base.clone()) }
     let (chasing, repairs) = seroni.logres.settings.workflows_of(values, "orders", seroni.logres.workflows.target(base, receivers), flows()) catch { e => fail not_started("$e") }

@@ -251,11 +251,11 @@ try:
     check("a refused order frees its key", (place("k-2", quantity=0).status, place("k-2").status), (400, 201))
     placed = json.loads(place("k-3").text)["id"]
     kept = json.loads(place("k-4").text)["id"]
-    def deliver(job, order, secret="whsec", kind="warehouse:shipping:parcel:sent", **more):
-        body = json.dumps({"id": job, "type": kind, "attemptNumber": 1, "correlationId": "corr-9", "clientId": "clt_8", "clientCode": "quiet", "data": {"orderId": order}})
+    def deliver(job, order, secret="whsec", kind="warehouse:shipping:parcel:sent", path="/fc/dispatch", data=None, **more):
+        body = json.dumps({"id": job, "type": kind, "attemptNumber": 1, "correlationId": "corr-9", "clientId": "clt_8", "clientCode": "quiet", "data": data or {"orderId": order}})
         at = str(int(time.time()))
         mark = hmac.new(secret.encode(), (at + body).encode(), "sha256").hexdigest()
-        return raw("POST", "/fc/dispatch", body, X_Dispatch_Job_Id=job, X_Event_Type=kind, X_Logres_Client="clt_8:quiet", X_Logres_Signature=mark, X_Logres_Timestamp=at, **more)
+        return raw("POST", path, body, X_Dispatch_Job_Id=job, X_Event_Type=kind, X_Logres_Client="clt_8:quiet", X_Logres_Signature=mark, X_Logres_Timestamp=at, **more)
     def order_of(id): return json.loads(raw("GET", "/orders/" + id, Authorization=other).text)
     check("a forged delivery is refused", (deliver("dj_1", placed, secret="guess").status, order_of(placed)["status"]), (401, "PLACED"))
     twist["own"] = "USER"
@@ -281,6 +281,8 @@ try:
         time.sleep(0.1)
     check("its end is reported, again when the platform failed", [(r[0], r[1]["status"], r[2]) for r in reports], [("i1/complete", "SUCCESS", "Bearer eyJ")] * 2)
     check("with the job's own result", (reports[-1][1]["result"]["SHIPPED"], reports[-1][1]["result"]["CANCELLED"] > 0), (1, True))
+    lost_mail = {"messageId": "m1", "type": "orders:sales:order:confirmation", "reference": "order:ord_lost", "clientCode": "quiet", "recipient": "lost@example.com", "permanent": True}
+    check("a mail that bounced is heard of", deliver("dj_m1", "", kind="platform:mail:delivery:bounced", path="/fc/dispatch/mail-outcomes", data=lost_mail).text, '{"ack":true}')
     phone, thief = Device("phone.pem"), Device("thief.pem")
     def worker(typ="logres-field+jwt", **claims):
         return token({"aud": "orders", "token_use": "field", "sub": "fwu_1", "worker_code": "W1", "name": "Finn", "client_id": "clt_8", "client_identifier": "quiet",
@@ -382,7 +384,7 @@ try:
     check("a ticket needs a caller", raw("POST", "/api/push/ticket", "{}", Content_Type="application/json").status, 401)
     check("the body has a limit", ticket(["orders:" + "x" * 66000]).status, 413)
     code, said = sync("--dry-run")
-    check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 1: parcel-sent" in said), (0, [], True))
+    check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 2: parcel-sent, mail-outcomes" in said), (0, [], True))
     code, said = sync()
     check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push"]))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
@@ -482,6 +484,7 @@ check("nothing of an order, a mail or a person is in a span", [w for w in ("Aske
 log.seek(0)
 text = log.read()
 check("a mail that failed is in the log, without its recipient", ("the server answered 550" in text, "refused@example.com" in text), (True, False))
+check("and one that bounced, by its reference", ("the mail about order:ord_lost cannot be delivered" in text, "lost@example.com" in text), (True, False))
 check("and the log says why, once", text.count("gives no permissions here"), 1)
 check("a setting under its older name is read, and said once by each of the two that ran", text.count("FLOWCATALYST_CLIENT_ID is an older name; set LOGRES_CLIENT_ID instead"), 2)
 check("no secret, token or code is in the log", [s for s in ("s3cret", "eyJ", "never-kept", "code=ey", "PRIVATE") if s in text], [])

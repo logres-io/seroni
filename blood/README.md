@@ -210,6 +210,10 @@ in `validate`, with `seroni.mail.is_address`.
 only `local` and `test` allow. With `platform` an administrator must first give the application a sender there. Without
 one the platform refuses the mail with `SENDER_NOT_FOUND`, which shows on its row of the outbox and not in the service.
 
+What became of a mail comes back as an event: add `MAIL_OUTCOMES_ENDPOINT` to `Receivers.endpoints`, `MAIL_OUTCOMES` to the
+patterns of your `Handlers`, and `mail_outcomes()` to the subscriptions. `delivery.mail_outcome()` then says which: sent,
+delivered, bounced, complained, or dropped and why. It holds the address in clear, so log its `reference`.
+
 `seroni.data.send_mail` sends one without a use case, such as from a delivery's handler, and its caller hears of a failure.
 
 ## Metrics
@@ -348,4 +352,4 @@ A test provides `seroni.trace.Spans.None`.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- Not built: MCP tools for AI agents (`mcp`), pages that listen to pushes (`<fc-push>`), the outcomes of mails (delivered, bounced).
+- Not built: MCP tools for AI agents (`mcp`), pages that listen to pushes (`<fc-push>`).

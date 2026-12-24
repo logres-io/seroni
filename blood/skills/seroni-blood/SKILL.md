@@ -94,6 +94,8 @@ Use one for work that waits for people, for other services or for days. For one 
 - Use `platform` in production; only it loses no mail. An administrator must give the application a sender there first.
 - Set `reference` to find a mail again. Never log an address, and never put a signed URL in a text.
 - For a delivered event, put the mail on the plan of the use case that `run_once` runs. That needs the driver `platform`.
+- To act on a bounce, read `delivery.mail_outcome()` on the endpoint `mail-outcomes`, in a `run_once`. An outcome is `Done`
+  for those that do not matter, `Unknown` too.
 - Without a use case call `seroni.data.send_mail`, and give the message an `idempotency_key` when it may run twice.
 
 ## Metrics
