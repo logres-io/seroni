@@ -24,6 +24,8 @@ writes, because the port is not released.
 | `mcp` (`seroni.mcp`) | chosen routes as tools for AI agents, over the Model Context Protocol |
 | `objectstore` (`seroni.objectstore`) | named values by key: in memory, in a folder, and the links with which a browser reads or writes one |
 | `objectstore-s3` (`seroni.objectstore.s3`) | the same store in Amazon S3, on [blood-aws](https://github.com/adonm/blood-aws) (Apache-2.0) |
+| `secrets` (`seroni.secrets`) | the credentials that a service holds for each client, by reference: from variables, files or memory, with a cache |
+| `logres-secrets` (`seroni.logres.secrets`) | the same from the platform's encrypted configuration |
 | `aws` (`seroni.aws`) | the keys for AWS: from the environment, or the role of an ECS task |
 | `pages` (`seroni.pages`) | pages that the service renders, and `<fc-push>`, which updates an open one |
 | `metrics` (`seroni.metrics`) | counters, gauges and timers, in the text that Prometheus reads |
@@ -206,6 +208,25 @@ docker run --rm -p 54567:9000 -e RUSTFS_ACCESS_KEY=test -e RUSTFS_SECRET_KEY=tes
 curl -X PUT --aws-sigv4 aws:amz:us-east-1:s3 --user test:test-secret http://127.0.0.1:54567/seroni-test
 ```
 
+## Secrets of clients
+
+A service keeps a reference to a client's credential, such as `files:sftp-password`, and asks for the value for the client
+that it acts for:
+
+```blood
+provide { seroni.secrets.Driver.File(directory), seroni.secrets.Secrets.Of("files", seroni.secrets.Policy {}) } {
+    let password = seroni.secrets.need(cx.client, seroni.secrets.Ref.parse(partner.password_ref)?)?
+}
+```
+
+A reference cannot name a client, so one that a client wrote itself never reaches another client's secret. The stores are
+`Driver.Env(Variables.under("CLIENT_SECRET_")?)`, `Driver.File(Directory.open(path)?)`, `seroni.logres.secrets.Platform(section)`
+and, only where `APP_ENV` is `local` or `test`, `Driver.Memory(Memory.allowed(environment)?)`. `Secrets.And(name, policy)` adds a
+second store. The platform's and the one in memory can also be written.
+
+Values are kept for five minutes, and for five more while the store fails. "Not found" is never kept. `Secrets.evict` forgets one.
+Variables are read once, when `Variables.under` is called, from the process and not from `.env` files.
+
 ## Pages that show a change at once
 
 `seroni.pages` is for pages that the service renders itself. `site.answer(call, title, content)` answers with a whole
@@ -354,6 +375,7 @@ A test provides `seroni.trace.Spans.None`.
 | `migrations/outbox.json`, `outbox/outbox.json`, `outbox/outbox-push.json`, `outbox/outbox-timers.json` | every case | |
 | `push/topics.json`, `push/mint.json` | every case | |
 | `objectstore/keys.json` | every case | |
+| `secrets/env.json` | every case | |
 | `mail/messages.json` | 57 of 58 cases | the zero instant as an expiry: Blood has an `Option` |
 | `mail/smtp.json` | every case, byte for byte | |
 | `push/tickets.json` | the key set; the rest is for the gateway | |
@@ -420,6 +442,8 @@ A test provides `seroni.trace.Spans.None`.
 - **Of object stores, these are not built:** streams, uploads in parts and their clean-up (`object-stores.uploads.*`), several
   named stores. A value is held in memory, 64 MiB at most unless a store says
   otherwise; an upload by a link to S3 may have 5 GiB. It was tested with RustFS and LocalStack, not with Amazon S3.
+- **Of secrets, these are not built:** the platform's admin page for them, and so eviction when somebody changes one there. No language
+  has a store for AWS Secrets Manager or Parameter Store yet.
 - **AWS keys** come from the environment or an ECS task's role. Profiles, instance roles and web identities are not read.
 - **A body over a route's limit** is refused by Blood itself, with a plain `413` and no envelope, when the limit is 1 MiB or more.
 - **Of MCP, these are not built:** `mcp.accept-issuer-audience`, which the other languages have for one release only, and

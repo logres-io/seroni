@@ -1,0 +1,77 @@
+/// The platform as the store of the clients' secrets (platform-config contract, section 3).
+namespace seroni.logres.secrets
+
+/// The secret `n` of a client is the property `n` of this section of the application, at that client. A value that is
+/// set for all clients does not stand in for a missing one.
+pub struct SecretSection { pub platform: str, pub application: str, pub section: str = "secrets" }
+
+pub fn SecretSection.problems(s: SecretSection) -> Vec<str> {
+    if is("[a-z][a-z0-9-]{0,63}", s.section) { [] } else { ["the platform's section for secrets is [a-z][a-z0-9-]{0,63}, not '${s.section}'"] }
+}
+
+/// For `seroni.secrets.Secrets.Of(name, policy)`. The service's account needs the role `platform:application-service`.
+pub layer Platform(at: SecretSection): seroni.secrets.Driver needs { seroni.logres.ServiceAccount, http.Client } {
+    // A client has a stored id and an identifier, and the platform's answers name the first.
+    let ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new_mutex<Map<str, str>>(Map.new())
+
+    fn find(client: str, name: str) -> seroni.secrets.Answer fails { seroni.secrets.SecretError } {
+        if !is(CLIENT, client) { return .Refused { why: "a client is its id at the platform (clt_...) or its identifier" } }
+        let (status, text) = config_call(at, client, name, .None) catch { e => fail lost("read", client, name, e.why) }
+        let body = std.json.Cursor.new(text)
+        let code = (body.opt_str("error") ?? .None) ?? ""
+        if status == 200 {
+            let value = (body.opt_str("value") ?? .None) ?? ""
+            if value.is_empty() { fail lost("read", client, name, "the answer has no value") }
+            learn(ids, client, (body.opt_str("clientId") ?? .None) ?? "")
+            return .Found(seroni.config.Secret.of(value))
+        }
+        // Another 404 is a wrong address or a proxy, and says nothing about the secret.
+        if status == 404 && (code == "Config_NOT_FOUND" || code == "Client_NOT_FOUND") { return .NotFound }
+        if status == 400 && code == "NOT_A_SECRET" { return .Refused { why: "the platform's property is not a secret" } }
+        if status == 403 { fail lost("read", client, name, "the application '${at.application}' is not authorised to reveal it") }
+        fail lost("read", client, name, "the platform answered $status")
+    }
+    fn put(client: str, name: str, value: seroni.config.Secret) fails { seroni.secrets.SecretError } {
+        if !is(CLIENT, client) { fail lost("stored", client, name, "a client is its id at the platform (clt_...) or its identifier") }
+        let (status, text) = config_call(at, client, name, .Some(value.clone())) catch { e => fail lost("stored", client, name, e.why) }
+        if status == 403 { fail lost("stored", client, name, "the application '${at.application}' is not authorised to set it") }
+        if status < 200 || status >= 300 { fail lost("stored", client, name, "the platform answered $status") }
+        learn(ids, client, (std.json.Cursor.new(text).opt_str("clientId") ?? .None) ?? "")
+    }
+    fn writable() -> bool { true }
+    fn canonical(client: str) -> str { std.sync.Shared.with_mutex(ids, { mut m => match m.lookup(client) { .Some(id) => id.clone(), .None => client.clone() } }) }
+}
+
+priv const CLIENT: str = "clt_[A-Za-z0-9]{1,60}|[A-Za-z0-9]([A-Za-z0-9-]{0,98}[A-Za-z0-9])?"
+
+/// Never with a value or the platform's text, which could repeat one.
+priv fn lost(what: str, client: str, name: str, why: str) -> seroni.secrets.SecretError { .Failed { why: "the secret '$name' of client '$client' was not $what: $why" } }
+
+priv fn learn(ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, client: str, id: str) {
+    if id.is_empty() || id == client { return }
+    std.sync.Shared.with_mutex(ids, { mut m => { if m.len() >= 10000 { m = Map.new() }; m.insert(client.clone(), id.clone()) } })
+}
+
+@derive(std.Json)
+priv struct SecretWire { value: str, valueType: str }
+
+/// Reads the value, or sets a new one. Every part of the address was checked, so none needs an escape.
+priv fn config_call(at: SecretSection, client: str, name: str, value: Option<seroni.config.Secret>) -> (i64, str)
+    needs { seroni.logres.ServiceAccount, http.Client } fails { seroni.auth.Unreachable } {
+    let token = seroni.logres.ServiceAccount.token()?
+    let url = "${at.platform}/api/config/${at.application}/${at.section}/$name"
+    let request = try {
+        let bare = match value {
+            .Some(v) => http.ClientRequest.put("$url?clientId=$client").with_text_body(std.json.encode(SecretWire { value: v.reveal(), valueType: "SECRET" })).with_header("Content-Type", "application/json")?
+            .None => http.ClientRequest.get("$url/secret?clientId=$client")
+        }
+        bare.with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 10000, total_ms: 10000, idle_ms: 10000 }).with_header("Accept", "application/json")?.with_header("Authorization", "Bearer $token")?
+    } catch { _ => fail seroni.auth.Unreachable { why: "the request cannot be written" } }
+    let answer = http.Client.execute(request) catch { e => fail seroni.auth.Unreachable { why: "$e" } }
+    (answer.status.to_i64(), std.text.from_utf8_lossy(answer.body.view_of()))
+}
+
+priv fn is(pattern: str, text: str) -> bool {
+    let m = regex.Matcher.compile("^(?:$pattern)$$", budget: .Runtime) catch { _ => return false }
+    regex.is_match(m, text)
+}

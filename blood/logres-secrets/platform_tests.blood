@@ -1,0 +1,39 @@
+/// What each answer of the platform means (platform-config contract, section 3).
+namespace seroni.logres.secrets.platform_test
+
+priv fn key() -> seroni.secrets.Ref fails { seroni.secrets.SecretError } { seroni.secrets.Ref.parse("sftp-password")? }
+priv const AT: str = "/api/config/orders/secrets/sftp-password"
+
+test "answers of the platform" {
+    provide { std.sys.Host } { provide { seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("svc"), http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let at = seroni.logres.secrets.SecretSection { platform: "https://platform.test", application: "orders" }
+        assert at.problems() == [] && seroni.logres.secrets.SecretSection { platform: "", application: "orders", section: "A" }.problems().len() == 1
+        provide { seroni.logres.secrets.Platform(at), seroni.secrets.Secrets.Of("platform", seroni.secrets.Policy {}) } {
+            let said: Vec<str> = []
+            let answers: Vec<(u16, str)> = [(200, "{\"value\":\"never-shown\",\"clientId\":\"clt_1\"}"), (200, "{}"), (200, "never-shown"), (404, "{\"error\":\"Config_NOT_FOUND\"}"), (404, "{\"error\":\"Client_NOT_FOUND\"}"), (404, "never-shown"),
+                (404, "{\"error\":\"ROUTE\"}"), (400, "{\"error\":\"NOT_A_SECRET\"}"), (400, "{}"), (403, "{\"error\":\"never-shown\"}"), (500, "never-shown")]
+            for (status, body) in answers {
+                http.ClientStubCtrl.clear_routes()
+                http.ClientStubCtrl.on_get("$AT/secret", status, body)
+                seroni.secrets.Secrets.evict_all()
+                said.push(match (try seroni.secrets.Secrets.find("acme", key()?)) { .Ok(.Found(s)) => "found ${s.reveal()}", .Ok(.NotFound) => "none", .Ok(.Refused { .. }) => "refused", .Err(e) => if "$e".contains("never-shown") { "LEAK" } else { "failed" } })
+            }
+            assert said == ["found never-shown", "failed", "failed", "none", "none", "failed", "failed", "refused", "failed", "failed", "failed"]
+            let first = http.ClientStubCtrl.requests()[0].clone()
+            assert first.url == "https://platform.test$AT/secret?clientId=acme" && first.headers.get("authorization") == .Some("Bearer token-of-svc")
+
+            // One entry under the stored id, which the first answer named.
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_get("$AT/secret", 200, "{\"value\":\"one\",\"clientId\":\"clt_1\"}")
+            http.ClientStubCtrl.clear_requests()
+            assert seroni.secrets.need("acme", key()?)?.reveal() == "one" && seroni.secrets.need("clt_1", key()?)?.reveal() == "one" && http.ClientStubCtrl.request_count() == 1
+
+            http.ClientStubCtrl.on(http.Method.Put, .Exact { path: AT.clone() }, 200, "{\"clientId\":\"clt_1\",\"value\":\"***\"}")
+            seroni.secrets.Secrets.put("acme", key()?, seroni.config.Secret.of("t\"wo"))?
+            let _ = seroni.secrets.need("acme", key()?)?
+            assert http.ClientStubCtrl.request_count() == 3
+            assert (try seroni.secrets.Secrets.put("a_b", key()?, seroni.config.Secret.of("x"))) is .Err(.Failed { .. }) && http.ClientStubCtrl.request_count() == 3
+            assert seroni.secrets.Secrets.find("a_b", key()?)? is .Refused { .. } && seroni.secrets.Secrets.find("-a", key()?)? is .Refused { .. }
+        }
+    } }
+}
