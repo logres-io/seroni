@@ -143,6 +143,8 @@ Use one for work that waits for people, for other services or for days. For one 
   checked with `is_month`. Children of a `tree` that are fetched later: `branch: true`, an `id`, and `Changes.inside(id, ..)`.
 - Work that takes longer than a request is a workflow, shown with `long_run` and a push. `pick_list` is for several of many: read
   `form.all(name)`, and check the locked ones again.
+- Text with formatting from anybody is `h.markdown(source)`, never `raw`. `code_editor` and `diagram` need a `Site` of their own with
+  `scripts` and `inline_styles: true`, and a diagram `WithMermaid` too; do not set `inline_styles` for all pages.
 - To act on a bounce, read `delivery.mail_outcome()` on the endpoint `mail-outcomes`, in a `run_once`. An outcome is `Done`
   for those that do not matter, `Unknown` too.
 - Without a use case call `seroni.data.send_mail`, and give the message an `idempotency_key` when it may run twice.

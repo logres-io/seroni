@@ -15,17 +15,43 @@ pub layer WithKit: seroni.http.Api needs { seroni.http.Api } {
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
         if call.route != FILE && call.route != ICONS { return inner_handle(call)? }
         let name = if call.route == ICONS { "lucide-sprite.svg" } else { call.param("name")? }
-        let css = name == "kit.css"
-        if !css && name != "lucide-sprite.svg" { fail seroni.http.Refused.new(404, "NOT_FOUND", "no route for this path") }
-        let tag = "\"${(if css { STYLE_SHEET_HASH } else { SPRITE_HASH })[0..32]}\""
+        let (hash, kind) = match name {
+            "kit.css" => (STYLE_SHEET_HASH, "text/css; charset=utf-8")
+            "lucide-sprite.svg" => (SPRITE_HASH, "image/svg+xml")
+            "fc-code-editor.js" => (CODE_EDITOR_HASH, "text/javascript; charset=utf-8")
+            "fc-diagram.js" => (DIAGRAM_HASH, "text/javascript; charset=utf-8")
+            _ => fail seroni.http.Refused.new(404, "NOT_FOUND", "no route for this path")
+        }
+        let tag = "\"${hash[0..32]}\""
         let keep = if call.query("v") is .Some(_) { "public, max-age=31536000, immutable" } else { "public, max-age=3600, must-revalidate" }
         let known = call.head.header("if-none-match") ?? ""
         for t in known.split(",") {
             let one = t.trim()
             if one == "*" || one == tag || one == "W/$tag" { return http.Response.empty(304).with_header("ETag", tag).with_header("Cache-Control", keep) }
         }
-        http.Response.text(200, if css { style_sheet() } else { sprite() }).with_content_type(if css { "text/css; charset=utf-8" } else { "image/svg+xml" })
+        http.Response.text(200, match name { "kit.css" => style_sheet(), "fc-code-editor.js" => code_editor(), "fc-diagram.js" => diagram(), _ => sprite() }).with_content_type(kind)
             .with_header("ETag", tag).with_header("Cache-Control", keep)
+    }
+}
+
+/// Mermaid, from a file that you ship beside the program: the one of `go/ui/assets/files`, and no other.
+pub struct Mermaid { priv script: str }
+pub fn Mermaid.open(path: str) -> Mermaid needs { std.sys.Fs } fails { seroni.Error } {
+    let script = std.sys.Fs.read_text(path) catch { _ => fail seroni.internal("NO_MERMAID", "the file $path cannot be read") }
+    if std.enc.hex_32(std.crypto.sha256(script)) != MERMAID_HASH { fail seroni.internal("OTHER_MERMAID", "the file $path is not the Mermaid that the diagrams were made for") }
+    Mermaid { script }
+}
+priv const BUNDLE: str = "kit.mermaid"
+/// Serves it at `MERMAID`, to everybody.
+pub layer WithMermaid(mermaid: Mermaid): seroni.http.Api needs { seroni.http.Api } {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = inner_routes()
+        all.push(seroni.http.get(BUNDLE, "/fw-ui/diagrams/mermaid.min.js", .Public))
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != BUNDLE { return inner_handle(call)? }
+        http.Response.text(200, mermaid.script.clone()).with_content_type("text/javascript; charset=utf-8").with_header("Cache-Control", "public, max-age=31536000, immutable")
     }
 }
 

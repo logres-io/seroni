@@ -8,6 +8,12 @@ pub struct Site {
     pub prefix: str = "/ui",
     /// Paths of style sheets, first `seroni.kit.STYLE` for the kit's. The policy allows no `<style>` in a page.
     pub styles: Vec<str> = [],
+    /// Paths of more scripts, like `seroni.kit.CODE_EDITOR`. Only the pages that need one should load it: give those a `Site` of
+    /// their own.
+    pub scripts: Vec<str> = [],
+    /// Lets scripts put a `<style>` in the page. The code editor and the diagrams of `seroni.kit` have no form without it, and it
+    /// is off because whoever gets markup into a page could then change how it looks. Only for the pages that have one.
+    pub inline_styles: bool = false,
     pub lang: str = "en",
 }
 
@@ -15,16 +21,20 @@ pub struct Site {
 pub fn Site.problems(s: Site) -> Vec<str> {
     let out: Vec<str> = []
     if s.prefix.len() < 2 || s.prefix.ends_with("/") || !is_path(s.prefix) { out.push("the prefix '${s.prefix}' of the pages must be like /ui") }
-    for x in s.styles { if !is("/[A-Za-z0-9/_.-]*([?]v=[A-Za-z0-9]+)?", x) || x.starts_with("//") { out.push("the style sheet '$x' must be a path of this service") } }
+    for x in s.styles { if !own_file(x) { out.push("the style sheet '$x' must be a path of this service") } }
+    for x in s.scripts { if !own_file(x) { out.push("the script '$x' must be a path of this service") } }
     if !is("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*", s.lang) { out.push("the language '${s.lang}' of the pages must be like en or en-GB") }
     out
 }
+
+priv fn own_file(path: str) -> bool { is("/[A-Za-z0-9/_.-]*([?]v=[A-Za-z0-9]+)?", path) && !path.starts_with("//") }
 
 /// What a page may load and call: this service, and the gateway. Datastar compiles the expressions of `data-*`
 /// attributes, so 'unsafe-eval' has to be allowed: never write what a user typed without escaping it.
 pub fn Site.policy(s: Site) -> str {
     let gateway = match s.gateway { .Some(g) => " ${g.origin}", .None => "" }
-    "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'$gateway; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+    let styles = if s.inline_styles { " 'unsafe-inline'" } else { "" }
+    "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'$styles; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'$gateway; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 }
 
 /// The element that refreshes the page at `path` when one of the topics gets a push, or nothing without a gateway. With an
@@ -68,6 +78,7 @@ pub fn Site.answer(s: Site, call: seroni.http.Call, title: str, content: http.Sa
     for x in s.styles { b.raw("<link rel=\"stylesheet\" href=\"$x\">") }
     b.raw("<script type=\"module\" src=\"${s.prefix}/assets/$DATASTAR_VERSION/datastar.js\"></script>")
     if s.gateway is .Some(_) { b.raw("<script defer src=\"${s.prefix}/assets/$FC_PUSH_VERSION/fc-push.js\"></script>") }
+    for x in s.scripts { b.raw("<script defer src=\"$x\"></script>") }
     b.raw("</head><body>")
     b.safe(whole.body)
     b.raw("</body></html>")

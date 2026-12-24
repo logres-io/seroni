@@ -2,8 +2,8 @@
 namespace seroni.kit.kit_test
 
 /// The components of the kit that this port does not have yet.
-priv const NOT_YET: [str; 4] = [
-    "code-editor", "diagram", "markdown", "push-listener",
+priv const NOT_YET: [str; 1] = [
+    "push-listener",
 ]
 
 /// The props of a fixture. It notes the names that were asked for, so a prop that nobody knows is found.
@@ -452,6 +452,9 @@ priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { s
             let _ = p.on("embedded")?
             h.pick_list(seroni.kit.PickList { id: p.str("id")?, signal: p.str("signal")?, filter_signal: p.str("filterSignal")?, name: p.str("name")?, prefix: p.str("itemIdPrefix")?, items, available: p.str("availableTitle")?, selected: p.str("selectedTitle", "Selected")?, placeholder: p.str("filterPlaceholder")?, empty_text: p.str("emptyText")?, bulk: p.on("bulk")?, save: p.str("saveLabel")?, action: p.str("action")?, form_attrs: p.attrs("formAttrs")? })
         }
+        "markdown" => h.markdown(p.str("source")?, p.str("class")?)
+        "code-editor" => h.code_editor(seroni.kit.CodeEditor { id: p.str("id")?, name: p.str("name")?, value: p.str("value")?, language: p.str("language")?, read_only: p.on("readOnly")?, label: p.str("label")?, rows: p.count("rows")?, invalid: p.on("invalid")?, described_by: p.str("describedBy")?, class: p.str("class")?, attrs: p.attrs()? })
+        "diagram" => h.diagram(p.str("label")?, plain(slots.str("default")?), p.str("bundle")?, p.str("class")?)
         "long-run" => h.long_run(run_of(mut p)?)
         "long-run-push" => h.long_run(run_of(mut p)?)
         _ => return .None
@@ -493,7 +496,7 @@ test "the shared fixtures" {
         for m in missing { if !late.contains(m) { wrong.push("$m is not in NOT_YET") } }
         for m in NOT_YET { if !missing.contains(m) { wrong.push("$m is in NOT_YET, but is there") } }
         assert std.text.join(wrong, "\n") == ""
-        assert count >= 284
+        assert count >= 293
     }
 }
 
@@ -979,5 +982,153 @@ test "what can be picked may be any text" {
         let bad = seroni.kit.Html.new()
         bad.pick_list(seroni.kit.PickList { id: "p", signal: "picked", filter_signal: "pickQ", name: "v", prefix: "", available: "A", placeholder: "Find", empty_text: "None", items: [seroni.kit.Pick { value: value.clone(), key: key.clone(), name: "X" }] })
         assert (try bad.finish()) is .Err(_)
+    }
+}
+
+priv fn md_of(source: str) -> str fails { seroni.Error } {
+    let h = seroni.kit.Html.new()
+    h.markdown(source)
+    let all = h.finish()?.into_str()
+    std.text.replace(all[25..all.len() - 6].clone(), "\n", "")
+}
+test "Markdown keeps only what is on the list" {
+    let wrong: Vec<str> = []
+    let cases: Vec<(str, str)> = [
+        ("<script>alert(1)</script>hello", "hello"),
+        ("a <script>alert(1)</script> b", "<p>a  b</p>"),
+        ("a <SCRIPT src=x>alert(1)</sCript > b", "<p>a  b</p>"),
+        ("a <script>never closed <b>x</b>", "<p>a </p>"),
+        ("say &lt;script> `<script>`", "<p>say &lt;script&gt; <code>&lt;script&gt;</code></p>"),
+        ("[x](javascript:alert(1))", "<p>x</p>"),
+        ("[x](JaVaScRiPt:alert(1))", "<p>x</p>"),
+        ("<a href=\"java&#115;cript:alert(1)\">x</a>", "<p>x</p>"),
+        ("<a href=\"javascript&colon;alert(1)\">x</a>", "<p>x</p>"),
+        ("<a href=\" javascript:alert(1)\">x</a>", "<p>x</p>"),
+        ("<a href=\"java\tscript:alert(1)\">x</a>", "<p>x</p>"),
+        ("[x](data:text/html;base64,PHNj)", "<p>x</p>"),
+        ("<a href=\"/x\" onclick=\"alert(1)\">x</a>", "<p><a href=\"/x\">x</a></p>"),
+        ("<a href=/x onclick=alert(1)>x</a>", "<p><a href=\"/x\">x</a></p>"),
+        ("<a href='/x\"onclick=\"alert(1)'>x</a>", "<p><a href=\"/x&#34;onclick=&#34;alert(1)\">x</a></p>"),
+        ("<a title='\"><img src=x onerror=a()>' href=/x>x</a>", "<p><a title=\"&#34;&gt;&lt;img src=x onerror=a()&gt;\" href=\"/x\">x</a></p>"),
+        ("a <img src=x onerror=alert(1)>", "<p>a <img src=\"x\"></p>"),
+        ("a <img src=x src=javascript:a() SRC=y>", "<p>a <img src=\"x\"></p>"),
+        ("a <iframe src=\"https://evil.example\">in</iframe> b", "<p>a  b</p>"),
+        ("a <style>body{}</style> b", "<p>a  b</p>"),
+        ("a <svg onload=alert(1)><text>t</text></svg>", "<p>a t</p>"),
+        ("a <form action=\"/x\"><input name=a><button>b</button></form>", "<p>a b</p>"),
+        ("a <textarea>t</textarea>", "<p>a t</p>"),
+        ("é<é> <b é=\"é\" é>é</b> <a href=é>é</a>", "<p>é&lt;é&gt; &lt;b é=&quot;é&quot; é&gt;é <a href=\"é\">é</a></p>"),
+        ("<div é='é' é>é", "<div>é</div>"),
+        ("<table><tr><td align=center style=\"text-align: left\" bgcolor=red>x</table>", "<table><tr><td style=\"text-align:center\">x</td></tr></table>"),
+        ("a <fc-push src=x>t</fc-push>", "<p>a t</p>"),
+        ("<div data-init=\"alert(1)\" class=\"fixed\" style=\"position:fixed\">x</div>", "<div>x</div>"),
+        ("a <span data-on:click=\"a()\" id=\"flash\">x</span>", "<p>a <span id=\"user-content-flash\">x</span></p>"),
+        ("a <span id=\"a&amp;b\">z</span>", "<p>a <span id=\"user-content-a&amp;b\">z</span></p>"),
+        ("a <span id=\"\">z</span>", "<p>a <span>z</span></p>"),
+        // It cannot close what is around it, or leave something open.
+        ("</div></div></body>out", "out"),
+        ("<div>open", "<div>open</div>"),
+        ("a <b>open", "<p>a <b>open</b></p>"),
+        ("a <b><i>x</b></i> y", "<p>a <b><i>x</i></b> y</p>"),
+        ("<td>x</td><tr><li>y</li>", "xy"),
+        ("a <!-- <b> --> c <?x <b>?> d <!DOCTYPE x> e", "<p>a  c ?&gt; d  e</p>"),
+        ("1 < 2 & \"3\"", "<p>1 &lt; 2 &amp; &quot;3&quot;</p>"),
+        ("<javascript:alert(1)>", "<p>javascript:alert(1)</p>"),
+        ("https://a.example/?b=1&c=2", "<p><a href=\"https://a.example/?b=1&amp;c=2\">https://a.example/?b=1&amp;c=2</a></p>"),
+        ("~~gone~~", "<p><del>gone</del></p>"),
+        ("- [x] done", "<ul><li><input checked disabled type=\"checkbox\"> done</li></ul>"),
+        ("a <input type=checkbox> <input type=password>", "<p>a <input type=\"checkbox\" disabled> </p>"),
+        ("[a](https://e.example) [b](mailto:a@b.example) [c](/r) [d](ftp://e.example) [e](tel:1)", "<p><a href=\"https://e.example\">a</a> <a href=\"mailto:a@b.example\">b</a> <a href=\"/r\">c</a> d e</p>"),
+        ("[go](#caf%C3%A9) [top](#)", "<p><a href=\"#user-content-caf%C3%A9\">go</a> <a href=\"#\">top</a></p>"),
+        ("# Set *up* & go\n# Set up go\n# 日本\n# user-content-x", "<h1 id=\"user-content-set-up--go\">Set <em>up</em> &amp; go</h1><h1 id=\"user-content-set-up-go\">Set up go</h1><h1 id=\"user-content-heading\">日本</h1><h1 id=\"user-content-user-content-x\">user-content-x</h1>"),
+        ("# a\n# a-1\n# a", "<h1 id=\"user-content-a\">a</h1><h1 id=\"user-content-a-1\">a-1</h1><h1 id=\"user-content-a-2\">a</h1>"),
+        ("```a\"b<c>\nx<y>\n```", "<pre><code>x&lt;y&gt;</code></pre>"),
+        ("![](/p.png \"t\") ![w](/p.png)", "<p><img src=\"/p.png\" alt=\" \" title=\"t\"> <img src=\"/p.png\" alt=\"w\"></p>"),
+    ]
+    for (source, want) in cases {
+        let got = md_of(source)?
+        if got != want { wrong.push("$source\n   got $got\n  want $want") }
+    }
+    assert std.text.join(wrong, "\n") == ""
+}
+test "Markdown that wants to take long does not" {
+    provide { std.sys.Host } {
+        let n: u64 = 40_000
+        let slow: Vec<str> = []
+        for piece in ["<b>", "</b>", "<b></i>", "<h1>", "# a\n", "&lt;script ", "<script>", "<!--", "<a \"", "<a a=1 ", "<div>", "<", "> ", "- ", "[", "*a **b "] {
+            let source = std.text.join([piece.clone() for _ in 0..n], "")
+            let start = std.sys.Clock.wall()
+            let out = md_of(source)?
+            let took = (std.sys.Clock.wall().ns - start.ns) / 1_000_000
+            if took > 1500 { slow.push("$piece took $took ms for ${out.len()}") }
+        }
+        assert std.text.join(slow, "\n") == ""
+    }
+}
+test "Markdown of pieces at random is always whole" {
+    let pieces: Vec<str> = ["<", ">", "/", "\"", "'", "=", " ", "\n", "\n\n", "&", "&lt;", "&#60;", "é", "日", "\u{0}", "<!--", "-->", "<![CDATA[", "]]>", "<?", "<a href=", "<a href=\"", "javascript:", "</a>", "<div>", "</div>", "<div ", "<b>", "</b>", "<table>", "<td>", "</table>",
+        "<li>", "<script>", "</script>", "<style ", "<textarea>", "<h1>", "</h1>", "<img src=x ", "onerror=a() ", "data-init=a() ", "id=x ", "# ", "> ", "- ", "1. ", "`", "```\n", "*", "**", "[", "](", ")", "![", "|", "|-|\n", "~~", "\\", "x", "    ", "https://a.example"]
+    let seed: u64 = 88172645463325252
+    let wrong: Vec<str> = []
+    for _ in 0..20_000 {
+        let source = ""
+        for _ in 0..seed % 24 + 1 {
+            seed ^= seed << 13
+            seed ^= seed >> 7
+            seed ^= seed << 17
+            source.push(pieces[seed % pieces.len()])
+        }
+        let out = md_of(source)?
+        let open: Vec<str> = []
+        let first = true
+        for part in out.split("<") {
+            if first {
+                first = false
+                if part.contains(">") { wrong.push(source.clone()) }
+                continue
+            }
+            let bits: Vec<str> = part.split(">")
+            if bits.len() != 2 {
+                wrong.push(source.clone())
+                break
+            }
+            let tag = bits[0].clone()
+            // Outside the quotes there are only names that stay.
+            let quoted: Vec<str> = tag.split("\"")
+            let bare = std.text.join([quoted[n].clone() for n in 0..quoted.len() if n % 2 == 0], "")
+            for no in ["onerror", "data-", "javascript", "script", "style ", "textarea", "'"] { if bare.contains(no) { wrong.push("$no: $source") } }
+            if quoted.len() % 2 == 0 || std.text.ascii_lower_str(tag).contains("=\"javascript:") { wrong.push(source.clone()) }
+            if tag.starts_with("/") {
+                if open.is_empty() || (open.pop() ?? "") != tag[1..] { wrong.push("closes $tag: $source") }
+            } else {
+                let name = tag.split(" ")[0].clone()
+                if !" br hr img input ".contains(" $name ") { open.push(name) }
+            }
+        }
+        if !open.is_empty() { wrong.push("leaves open: $source") }
+        if wrong.len() > 5 { break }
+    }
+    assert std.text.join(wrong, "\n--\n") == ""
+}
+
+priv const BUNDLE: str = "../go/ui/assets/files/mermaid.min.js"
+test "the scripts of the editor and the diagrams" {
+    provide { std.sys.Host } {
+        for (path, name) in [(seroni.kit.CODE_EDITOR, "fc-code-editor.js"), (seroni.kit.DIAGRAM, "fc-diagram.js")] {
+            let script = std.sys.Fs.read_text("../go/ui/assets/files/$name")?
+            assert path == "/fw-ui/$name?v=${std.enc.hex_32(std.crypto.sha256(script))[..12]}"
+            let a = ask(path)?
+            assert a.status == 200 && a.body == script && a.header("content-type") == "text/javascript; charset=utf-8"
+        }
+        assert ask(seroni.kit.MERMAID)?.status == 404
+        let bundle = std.sys.Fs.read_text(BUNDLE)?
+        let wire = ""
+        let mermaid = seroni.kit.Mermaid.open(BUNDLE)?
+        provide { seroni.Ids.Live, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet } {
+            provide { Nothing } { provide { seroni.kit.WithMermaid(mermaid) } { wire = seroni.http.send("GET ${seroni.kit.MERMAID} HTTP/1.1\r\nHost: a\r\n\r\n")? } }
+        }
+        let b = seroni.http.read_answer(wire)
+        assert b.status == 200 && b.body == bundle && b.header("cache-control") == "public, max-age=31536000, immutable"
+        for other in ["../go/ui/assets/files/fc-diagram.js", "nowhere.js"] { assert (try seroni.kit.Mermaid.open(other)) is .Err(_) }
     }
 }

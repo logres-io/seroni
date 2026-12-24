@@ -1,0 +1,314 @@
+/// Markdown, code to edit, and diagrams.
+namespace seroni.kit
+
+/// Markdown that may come from anybody: only what is on a list stays. Everything it calls itself begins with
+/// `user-content-`, so it never has the id of something else in the page.
+pub fn Html.markdown(mut h: Html, source: str, class: str = "") {
+    h.raw("<div")
+    h.attr("class", classes("fc-markdown", class))
+    h.raw(">")
+    h.cleaned(md.to_html_with(source, md.Options { flavor: .Gfm, unsafe_html: true, heading_ids: false }))
+    h.raw("</div>")
+}
+
+// The renderer lets the HTML of the source through. Nothing of it is copied: every tag is written anew from the lists below,
+// every other `<` is a text, and what is opened here is closed here, so it cannot close what is around it.
+priv const KEPT: str = " a abbr acronym area article aside b bdi bdo blockquote br caption cite code col colgroup dd del details dfn div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hgroup hr i img input ins li map mark ol p pre q rp rt ruby s samp section small span strike strong sub summary sup table tbody td tfoot th thead time tr tt u ul var wbr "
+priv const VOID: str = " area br col hr img input wbr "
+/// What is in these goes too.
+priv const WITH_CONTENT: str = " script style iframe noembed noframes noscript object "
+// The deepest that a tag is kept: with it a page never gets deeper than a browser goes.
+priv const DEEPEST: u64 = 100
+
+priv fn Html.cleaned(mut h: Html, s: str) {
+    let open: Vec<str> = []
+    let named: Map<str, u64> = Map.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let from = i
+        while i < s.len() && s.byte(i) != '<' && !hidden_tag(s, i) { i += 1 }
+        h.raw(harmless(s[from..i].clone()))
+        if i == s.len() { break }
+        // The renderer writes some tags of the source as `&lt;script>`. In a text it writes `&gt;`.
+        i += if s.byte(i) == '<' { 1u64 } else { 4u64 }
+        if s[i..].starts_with("!--") {
+            i = after(s, "-->", i)
+            continue
+        }
+        let closing = i < s.len() && s.byte(i) == '/'
+        if closing { i += 1 }
+        if i == s.len() || !letter(s.byte(i)) {
+            if closing || (i < s.len() && (s.byte(i) == '!' || s.byte(i) == '?')) { i = after(s, ">", i) } else { h.raw("&lt;") }
+            continue
+        }
+        let (tag, attrs, end) = tag_at(s, i)
+        // It is never closed.
+        if end == s.len() + 1 { break }
+        i = end
+        if closing {
+            let at = open.len()
+            while at > 0 && open[at - 1] != tag { at -= 1 }
+            if at == 0 { continue }
+            while open.len() >= at { h.raw("</${open.pop() ?? ""}>") }
+            continue
+        }
+        if WITH_CONTENT.contains(" $tag ") {
+            i = after_content(s, tag, i)
+            continue
+        }
+        if !KEPT.contains(" $tag ") || open.len() >= DEEPEST || !fits(tag, open) { continue }
+        let kept = kept_attributes(tag, attrs)
+        let has = kept_names(kept)
+        if (tag == "a" || tag == "area" || tag == "img" || tag == "map" || tag == "input") && !needed(tag, has) { continue }
+        h.raw("<$tag")
+        if tag.len() == 2 && tag.byte(0) == 'h' && digit(tag.byte(1)) && !has.contains("id") {
+            let base = heading_name(s, i)
+            let n = named.lookup(base) ?? 0
+            let id = if n == 0 { base.clone() } else { "$base-$n" }
+            // Another heading may be called that already.
+            while n > 0 && named.contains(id) {
+                n += 1
+                id = "$base-$n"
+            }
+            named.insert(base, n + 1)
+            if n > 0 { named.insert(id.clone(), 1u64) }
+            h.raw(" id=\"user-content-$id\"")
+        }
+        for (name, value) in kept { h.raw(if value.is_empty() { " $name" } else { " $name=\"$value\"" }) }
+        h.raw(">")
+        if !VOID.contains(" $tag ") { open.push(tag) }
+    }
+    while !open.is_empty() { h.raw("</${open.pop() ?? ""}>") }
+}
+
+/// One of the tags that the renderer hides, with its `>`.
+priv fn hidden_tag(s: str, i: u64) -> bool {
+    if s.byte(i) != '&' || !s[i..].starts_with("&lt;") { return false }
+    let n = i + 4
+    if n < s.len() && s.byte(n) == '/' { n += 1 }
+    let from = n
+    while n < s.len() && letter(s.byte(n)) { n += 1 }
+    if !" title textarea style xmp iframe noembed noframes script plaintext ".contains(" ${std.text.ascii_lower_str(s[from..n].clone())} ") { return false }
+    while n < s.len() && s.byte(n) != '>' && s.byte(n) != '<' && s.byte(n) != '&' { n += 1 }
+    n < s.len() && s.byte(n) == '>'
+}
+/// Its entities are the renderer's or the source's, and none is ever a tag.
+priv fn harmless(s: str) -> str { std.text.replace(std.text.replace(std.text.replace(s, "<", "&lt;"), ">", "&gt;"), "\"", "&#34;") }
+priv fn after(s: str, what: str, from: u64) -> u64 {
+    let at = s.find_from(what, from) catch { _ => return s.len() }
+    at + what.len()
+}
+priv fn space(b: u8) -> bool { b == ' ' || (b >= 9 && b <= 13) }
+/// Behind the tag that ends it, or the end of all.
+priv fn after_content(s: str, tag: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        if s.byte(i) == '/' && i > 0 && (s.byte(i - 1) == '<' || s.byte(i - 1) == ';') && i + 1 + tag.len() <= s.len() {
+            let same = true
+            for n in 0..tag.len() { if (s.byte(i + 1 + n) | 0x20u8) != tag.byte(n) { same = false } }
+            if same { return after(s, ">", i) }
+        }
+        i += 1
+    }
+    i
+}
+/// The name in small letters, the attributes as they are written, and where it goes on: behind the end when it is not closed.
+priv fn tag_at(s: str, start: u64) -> (str, Vec<(str, str)>, u64) {
+    let i = start
+    while i < s.len() && !space(s.byte(i)) && s.byte(i) != '/' && s.byte(i) != '>' { i += 1 }
+    let tag = std.text.ascii_lower_str(s[start..i].clone())
+    let attrs: Vec<(str, str)> = []
+    while i < s.len() && s.byte(i) != '>' {
+        if space(s.byte(i)) || s.byte(i) == '/' {
+            i += 1
+            continue
+        }
+        let from = i
+        i += 1
+        while i < s.len() && !space(s.byte(i)) && s.byte(i) != '=' && s.byte(i) != '>' && s.byte(i) != '/' { i += 1 }
+        let name = std.text.ascii_lower_str(s[from..i].clone())
+        while i < s.len() && space(s.byte(i)) { i += 1 }
+        let value = ""
+        if i < s.len() && s.byte(i) == '=' {
+            i += 1
+            while i < s.len() && space(s.byte(i)) { i += 1 }
+            if i < s.len() && (s.byte(i) == '"' || s.byte(i) == '\'') {
+                let quote = s.byte(i)
+                let at = i + 1
+                i = at
+                while i < s.len() && s.byte(i) != quote { i += 1 }
+                value = s[at..i].clone()
+                i += 1
+            } else {
+                let at = i
+                while i < s.len() && !space(s.byte(i)) && s.byte(i) != '>' { i += 1 }
+                value = s[at..i].clone()
+            }
+        }
+        if attrs.len() < 50 { attrs.push((name, value)) }
+    }
+    if i >= s.len() { (tag, attrs, s.len() + 1) } else { (tag, attrs, i + 1) }
+}
+/// A browser lets a row, or an item of a list, close the one around the Markdown. So they are only in a table or list of its own.
+priv fn fits(tag: str, open: Vec<str>) -> bool {
+    match tag {
+        "tr" | "td" | "th" | "thead" | "tbody" | "tfoot" | "caption" | "col" | "colgroup" => open.contains("table")
+        "li" => open.contains("ul") || open.contains("ol")
+        "dt" | "dd" => open.contains("dl")
+        _ => true
+    }
+}
+priv fn needed(tag: str, has: Vec<str>) -> bool {
+    match tag { "a" => !has.is_empty(), "img" => has.contains("src"), "input" => has.contains("type"), "map" => has.contains("name"), _ => has.contains("shape") || has.contains("href") }
+}
+priv fn kept_names(all: Vec<(str, str)>) -> Vec<str> { [name.clone() for (name, _) in all] }
+
+/// The attributes that stay, each once, with values that are safe between `"`.
+priv fn kept_attributes(tag: str, attrs: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let seen: Vec<str> = []
+    for (name, written) in attrs {
+        if seen.contains(name) { continue }
+        seen.push(name.clone())
+        let value = harmless(written.trim())
+        let cell = tag == "td" || tag == "th"
+        let table = cell || " table tr thead tbody tfoot col colgroup ".contains(" $tag ")
+        // Written as the style that the other languages write.
+        if cell && (name == "align" || name == "style") {
+            let where = if name == "style" { std.text.replace(std.text.replace(value, " ", ""), "text-align:", "") } else { value }
+            if (where == "left" || where == "center" || where == "right") && !kept_names(out).contains("style") { out.push(("style", "text-align:$where")) }
+            continue
+        }
+        if (tag == "input" && (name == "checked" || name == "disabled")) || (tag == "details" && name == "open") {
+            out.push((name.clone(), ""))
+            continue
+        }
+        if value.is_empty() {
+            // A picture without a meaning says so.
+            if tag == "img" && name == "alt" { out.push(("alt", " ")) }
+            continue
+        }
+        let stays = match name {
+            "id" | "title" => true
+            "lang" => value.len() <= 35 && words(value)
+            "dir" => value == "ltr" || value == "rtl"
+            "href" => (tag == "a" || tag == "area") && safe_address(value)
+            "src" => tag == "img" && safe_address(value)
+            "cite" => (tag == "blockquote" || tag == "q" || tag == "del" || tag == "ins") && safe_address(value)
+            "alt" => tag == "img" || tag == "area"
+            "name" => tag == "map"
+            "usemap" => tag == "img" && value.starts_with("#")
+            "shape" => tag == "area" && words(value)
+            "coords" => tag == "area" && numbers(value)
+            "headers" | "scope" | "abbr" => cell
+            "colspan" | "rowspan" => cell && numbers(value)
+            "span" => (tag == "col" || tag == "colgroup") && numbers(value)
+            "value" => tag == "li" && numbers(value)
+            "width" | "height" => (tag == "img" || tag == "table" || cell || tag == "col") && numbers(value)
+            "align" => (table || tag == "img") && words(value)
+            "valign" => table && words(value)
+            "datetime" => tag == "time" || tag == "del" || tag == "ins"
+            "type" => (tag == "input" && std.text.ascii_lower_str(value) == "checkbox") || ((tag == "ol" || tag == "ul" || tag == "li") && words(value))
+            "class" => tag == "code" && value.starts_with("language-") && value.len() > 9 && words(value)
+            _ => false
+        }
+        if !stays { continue }
+        out.push((name.clone(), match name {
+            "id" | "name" => "user-content-$value"
+            "href" | "usemap" => if value.len() > 1 && value.starts_with("#") { "#user-content-${value[1..]}" } else { value }
+            "headers" => std.text.join(["user-content-$x" for x in value.split(" ") if !x.is_empty()], " ")
+            _ => value
+        }))
+    }
+    // It only shows something.
+    if tag == "input" && !kept_names(out).contains("disabled") { out.push(("disabled", "")) }
+    out
+}
+/// http, https, mailto, or without a scheme. An entity in front of the path could be a colon.
+priv fn safe_address(value: str) -> bool {
+    for i in 0..value.len() { if value.byte(i) < 0x20 { return false } }
+    let low = std.text.ascii_lower_str(value)
+    if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:") { return true }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b == '/' || b == '?' || b == '#' { return true }
+        if b == ':' || b == '&' { return false }
+    }
+    true
+}
+priv fn words(s: str) -> bool {
+    for i in 0..s.len() { if !(letter(s.byte(i)) || digit(s.byte(i)) || s.byte(i) == '-' || s.byte(i) == '_' || s.byte(i) == '+') { return false } }
+    true
+}
+priv fn numbers(s: str) -> bool {
+    for i in 0..s.len() { if !(digit(s.byte(i)) || s.byte(i) == ',' || s.byte(i) == '%') { return false } }
+    digit(s.byte(0))
+}
+/// From the text of a heading: small letters, digits, and `-`.
+priv fn heading_name(s: str, from: u64) -> str {
+    let text = ""
+    let i = from
+    while i < s.len() && i - from < 1000 {
+        let b = s.byte(i)
+        if b == '<' {
+            if i + 1 < s.len() && (s.byte(i + 1) | 0x20u8) == 'h' { break }
+            if s[i..].starts_with("</h") || s[i..].starts_with("</H") { break }
+            i = after(s, ">", i)
+            continue
+        }
+        if b == '&' {
+            i = after(s, ";", i)
+            continue
+        }
+        if letter(b) || digit(b) { text.push(std.text.ascii_lower_str(s[i..i + 1].clone())) } else if space(b) || b == '-' || b == '_' { text.push("-") }
+        i += 1
+    }
+    let name = text.trim_matches("-")
+    if name.is_empty() { "heading" } else { name }
+}
+
+pub struct CodeEditor {
+    pub id: str = "",
+    pub name: str = "",
+    pub value: str = "",
+    /// `json`, `yaml` or nothing.
+    pub language: str = "",
+    pub read_only: bool = false,
+    /// For screen readers.
+    pub label: str = "",
+    pub rows: u64 = 0,
+    pub invalid: bool = false,
+    pub described_by: str = "",
+    pub class: str = "",
+    pub attrs: Vec<(str, str)> = [],
+}
+/// A `textarea` that is an editor once the script is there: the page needs a `Site` with `scripts: [CODE_EDITOR]` and
+/// `inline_styles`. A refresh of the page leaves it as it is.
+pub fn Html.code_editor(mut h: Html, p: CodeEditor) {
+    h.raw("<fc-code-editor")
+    h.attr("class", classes("block", p.class))
+    h.some("language", p.language)
+    h.flag("readonly", p.read_only)
+    // A refresh of the page must not throw away what somebody wrote.
+    h.flag("data-ignore-morph", !p.read_only)
+    h.body()
+    h.textarea_with(Textarea { id: p.id.clone(), name: p.name.clone(), value: p.value.clone(), rows: p.rows, invalid: p.invalid, described_by: p.described_by.clone(), class: "font-mono", attrs: p.attrs.clone() }, p.label, p.read_only)
+    h.raw("</fc-code-editor>")
+}
+
+/// A diagram in Mermaid's language, drawn in the browser: the page needs `WithMermaid`, and a `Site` with `scripts: [DIAGRAM]` and
+/// `inline_styles`. The source is below it, for who has no script.
+pub fn Html.diagram(mut h: Html, label: str, source: str, bundle: str = MERMAID, class: str = "") {
+    h.raw("<fc-diagram")
+    h.attr("class", classes("block", class))
+    h.link("data-bundle", bundle)
+    h.raw("><div class=\"fc-diagram-view overflow-auto rounded-md border border-border bg-card p-4 [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto [&_svg]:max-w-full\" role=\"img\"")
+    h.attr("aria-label", label)
+    h.raw(" hidden data-ignore></div><details class=\"mt-3 text-sm\"")
+    h.stays_open()
+    h.raw("><summary class=\"cursor-pointer text-muted-foreground\">Diagram source</summary><pre class=\"fc-code-block mt-2\" tabindex=\"0\"")
+    h.attr("aria-label", "$label source")
+    h.raw("><code>")
+    h.text(source)
+    h.raw("</code></pre></details></fc-diagram>")
+}

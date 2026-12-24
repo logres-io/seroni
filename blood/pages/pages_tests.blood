@@ -120,3 +120,10 @@ test "an address with a query" {
     assert seroni.pages.address("/a", []) == "/a" && seroni.pages.address("/a", [("q", "")]) == "/a"
     assert seroni.pages.address("/a", [("q", "a&b=c d+é#"), ("none", ""), ("p", "2")]) == "/a?q=a%26b%3Dc%20d%2B%C3%A9%23&p=2"
 }
+
+test "a page with more scripts" {
+    let plain = seroni.pages.Site {}
+    let s = seroni.pages.Site { scripts: ["/fw-ui/a.js?v=1"], inline_styles: true, ..plain.clone() }
+    assert s.problems().is_empty() && s.policy() == std.text.replace(plain.policy(), "style-src 'self'", "style-src 'self' 'unsafe-inline'") && s.policy() != plain.policy()
+    for bad in ["https://x.example/a.js", "//x.example/a.js", "a.js", "/a.js\"", ""] { assert seroni.pages.Site { scripts: [bad.clone()] }.problems().len() == 1 }
+}

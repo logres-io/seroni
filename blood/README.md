@@ -301,11 +301,9 @@ site.answer(call, "Orders", h.finish()?)
 - Classes work only when they are in `kit.css`, which has what the components and the pages of the other languages use. Put
   others in a style sheet of your own.
 
-There are 98 of the 102 kinds of fixture: the shell, buttons, forms with a field for every kind of value, tables, notices, cards,
+All 102 kinds of fixture are there: the shell, buttons, forms with a field for every kind of value, tables, notices, cards,
 steps, dialogs, sheets, drawers, menus, tabs, timelines, charts, a calendar, a tree, a search over all pages and what a list or a
-detail page needs.
-`NOT_YET` in `kit/kit_tests.blood` lists the others: the code editor, diagrams and Markdown.
-`push-listener` is there too, as `site.listener`.
+detail page needs. `push-listener` is `site.listener`.
 
 A question before something is done is a `confirm`, and a button opens it:
 
@@ -334,6 +332,22 @@ h.bars(seroni.kit.Chart { title: "Orders a day", categories: days, series: [sero
 - `long_run` shows how far work is, with a cancel and a result. `push` is a `Listener` whose `refresh` answers with the same
   `long_run`; `live` is a stream in its place, which you write yourself. When the work is over neither is in the page any more.
 - `pick_list` sends every picked value under one name: `form.all(name)`. Check the locked ones again; a browser can send anything.
+
+#### Markdown, code and diagrams
+
+`h.markdown(source)` takes text from anybody. HTML in it is not copied: each tag and attribute is written anew from a list, and what
+the text opens is closed in it, so it cannot get out of its place. Its ids begin with `user-content-`.
+
+The code editor and the diagrams are scripts that write a `<style>`, which the policy of the pages forbids. Without it a diagram
+is black shapes, and the editor has no form. So give the pages that have one, and only those, a `Site` of their own:
+
+```blood
+let editing = seroni.pages.Site { scripts: [seroni.kit.CODE_EDITOR, seroni.kit.DIAGRAM], inline_styles: true, ..site.clone() }
+```
+
+`WithKit` serves both scripts. A diagram also needs Mermaid, which is 5.5 MB and so not in the program: ship
+`go/ui/assets/files/mermaid.min.js` with its `LICENSE-mermaid.md`, and add `WithMermaid(seroni.kit.Mermaid.open(path)?)`. Another
+version of it is refused at the start. Without a script there is a `textarea`, and the diagram's source.
 
 #### Lists
 
@@ -672,7 +686,7 @@ A test provides `seroni.trace.Spans.None`.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- **Of pages, these are not built:** 4 of the kit's 102 components, a theme of the application or of
+- **Of pages, these are not built:** a theme of the application or of
   a client, the redirect of an open page whose session ended, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores:** the routes behind the
