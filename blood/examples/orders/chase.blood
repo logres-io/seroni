@@ -14,7 +14,7 @@ priv struct OrderLate { orderId: str }
 
 priv fn flows() -> Vec<seroni.workflow.Flow> {
     [seroni.workflow.Flow {
-        name: CHASE, description: "Waits for an order's parcel and reports a late one.", initial: "await-parcel", max_active: 10000,
+        name: CHASE, description: "Waits for an order's parcel and reports a late one.", initial: "await-parcel", max_active: 10000, operators_signal: true,
         states: [
             seroni.workflow.State { name: "await-parcel", kind: .Wait, label: "Waiting for the parcel", terminal: true, timeout_to: "report-late" },
             seroni.workflow.State { name: "report-late", label: "Report the late order", terminal: true },

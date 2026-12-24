@@ -387,7 +387,7 @@ try:
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 2: parcel-sent, mail-outcomes" in said), (0, [], True))
     code, said = sync()
     check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "resources"]))
-    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
+    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
     check("so agents can get tokens", "so no agent gets a token" in said, False)
     check("and the address that agents get tokens for", synced[8][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
@@ -525,6 +525,47 @@ try:
     check("and ends the wait", (wake(by_courier)[0], runs(by_courier, "state || ' ' || output")), (200, 'COMPLETED {"status": "SHIPPED"}'))
     check("a second report finds no wait", report(address).status, 404)
     check("no log line has the address", address.split("/")[-1][:40] in open(log.name).read(), False)
+    # Operators see runs, their ledger and, when that is written down, their payloads; and they step in by hand.
+    def operator(*actions, clients=["clt_8:quiet"], **claims): return "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": " ".join("orders:admin:workflows:" + a for a in actions), "clients": clients, **claims})
+    def admin(path="", bearer=operator("view"), body=None):
+        r = raw("GET" if body is None else "POST", "/api/admin/workflows" + path, None if body in (None, "") else json.dumps(body), Authorization=bearer, Content_Type="application/json")
+        return r.status, json.loads(r.text) if r.text else None
+    stuck = json.loads(place("stuck-1").text)["id"]
+    wake(stuck)
+    run = runs(stuck, "r.id")
+    check("the list needs its permission", admin(bearer=other)[0], 403)
+    found = admin(f"?attr=order_id={stuck}")[1]["items"]
+    check("a run by its attribute", [(r["id"], r["state"], r["currentState"], r["attributes"], r["activeWaits"][0]["token"], "input" in r) for r in found], [(run, "WAITING", "await-parcel", {"order_id": stuck}, "parcel:" + stuck, False)])
+    first = admin("?workflow=chase-parcel&limit=2")[1]
+    second = admin(f"?workflow=chase-parcel&limit=2&after={first['nextCursor']}")[1]
+    check("page after page, newest first", (len(first["items"]), first["items"][0]["id"], first["items"][1]["id"] > second["items"][0]["id"]), (2, run, True))
+    check("filters", (admin("?state=FAILED")[1]["items"], admin("?since=2100-01-01T00:00:00Z")[1]["items"], admin("?since=today")[0], admin("?attr=order_id=none")[1]), ([], [], 400, {"items": []}))
+    rows(f"UPDATE fw_workflow_runs SET wake_at = now() - interval '1 hour' WHERE id = '{run}'")
+    check("what is overdue", [r["id"] for r in admin("?overdue=true")[1]["items"]], [run])
+    check("the definitions", [(d["name"], d["initialState"], d["allowManualSignal"]) for d in admin("/definitions")[1]["items"]], [("chase-parcel", "await-parcel", True)])
+    seen = admin("/" + run)[1]
+    check("a run in detail", (seen["run"]["id"], [(t["stateName"], t["outcome"]) for t in seen["transitions"]], "    class await-parcel current\n" in seen["mermaid"]), (run, [("await-parcel", "WAIT")], True))
+    abroad = operator("view", "cancel", clients=["clt_9:busy"])
+    check("another client's operator finds nothing", (admin("/" + run, abroad)[0], admin("/" + run + "/cancel", abroad, {"reason": "x"})[0], admin(f"?attr=order_id={stuck}", abroad)[1]), (404, 404, {"items": []}))
+    check("the platform's own operator does", admin("/" + run, operator("view", clients=["clt_9:busy"], tier="ANCHOR"))[0], 200)
+    def audits(operation): return rows(f"SELECT payload FROM outbox_messages WHERE type = 'AUDIT_LOG' AND payload LIKE '%{operation}%{run}%' OR type = 'AUDIT_LOG' AND payload LIKE '%{run}%{operation}%'").splitlines()
+    check("no payload without its own permission", (admin(f"/{run}/payload")[0], audits("InspectWorkflowPayload")), (403, []))
+    check("whoever reads it is written down", (admin(f"/{run}/payload", operator("inspect-payload"))[1]["input"], len(audits("InspectWorkflowPayload"))), ({"orderId": stuck}, 1))
+    check("only a failed run is retried", admin(f"/{run}/retry", operator("retry"), {"reason": "x"})[1]["error"], "WORKFLOW_NOT_FAILED")
+    before = int(runs(stuck, "dispatch_seq"))
+    check("a wake-up by hand", (admin(f"/{run}/wake", operator("retry"), "")[0], int(runs(stuck, "dispatch_seq")) - before), (200, 1))
+    hand = operator("signal")
+    foreign = json.loads(place("stuck-2").text)["id"]
+    wake(foreign)
+    check("another run's token is not this run's", (admin(f"/{run}/signal", hand, {"token": "parcel:" + foreign, "payload": {"status": "SHIPPED"}, "reason": "x"})[1]["error"], runs(foreign, "state")), ("WORKFLOW_WAIT_NOT_FOUND", "WAITING"))
+    check("a signal needs a reason", admin(f"/{run}/signal", hand, {"token": "parcel:" + stuck})[0], 400)
+    check("an answer by hand", (admin(f"/{run}/signal", hand, {"token": "parcel:" + stuck, "payload": {"status": "SHIPPED"}, "reason": "the courier called"})[0], wake(stuck)[0], runs(stuck, "state || ' ' || output"), "the courier called" in audits("OperatorSignalWorkflow")[0]), (200, 200, 'COMPLETED {"status": "SHIPPED"}', True))
+    ended = runs(foreign, "r.id")
+    check("a cancel", (admin(f"/{ended}/cancel", operator("cancel"), {"reason": "wrong order"})[1]["cancelRequested"], wake(foreign)[0], runs(foreign, "state || ' ' || cancel_reason")), (True, 200, "CANCELLED wrong order"))
+    rows(f"UPDATE fw_workflow_runs SET state = 'FAILED', error_code = 'X', finished_at = now(), output = NULL WHERE id = '{run}'")
+    back = admin(f"/{run}/retry", operator("retry"), {"reason": "fixed"})[1]
+    check("a retry", (back["state"], "errorCode" in back, "finishedAt" in back, [t["outcome"] for t in admin("/" + run)[1]["transitions"]][-1]), ("RUNNING", False, False, "OPERATOR_RETRY"))
+    check("and it waits again", (wake(stuck)[0], runs(stuck, "state")), (200, "WAITING"))
     trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
     joined = raw("POST", "/orders", json.dumps({"customer": "Traced", "quantity": 1}), Authorization=other, Content_Type="application/json", traceparent=f"00-{trace}-{span}-01", tracestate="vendor=a")
     _, same, step, flags = joined.headers["traceparent"].split("-")

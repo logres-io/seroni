@@ -20,7 +20,7 @@ writes, because the port is not released.
 | `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account; topics and tickets for push |
 | `logres-settings` (`seroni.logres.settings`) | the `push.*` and `workflow.*` settings |
 | `workflow` (`seroni.workflow`) | durable workflows in PostgreSQL: the states, their diagram, the engine, the repair |
-| `logres-workflows` (`seroni.logres.workflows`) | the routes of the platform's wake-ups and of signed webhook links, and the repair beside the server |
+| `logres-workflows` (`seroni.logres.workflows`) | the routes of the platform's wake-ups and of signed webhook links, the operators' API, and the repair beside the server |
 | `mcp` (`seroni.mcp`) | chosen routes as tools for AI agents, over the Model Context Protocol |
 | `objectstore` (`seroni.objectstore`) | named values by key: in memory, in a folder, and the links with which a browser reads or writes one |
 | `objectstore-s3` (`seroni.objectstore.s3`) | the same store in Amazon S3, on [blood-aws](https://github.com/adonm/blood-aws) (Apache-2.0) |
@@ -282,6 +282,12 @@ signal's payload: treat it as input from outside. Whoever has the address can us
 use it for the approval of a person; that is a route with a permission. `workflow.webhook-public-base-url` and
 `workflow.webhook-signing-key` are needed outside `local` and `test`. The example's `courierLink` shows it.
 
+`WithAdmin` adds the operators' API of the other languages, `/api/admin/workflows`: list and read runs with their ledger and
+diagram, read their payloads, retry, cancel, wake, and answer a wait whose `Flow` has `operators_signal`. Put
+`admin_routes(application)` into the OpenAPI document as well, and give the permissions of `ADMIN_ACTIONS` to a role; the
+example has `support`. A platform operator sees every client. Each act writes an audit row except a wake, and so does
+reading a payload: when that row cannot be written, the payload is not shown.
+
 ## Mail
 
 A plan may carry mails: `Plan.new(event).mail(seroni.mail.Message { kind: CONFIRMATION, to: [..], subject: .., text: .. })`.
@@ -433,7 +439,7 @@ A test provides `seroni.trace.Spans.None`.
   `std.tasks.scope_cancelled()`.
 - **Old partitions of the workflows are not dropped.** `prepare` and the repair make those of this week and the next four.
   Detach and drop old ones yourself, once no run in them is active.
-- **Of workflows, these are not built:** the admin pages and the progress display.
+- **Of workflows, these are not built:** the admin pages, which the operators' API is there for, and the progress display.
   Pages can listen to `seroni.workflow.topic_pattern`, which gets a push at every change.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
 - **A push holds 16384 bytes of data at most.** `push.max-data-bytes` is ignored, with a warning.

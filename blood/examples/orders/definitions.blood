@@ -6,6 +6,7 @@ priv fn definitions() -> seroni.logres.Definitions {
         roles: [
             role("clerk", "Clerk", "Places and cancels orders"),
             role("viewer", "Viewer", "Reads orders"),
+            role("support", "Support", "Follows and repairs the workflows of orders"),
             role("agent", "AI agent", "Reads and places orders over MCP"),
         ],
         event_types: [

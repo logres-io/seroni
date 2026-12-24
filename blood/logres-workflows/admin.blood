@@ -1,0 +1,331 @@
+/// The operators' API for workflows, under `/api/admin/workflows` (workflows contract, section 10).
+namespace seroni.logres.workflows
+
+@derive(std.Json, seroni.http.Described)
+pub struct StageView { key: str, label: str }
+@derive(std.Json, seroni.http.Described)
+pub struct AdminWait {
+    pub token: str,
+    @std.Json(omit_empty: true) pub stateName: Option<str>,
+    pub waiting: bool,
+    @std.Json(omit_empty: true) pub timeoutAt: Option<str>,
+    @std.Json(omit_empty: true) pub assigneeRole: Option<str>,
+    @std.Json(omit_empty: true) pub assigneePrincipal: Option<str>,
+    @std.Json(omit_empty: true) pub label: Option<str>,
+    pub createdAt: str,
+}
+/// A run without its payloads.
+@derive(std.Json, seroni.http.Described)
+pub struct AdminRun {
+    pub id: str, pub clientId: str, pub workflow: str, pub version: i32, pub state: str, pub currentState: str,
+    @std.Json(omit_empty: true) pub stage: Option<str>,
+    @std.Json(omit_empty: true) pub stages: Option<Vec<StageView>>,
+    @std.Json(omit_empty: true) pub startedBy: Option<str>,
+    pub correlationId: str, pub transitions: i32, pub stateAttempts: i32,
+    @std.Json(omit_empty: true) pub wakeAt: Option<str>,
+    pub createdAt: str,
+    @std.Json(omit_empty: true) pub startedAt: Option<str>,
+    pub updatedAt: str,
+    @std.Json(omit_empty: true) pub finishedAt: Option<str>,
+    @std.Json(omit_empty: true) pub deadlineAt: Option<str>,
+    pub cancelRequested: bool,
+    @std.Json(omit_empty: true) pub cancelReason: Option<str>,
+    pub purgeWhenFinished: bool, pub purged: bool,
+    @std.Json(omit_empty: true) pub errorCode: Option<str>,
+    @std.Json(omit_empty: true) pub errorStep: Option<str>,
+    @std.Json(omit_empty: true) pub errorMessage: Option<str>,
+    @std.Json(omit_empty: true) pub attributes: Option<Map<str, str>>,
+    @std.Json(omit_empty: true) pub activeWaits: Option<Vec<AdminWait>>,
+    /// What a page listens to.
+    pub topic: str,
+}
+@derive(std.Json, seroni.http.Described)
+pub struct AdminTransition {
+    pub seq: i32, pub stateName: str, pub stateKind: str, pub outcome: str,
+    @std.Json(omit_empty: true) pub nextState: Option<str>,
+    @std.Json(omit_empty: true) pub signalToken: Option<str>,
+    pub attempts: i32,
+    @std.Json(omit_empty: true) pub errorCode: Option<str>,
+    @std.Json(omit_empty: true) pub errorMessage: Option<str>,
+    @std.Json(omit_empty: true) pub actorId: Option<str>,
+    pub startedAt: str, pub finishedAt: str, pub durationMs: i64,
+}
+@derive(std.Json, seroni.http.Described)
+pub struct AdminRuns { pub items: Vec<AdminRun>, @std.Json(omit_empty: true) pub nextCursor: Option<str> }
+@derive(std.Json, seroni.http.Described)
+pub struct AdminRunDetail { pub run: AdminRun, pub transitions: Vec<AdminTransition>, @std.Json(omit_empty: true) pub mermaid: Option<str> }
+/// What a run was given, keeps and gave. Whoever reads it is written down.
+@derive(std.Json, seroni.http.Described)
+pub struct AdminPayload {
+    pub runId: str, pub purged: bool,
+    @std.Json(omit_empty: true) pub input: Option<AnyJson>,
+    @std.Json(omit_empty: true) pub data: Option<AnyJson>,
+    @std.Json(omit_empty: true) pub pinnedFlags: Option<AnyJson>,
+    @std.Json(omit_empty: true) pub output: Option<AnyJson>,
+}
+@derive(std.Json, seroni.http.Described)
+priv struct AdminDefinition {
+    name: str, @std.Json(omit_empty: true) description: Option<str>, version: i32, initialState: str, states: Vec<str>,
+    @std.Json(omit_empty: true) stages: Option<Vec<StageView>>, purgeWhenFinished: bool, allowManualSignal: bool, mermaid: str,
+}
+@derive(std.Json, seroni.http.Described)
+priv struct AdminDefinitions { items: Vec<AdminDefinition> }
+@derive(std.Json, seroni.http.Described)
+priv struct AdminReason { @seroni.http.Described(max_length: 500) reason: str = "" }
+@derive(std.Json, seroni.http.Described)
+priv struct AdminSignal {
+    @seroni.http.Described(not_blank: true, max_length: 255) token: str = "",
+    payload: Option<AnyJson> = .None,
+    @seroni.http.Described(not_blank: true, max_length: 500) reason: str = "",
+}
+
+/// Any JSON.
+pub struct AnyJson { pub value: std.json.Value }
+impl seroni.http.Described for AnyJson { fn describe(_probe: Option<Self>, mut _out: seroni.http.Shapes) -> seroni.http.Schema { seroni.http.Schema {} } }
+impl std.Json for AnyJson {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.value, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> AnyJson fails { std.json.Bad } { AnyJson { value: std.Json.from_json(bytes, mut at)? } }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> AnyJson fails { std.json.Bad } { AnyJson { value: std.Json.from_json_at(bytes, mut at, depth)? } }
+    fn absent() -> AnyJson fails { std.json.Bad } { AnyJson { value: .Null } }
+}
+
+/// `{application}:admin:workflows:{action}`, for the roles that you sync.
+pub fn admin_permission(application: str, action: str) -> str { "$application:admin:workflows:$action" }
+/// See runs; read their payloads; retry and wake; cancel; answer a wait.
+pub const ADMIN_ACTIONS: [str; 5] = ["view", "inspect-payload", "retry", "cancel", "signal"]
+
+priv fn may(application: str, action: str) -> seroni.http.Access { .Permission(admin_permission(application, action)) }
+
+/// The routes, for the OpenAPI document as well.
+pub fn admin_routes(application: str) -> Vec<seroni.http.Route> {
+    let all = seroni.http.group("/api/admin/workflows", may(application, "view")).tag("admin")
+    let one = all.group("/{id}").error(404, "WORKFLOW_NOT_FOUND", "workflow run not found")
+    [
+        all.get("listAdminWorkflows", "").describe("List workflow runs, newest first")
+            .query(seroni.http.text("workflow").optional()).query(seroni.http.text("state").optional()).query(seroni.http.text("attr").optional())
+            .query(seroni.http.text("overdue").optional()).query(seroni.http.text("since").optional()).query(seroni.http.text("clientId").optional())
+            .query(seroni.http.text("after").optional()).query(seroni.http.int32("limit").or("25"))
+            .answers(200, seroni.http.model<AdminRuns>()),
+        all.get("listAdminWorkflowDefinitions", "/definitions").describe("List the workflows of this service").answers(200, seroni.http.model<AdminDefinitions>()),
+        one.get("getAdminWorkflow", "").describe("Read a run, its ledger and its diagram").answers(200, seroni.http.model<AdminRunDetail>()),
+        one.route("getAdminWorkflowPayload", .Get, "/payload", may(application, "inspect-payload")).describe("Read a run's payloads; this is recorded").answers(200, seroni.http.model<AdminPayload>()),
+        one.post("retryAdminWorkflow", "/retry", may(application, "retry")).describe("Let a failed run go on").takes(seroni.http.model<AdminReason>()).answers(200, seroni.http.model<AdminRun>())
+            .error(409, "WORKFLOW_BUSY", "workflow run is advancing").error(422, "WORKFLOW_NOT_FAILED", "only failed non-purged runs can be retried"),
+        one.post("cancelAdminWorkflow", "/cancel", may(application, "cancel")).describe("Cancel a run").takes(seroni.http.model<AdminReason>()).answers(200, seroni.http.model<AdminRun>()),
+        one.post("wakeAdminWorkflow", "/wake", may(application, "retry")).describe("Wake a stranded run").answers(200, seroni.http.model<AdminRun>()),
+        one.post("signalAdminWorkflow", "/signal", may(application, "signal")).describe("Answer a wait by hand").takes(seroni.http.model<AdminSignal>()).answers(200, seroni.http.model<AdminRun>())
+            .error(422, "WORKFLOW_SIGNAL_NOT_ALLOWED", "manual signal not enabled for this workflow"),
+    ]
+}
+
+/// Adds the operators' routes. A platform operator sees the runs of every client, anyone else those of their own.
+pub layer WithAdmin(w: seroni.workflow.Workflows, pool: sql.pg.Pool): seroni.http.Api needs {
+    seroni.http.Api, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = own_routes()
+        for r in admin_routes(w.application) { all.push(r.clone()) }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if ![r.id.clone() for r in admin_routes(w.application)].contains(call.route) { return own_handle(call)? }
+        administer(w, pool, call)?
+    }
+}
+
+priv fn administer(w: seroni.workflow.Workflows, pool: sql.pg.Pool, call: seroni.http.Call) -> http.Response needs {
+    seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error, seroni.http.Refused } {
+    let cx = call.caller()?
+    let any = cx.tier == .Some("ANCHOR")
+    if call.route == "listAdminWorkflows" { return http.Response.json(200, admin_list(w, pool, cx, any, filter_of(call)?)?) }
+    if call.route == "listAdminWorkflowDefinitions" { return http.Response.json(200, AdminDefinitions { items: [definition(f) for f in w.flows] }) }
+    let run = call.param("id")?
+    match call.route {
+        "getAdminWorkflow" => http.Response.json(200, admin_run(w, pool, cx, any, run)?)
+        "getAdminWorkflowPayload" => {
+            // Written down first: what cannot be recorded is not shown.
+            seroni.workflow.operate(w, pool, cx, run, any, .Reveal)?
+            http.Response.json(200, admin_payload(pool, cx, any, run)?).with_header("Cache-Control", "no-store")
+        }
+        _ => {
+            let act: seroni.workflow.Act = match call.route {
+                "retryAdminWorkflow" => { let b: AdminReason = call.json()?; .Retry { reason: b.reason.clone() } }
+                "cancelAdminWorkflow" => { let b: AdminReason = call.json()?; .Cancel { reason: b.reason.clone() } }
+                "wakeAdminWorkflow" => .Wake
+                _ => {
+                    let b: AdminSignal = call.json()?
+                    .Signal { token: b.token.clone(), reason: b.reason.clone(), payload: match b.payload { .Some(p) => std.json.encode(p), .None => "{}" } }
+                }
+            }
+            seroni.workflow.operate(w, pool, cx, run, any, act)?
+            http.Response.json(200, admin_run(w, pool, cx, any, run)?.run)
+        }
+    }
+}
+
+priv fn stages_of(f: seroni.workflow.Flow) -> Option<Vec<StageView>> {
+    if f.stages.is_empty() { .None } else { .Some([StageView { key: s.key.clone(), label: s.label.clone() } for s in f.stages]) }
+}
+priv fn definition(f: seroni.workflow.Flow) -> AdminDefinition {
+    AdminDefinition {
+        name: f.name.clone(), description: filled(f.description), version: f.version.to_i32(), initialState: f.initial.clone(), states: [s.name.clone() for s in f.states],
+        stages: stages_of(f), purgeWhenFinished: f.purge, allowManualSignal: f.operators_signal, mermaid: f.mermaid(),
+    }
+}
+priv fn filled(s: str) -> Option<str> { if s.is_empty() { .None } else { .Some(s.clone()) } }
+
+/// Which runs to list. An empty text is no condition.
+pub struct RunFilter {
+    pub client: str = "", pub flow: str = "", pub state: str = "", pub attribute: str = "", pub value: str = "",
+    pub overdue: bool = false, pub since: str = "", pub after: str = "", pub limit: i64 = 25,
+}
+priv fn given(call: seroni.http.Call, name: str) -> str { (call.query(name) ?? "").trim() }
+priv fn filter_of(call: seroni.http.Call) -> RunFilter fails { seroni.http.Refused } {
+    let attr = given(call, "attr")
+    let eq = attr.find("=") ?? attr.len()
+    let since = given(call, "since")
+    if !since.is_empty() && (try std.time.parse_rfc3339(since)) is .Err(_) { fail seroni.http.invalid("since", "INVALID", "must be an RFC 3339 time") }
+    RunFilter {
+        client: given(call, "clientId"), flow: given(call, "workflow"), state: given(call, "state"), attribute: attr[0..eq].trim(), value: if eq < attr.len() { attr[eq + 1..].trim() } else { "" },
+        overdue: given(call, "overdue") == "1" || std.text.ascii_lower_str(given(call, "overdue")) == "true", since, after: given(call, "after"), limit: call.query_int("limit") ?? 25,
+    }
+}
+
+priv const COLUMNS: str = r"r.id, r.client_id, r.workflow, r.version, r.state, r.current_state, NULLIF(r.stage, ''), r.started_by, r.correlation_id, r.transitions, r.state_attempts,
+    (extract(epoch FROM r.wake_at) * 1000000)::bigint, (extract(epoch FROM r.created_at) * 1000000)::bigint, (extract(epoch FROM r.started_at) * 1000000)::bigint,
+    (extract(epoch FROM r.updated_at) * 1000000)::bigint, (extract(epoch FROM r.finished_at) * 1000000)::bigint, (extract(epoch FROM r.deadline_at) * 1000000)::bigint,
+    r.cancel_requested_at IS NOT NULL, NULLIF(r.cancel_reason, ''), r.purge_when_finished, r.purged_at IS NOT NULL,
+    NULLIF(r.error_code, ''), NULLIF(r.error_step, ''), NULLIF(r.error_message, '')"
+priv const RUN_WAITS: str = r"SELECT run_id, token, NULLIF(state_name, ''), waiting, (extract(epoch FROM timeout_at) * 1000000)::bigint, NULLIF(assignee_role, ''),
+    NULLIF(assignee_principal, ''), NULLIF(label, ''), (extract(epoch FROM created_at) * 1000000)::bigint
+    FROM fw_workflow_waits WHERE run_id = ANY(string_to_array($1, ',')) ORDER BY created_at, token"
+priv const RUN_ATTRIBUTES: str = r"SELECT run_id, name, value FROM fw_workflow_attributes WHERE run_id = ANY(string_to_array($1, ',')) ORDER BY name"
+priv const RUN_LEDGER: str = r"SELECT seq, state_name, state_kind, outcome, NULLIF(next_state, ''), NULLIF(signal_token, ''), attempts, NULLIF(error_code, ''), NULLIF(error_message, ''),
+    NULLIF(actor_id, ''), (extract(epoch FROM started_at) * 1000000)::bigint, (extract(epoch FROM finished_at) * 1000000)::bigint, duration_ms
+    FROM fw_workflow_transitions WHERE run_id = $1 ORDER BY seq"
+priv const RUN_PAYLOAD: str = r"SELECT purged_at IS NOT NULL, input, data, pinned_flags, output FROM fw_workflow_runs WHERE id = $1 AND ($2 OR client_id = $3)"
+
+/// Conditions and their values, in step.
+priv struct Conditions { text: str = "", values: Vec<str> = [] }
+priv fn Conditions.add(mut c: Conditions, before: str, value: str, after: str = "") {
+    c.values.push(value.clone())
+    c.text.push("${if c.text.is_empty() { " WHERE " } else { " AND " }}$before$$${c.values.len()}$after")
+}
+
+priv fn moment_at(r: seroni.data.Row, column: u64) -> Option<str> fails { seroni.data.BadColumn } {
+    let text = match r.opt_text(column)? { .Some(t) => t, .None => return .None }
+    let us = std.num.parse_i64(text) ?? fail seroni.data.BadColumn { column, wanted: "a moment" }
+    .Some(seroni.instant_text(std.time.Timestamp { ns: us * 1000 }))
+}
+priv fn asked(mut db: pg.Conn, cx: seroni.Context, s: seroni.data.Statement) -> Vec<seroni.data.Row>
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
+    seroni.data.query_in(mut db, cx, s) catch { e => fail seroni.internal("WORKFLOW", "$e") }
+}
+
+/// The runs of the caller's client, or with `any` those of every client, newest first.
+pub fn admin_list(w: seroni.workflow.Workflows, pool: sql.pg.Pool, cx: seroni.Context, any: bool, f: RunFilter) -> AdminRuns
+    needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let limit = std.num.min(if f.limit < 1 { 25 } else { f.limit }, 200)
+    let c = Conditions {}
+    if !any { c.add("r.client_id = ", cx.client) } else if !f.client.is_empty() { c.add("r.client_id = ", f.client) }
+    if !f.flow.is_empty() { c.add("r.workflow = ", f.flow) }
+    if !f.state.is_empty() { c.add("r.state = ", f.state) }
+    if f.overdue {
+        c.add("r.state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED') AND LEAST(r.wake_at, r.deadline_at) < ", seroni.instant_text(std.sys.Clock.wall()), "::timestamptz")
+    }
+    if !f.since.is_empty() { c.add("r.created_at >= ", f.since, "::timestamptz") }
+    if !f.after.is_empty() { c.add("r.id < ", f.after) }
+    if !f.attribute.is_empty() {
+        c.add("EXISTS (SELECT 1 FROM fw_workflow_attributes a WHERE a.run_id = r.id AND a.client_id = r.client_id AND a.name = ", f.attribute, if f.value.is_empty() { ")" } else { "" })
+        if !f.value.is_empty() { c.add("a.value = ", f.value, ")") }
+    }
+    let s = seroni.data.Statement.new("SELECT $COLUMNS FROM fw_workflow_runs r${c.text} ORDER BY r.id DESC LIMIT ${limit + 1}")
+    for v in c.values { s = s.bind(v) }
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+    defer seroni.data.give(pool, move lease)
+    let items = runs_of(w, mut lease.conn, cx, s)?
+    let next: Option<str> = .None
+    if items.len() > limit.to_u64() {
+        let _ = try items.pop()
+        next = .Some(items[items.len() - 1].id.clone())
+    }
+    AdminRuns { items, nextCursor: next }
+}
+
+/// Runs with their attributes and waits, in three statements however many they are.
+priv fn runs_of(w: seroni.workflow.Workflows, mut db: pg.Conn, cx: seroni.Context, s: seroni.data.Statement) -> Vec<AdminRun>
+    needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let out: Vec<AdminRun> = []
+    for r in asked(mut db, cx, s)? { out.push(run_view(w, r) catch { e => fail seroni.data.bad_column(e) }) }
+    if out.is_empty() { return out }
+    let ids = std.text.join([r.id.clone() for r in out], ",")
+    let named = asked(mut db, cx, seroni.data.Statement.new(RUN_ATTRIBUTES).bind(ids))?
+    let waits = asked(mut db, cx, seroni.data.Statement.new(RUN_WAITS).bind(ids))?
+    for i in 0..out.len() {
+        try {
+            let attributes: Map<str, str> = Map.new()
+            for a in named { if a.text(0)? == out[i].id { attributes.insert(a.text(1)?, a.text(2)?) } }
+            if attributes.len() > 0 { out[i].attributes = .Some(attributes) }
+            let own: Vec<AdminWait> = []
+            for x in waits {
+                if x.text(0)? != out[i].id { continue }
+                own.push(AdminWait {
+                    token: x.text(1)?, stateName: x.opt_text(2)?, waiting: x.bool(3)?, timeoutAt: moment_at(x, 4)?, assigneeRole: x.opt_text(5)?, assigneePrincipal: x.opt_text(6)?,
+                    label: x.opt_text(7)?, createdAt: moment_at(x, 8)? ?? "",
+                })
+            }
+            if !own.is_empty() { out[i].activeWaits = .Some(own) }
+        } catch { e => fail seroni.data.bad_column(e) }
+    }
+    out
+}
+
+priv fn run_view(w: seroni.workflow.Workflows, r: seroni.data.Row) -> AdminRun fails { seroni.data.BadColumn } {
+    let id = r.text(0)?
+    AdminRun {
+        id: id.clone(), clientId: r.text(1)?, workflow: r.text(2)?, version: r.i64(3)?.to_i32(), state: r.text(4)?, currentState: r.text(5)?, stage: r.opt_text(6)?,
+        stages: match w.flow(r.text(2)?) { .Some(f) => stages_of(f), .None => .None },
+        startedBy: r.opt_text(7)?, correlationId: r.text(8)?, transitions: r.i64(9)?.to_i32(), stateAttempts: r.i64(10)?.to_i32(),
+        wakeAt: moment_at(r, 11)?, createdAt: moment_at(r, 12)? ?? "", startedAt: moment_at(r, 13)?, updatedAt: moment_at(r, 14)? ?? "", finishedAt: moment_at(r, 15)?, deadlineAt: moment_at(r, 16)?,
+        cancelRequested: r.bool(17)?, cancelReason: r.opt_text(18)?, purgeWhenFinished: r.bool(19)?, purged: r.bool(20)?,
+        errorCode: r.opt_text(21)?, errorStep: r.opt_text(22)?, errorMessage: r.opt_text(23)?, attributes: .None, activeWaits: .None,
+        topic: "${w.application}:workflow:$id",
+    }
+}
+
+/// One run with its ledger and its diagram.
+pub fn admin_run(w: seroni.workflow.Workflows, pool: sql.pg.Pool, cx: seroni.Context, any: bool, run: str) -> AdminRunDetail
+    needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+    defer seroni.data.give(pool, move lease)
+    let s = seroni.data.Statement.new("SELECT $COLUMNS FROM fw_workflow_runs r WHERE r.id = $$1 AND ($$2 OR r.client_id = $$3)").bind(run).bind(any).bind(cx.client)
+    let found = runs_of(w, mut lease.conn, cx, s)?
+    if found.is_empty() { fail seroni.not_found(seroni.workflow.RUN_NOT_FOUND, "Workflow run not found.") }
+    let r = found[0].clone()
+    let transitions: Vec<AdminTransition> = []
+    for t in asked(mut lease.conn, cx, seroni.data.Statement.new(RUN_LEDGER).bind(run))? {
+        transitions.push(try {
+            AdminTransition {
+                seq: t.i64(0)?.to_i32(), stateName: t.text(1)?, stateKind: t.text(2)?, outcome: t.text(3)?, nextState: t.opt_text(4)?, signalToken: t.opt_text(5)?, attempts: t.i64(6)?.to_i32(),
+                errorCode: t.opt_text(7)?, errorMessage: t.opt_text(8)?, actorId: t.opt_text(9)?, startedAt: moment_at(t, 10)? ?? "", finishedAt: moment_at(t, 11)? ?? "", durationMs: t.i64(12)?,
+            }
+        } catch { e => fail seroni.data.bad_column(e) })
+    }
+    let mermaid: Option<str> = match w.flow(r.workflow) { .Some(f) => .Some(f.mermaid_of(r.state, r.currentState, [t.stateName.clone() for t in transitions])), .None => .None }
+    AdminRunDetail { run: r, transitions, mermaid }
+}
+
+priv fn admin_payload(pool: sql.pg.Pool, cx: seroni.Context, any: bool, run: str) -> AdminPayload
+    needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+    defer seroni.data.give(pool, move lease)
+    let found = asked(mut lease.conn, cx, seroni.data.Statement.new(RUN_PAYLOAD).bind(run).bind(any).bind(cx.client))?
+    if found.is_empty() { fail seroni.not_found(seroni.workflow.RUN_NOT_FOUND, "Workflow run not found.") }
+    let r = found[0]
+    try { AdminPayload { runId: run.clone(), purged: r.bool(0)?, input: json_at(r, 1)?, data: json_at(r, 2)?, pinnedFlags: json_at(r, 3)?, output: json_at(r, 4)? } } catch { e => fail seroni.data.bad_column(e) }
+}
+priv fn json_at(r: seroni.data.Row, column: u64) -> Option<AnyJson> fails { seroni.data.BadColumn } {
+    let text = match r.opt_text(column)? { .Some(t) => t, .None => return .None }
+    .Some(AnyJson { value: std.json.decode<std.json.Value>(text) catch { _ => fail seroni.data.BadColumn { column, wanted: "JSON" } } })
+}

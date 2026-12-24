@@ -57,6 +57,8 @@ pub struct Flow {
     pub timeout_ms: i64 = 0,
     /// Forget the input, the data, the output and the signals when a run ends.
     pub purge: bool = false,
+    /// An operator may answer its waits by hand.
+    pub operators_signal: bool = false,
     pub stages: Vec<Stage> = [],
 }
 

@@ -1,0 +1,121 @@
+/// What an operator may do to a run by hand (workflows contract, section 10). Each is one transaction with its own
+/// audit row. `any_client` is for operators of the platform; everyone else reaches the runs of their own client.
+/// The caller checks the permission.
+namespace seroni.workflow
+
+pub const RUN_NOT_FOUND: str = "WORKFLOW_NOT_FOUND"
+priv const OWNER_OF: str = r"SELECT client_id FROM fw_workflow_runs WHERE id = $1"
+priv const OWNS_TOKEN: str = r"SELECT 1 FROM fw_workflow_waits WHERE client_id = $1 AND token = $2 AND run_id = $3"
+
+/// The context for a run: the operator, in the run's client.
+priv fn beside(mut tx: pg.Conn, cx: seroni.Context, run: str, any_client: bool) -> (seroni.Context, Run)
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
+    let own = cx.clone()
+    if any_client {
+        let found = rows(mut tx, cx, sql(OWNER_OF).bind(run))?
+        if !found.is_empty() { own.client = found[0].text(0) catch { e => fail seroni.data.bad_column(e) } }
+    }
+    match read_run(mut tx, own, run, own.client)? {
+        .Some(r) => (own.clone(), r.clone())
+        .None => fail seroni.not_found(RUN_NOT_FOUND, "Workflow run not found.")
+    }
+}
+
+priv fn audit(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, run: str, operation: str, data: Option<str>)
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.Ids, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
+    let named = cx.clone()
+    named.application = .Some(w.application.clone())
+    let entry = seroni.data.AuditEntry { entity_type: "WorkflowRun", entity_id: run.clone(), operation: operation.clone(), source: w.application.clone(), data: data.clone() }
+    seroni.data.write_audit(mut tx, named, entry, now()) catch { e => fail broken(e) }
+}
+@derive(std.Json)
+priv struct Why { reason: str }
+@derive(std.Json)
+priv struct SentWhy { token: str, reason: str }
+priv fn why(reason: str) -> Option<str> { if reason.is_empty() { .None } else { .Some(std.json.encode(Why { reason: reason.clone() })) } }
+
+pub enum Act {
+    /// A failed run goes on at the state it failed in, with all its attempts.
+    Retry { reason: str },
+    /// The run ends as soon as its state allows.
+    Cancel { reason: str },
+    /// Another wake-up for a run whose own was lost. An ended run stays as it is.
+    Wake,
+    /// Answers a wait of this run by hand, when its workflow allows that. `payload` must be JSON.
+    Signal { token: str, payload: str, reason: str },
+    /// Notes that somebody read the run's payloads. Do it before they are shown.
+    Reveal,
+}
+
+pub fn operate(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, run: str, any_client: bool, act: Act)
+    needs { seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.trace.Spans } fails { seroni.Error } {
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("WORKFLOW", "$e") }
+    defer seroni.data.give(pool, move lease)
+    let _ = seroni.data.command_in(mut lease.conn, cx, "BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail broken(e) }
+    let open = true
+    defer { if open { let _ = try seroni.data.command_in(mut lease.conn, cx, "ROLLBACK") } }
+    // The engine writes back all of a run it has locked, so only a retry, which does the same, needs the lock.
+    if act is .Retry { .. } && !locked(mut lease.conn, cx, run)? { fail seroni.conflict("WORKFLOW_BUSY", "This workflow run is currently advancing; try again.") }
+    let (own, r) = beside(mut lease.conn, cx, run, any_client)?
+    match act {
+        .Retry { reason } => {
+            retry(w, mut lease.conn, own, r, reason)?
+            audit(w, mut lease.conn, own, run, "OperatorRetryWorkflow", why(reason))?
+        }
+        .Cancel { reason } => if !is_ended(r.state) {
+            stop(w, mut lease.conn, own, Cancel { run: run.clone(), reason: reason.clone() })?
+            audit(w, mut lease.conn, own, run, "OperatorCancelWorkflow", why(reason))?
+        }
+        .Wake => {
+            let at = now()
+            let changed = rows(mut lease.conn, own, sql(WAKE_NOW).bind(run).bind(own.client).bind(seroni.instant_text(at)))?
+            woken(w, mut lease.conn, own, run, changed, at)?
+        }
+        .Signal { token, payload, reason } => {
+            let allowed = match w.flow(r.flow) { .Some(f) => f.operators_signal, .None => false }
+            if !allowed { fail seroni.business_rule("WORKFLOW_SIGNAL_NOT_ALLOWED", "Manual operator signalling is not enabled for this workflow kind.") }
+            // A token finds its run by itself, and that one may be of a workflow that does not allow this.
+            if rows(mut lease.conn, own, sql(OWNS_TOKEN).bind(own.client).bind(token).bind(run))?.is_empty() { fail seroni.not_found(WAIT_NOT_FOUND, "No active wait matches this token.") }
+            signal(w, mut lease.conn, own, Resume { token: token.clone(), payload: payload.clone(), required: true })?
+            audit(w, mut lease.conn, own, run, "OperatorSignalWorkflow", .Some(std.json.encode(SentWhy { token: token.clone(), reason: reason.clone() })))?
+        }
+        .Reveal => audit(w, mut lease.conn, own, run, "InspectWorkflowPayload", .None)?
+    }
+    commit(mut lease.conn, cx)?
+    open = false
+}
+
+priv fn retry(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, failed: Run, reason: str)
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.trace.Spans } fails { seroni.Error } {
+    if failed.state != "FAILED" { fail seroni.business_rule("WORKFLOW_NOT_FAILED", "Only a failed workflow run can be retried.") }
+    if failed.purged is .Some(_) { fail seroni.business_rule("WORKFLOW_PURGED", "A purged workflow run cannot be retried.") }
+    let run = failed.clone()
+    let at = now()
+    note(mut run, mut tx, cx, Line {
+        state: run.current.clone(), kind: "SYSTEM", outcome: "OPERATOR_RETRY", started: at, finished: at, next: .Some(run.current.clone()), message: some_text(reason), actor: cx.principal.clone(),
+    })?
+    run.state = "RUNNING"
+    run.attempts = 0
+    run.wake = .None
+    run.finished = .None
+    run.code = .None
+    run.step = .None
+    run.message = .None
+    save(mut run, mut tx, cx, 1, at)?
+    send(mut tx, cx, [wake_job(w, run.flow, run.id, run.seq, .None)], at)?
+}
+
+/// The diagram of one run: where it was, is and failed. `visited` are the states of its ledger.
+pub fn Flow.mermaid_of(f: Flow, state: str, current: str, visited: Vec<str>) -> str {
+    let out = f.mermaid()
+    out.push("    classDef visited fill:#dcfce7,stroke:#16a34a,color:#14532d\n")
+    out.push("    classDef current fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a\n")
+    out.push("    classDef failed fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#7f1d1d\n")
+    for s in f.states {
+        let here = s.name == current
+        if here && state == "FAILED" { out.push("    class ${s.name} failed\n") }
+        else if here && !is_ended(state) { out.push("    class ${s.name} current\n") }
+        else if visited.contains(s.name) || (here && state == "COMPLETED") { out.push("    class ${s.name} visited\n") }
+    }
+    out
+}
