@@ -33,6 +33,15 @@ pub struct DispatchJob {
     pub descriptor: Option<str> = .None,
     pub connection_id: Option<str> = .None,
     pub idempotency_key: Option<str> = .None,
+    /// The platform does not deliver it before this: a durable timer. It does not go with a `message_group`
+    /// that other jobs must pass, since those wait behind it.
+    pub scheduled_for: Option<std.time.Timestamp> = .None,
+    /// The platform drops it when it was not delivered by then.
+    pub expires_at: Option<std.time.Timestamp> = .None,
+    /// The dispatch pool by its code, when `dispatch_pool_id` is not set.
+    pub dispatch_pool_code: Option<str> = .None,
+    /// The connection by its code, when `connection_id` is not set.
+    pub connection_code: Option<str> = .None,
 }
 
 /// A job for `target_url` with `payload` as JSON. `code` is `{application}:{rest}`.
@@ -68,6 +77,15 @@ pub fn DispatchJob.problem(j: DispatchJob) -> Option<str> {
         return .Some("idempotencyKey must not be blank and at most 100 bytes (UTF-8)")
     }
     if j.connection_id is .Some(c) && !is_platform_id(c) { return .Some("connectionId must match [0-9A-Za-z_-]{1,17}") }
+    if j.dispatch_pool_code is .Some(c) {
+        if j.dispatch_pool_id is .Some(_) { return .Some("dispatchPoolId and dispatchPoolCode cannot both be set") }
+        if c.trim().is_empty() || c.char_count() > 100 { return .Some("dispatchPoolCode must be 1 to 100 characters") }
+    }
+    if j.connection_code is .Some(c) {
+        if j.connection_id is .Some(_) { return .Some("connectionId and connectionCode cannot both be set") }
+        if c.trim().is_empty() || c.char_count() > 100 { return .Some("connectionCode must be 1 to 100 characters") }
+    }
+    if j.scheduled_for is .Some(from) && j.expires_at is .Some(to) && to.ns <= from.ns { return .Some("expiresAt must be after scheduledFor") }
     .None
 }
 

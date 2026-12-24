@@ -19,6 +19,8 @@ pub struct Plan {
     pub jobs: Vec<DispatchJob> = [],
     pub pushes: Vec<Push> = [],
     pub mails: Vec<seroni.mail.Message> = [],
+    /// Done after the writes, in this order.
+    pub steps: Vec<ModuleStep> = [],
 }
 
 /// Starts a plan. Its first event is the use case's result.
@@ -55,6 +57,11 @@ pub fn Plan.mail(move p: Plan, move m: seroni.mail.Message) -> Plan {
     p.mails.push(move m)
     p
 }
+/// A step of another package, such as a workflow that starts. It is no event either.
+pub fn Plan.step(move p: Plan, move s: ModuleStep) -> Plan {
+    p.steps.push(move s)
+    p
+}
 /// Everything of `other` after everything of `p`, for one transaction.
 pub fn Plan.merge(move p: Plan, move other: Plan) -> Plan {
     p.writes.append_move(move other.writes)
@@ -62,6 +69,7 @@ pub fn Plan.merge(move p: Plan, move other: Plan) -> Plan {
     p.jobs.append_move(move other.jobs)
     p.pushes.append_move(move other.pushes)
     p.mails.append_move(move other.mails)
+    p.steps.append_move(move other.steps)
     p
 }
 

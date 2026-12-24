@@ -7,7 +7,7 @@ priv const PARCEL_SENT: str = "warehouse:shipping:parcel:sent"
 priv struct ParcelSent { orderId: str, carrier: str = "" }
 
 pub layer Parcels(pool: sql.pg.Pool): seroni.logres.Handlers needs {
-    seroni.Ids, seroni.data.Phases, seroni.mail.Mailer, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn patterns() -> Vec<str> { [PARCEL_SENT] }
 

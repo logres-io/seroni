@@ -106,6 +106,10 @@ pub fn job_payload(cx: seroni.Context, j: DispatchJob, id: str) -> str {
         optional(mut o, "descriptor", j.descriptor)
         optional(mut o, "connectionId", j.connection_id)
         optional(mut o, "idempotencyKey", j.idempotency_key)
+        if j.scheduled_for is .Some(t) { o.field_str("scheduledFor", seroni.instant_text(t)) }
+        if j.expires_at is .Some(t) { o.field_str("expiresAt", seroni.instant_text(t)) }
+        optional(mut o, "dispatchPoolCode", j.dispatch_pool_code)
+        optional(mut o, "connectionCode", j.connection_code)
     })
     w.finish()
 }

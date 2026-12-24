@@ -38,6 +38,10 @@ priv fn items(json: str, key: str) -> Vec<str> fails { std.json.Bad, std.Malform
     out
 }
 
+priv fn moment_of(c: std.json.Cursor, key: str) -> Option<std.time.Timestamp> {
+    match text_of(c, key) { .Some(t) => .Some(std.time.parse_rfc3339(t) catch { _ => return .None }), .None => .None }
+}
+
 priv fn job_of(json: str) -> seroni.data.DispatchJob {
     let c = std.json.Cursor.new(json)
     let code = text_of(c, "code") ?? ""
@@ -65,6 +69,8 @@ priv fn job_of(json: str) -> seroni.data.DispatchJob {
     j.descriptor = text_of(c, "descriptor")
     j.connection_id = text_of(c, "connectionId")
     j.idempotency_key = text_of(c, "idempotencyKey")
+    j.scheduled_for = moment_of(c, "scheduledFor")
+    j.expires_at = moment_of(c, "expiresAt")
     if raw_of(c, "metadata") is .Some(text) {
         for p in std.json.decode<Vec<Vec<str>>>(text) ?? [] { j.metadata.push(seroni.data.Pair { key: p[0].clone(), value: p[1].clone() }) }
     }
@@ -146,6 +152,7 @@ test "conformance outbox: every row, byte for byte" {
         let _ = seroni.data.migrate(mut db, seroni.data.outbox_migrations())?
         let count: u64 = 0
         let cases = items(doc, "cases")?
+        for x in items(std.sys.Fs.read_text("../conformance/outbox/outbox-timers.json")?, "cases")? { cases.push(x.clone()) }
         for x in items(pushes, "cases")? { cases.push(x.clone()) }
         for case in cases {
             let c = std.json.Cursor.new(case)
@@ -181,7 +188,7 @@ test "conformance outbox: every row, byte for byte" {
                 FROM outbox_messages ORDER BY ctid"#)?
             assert got == want
         }
-        assert count == 6
+        assert count == 8
     }
 }
 
@@ -189,11 +196,21 @@ test "conformance outbox: jobs the platform would refuse" {
     provide { std.sys.Host } {
         let doc = std.sys.Fs.read_text("../conformance/outbox/outbox.json")?
         let count: u64 = 0
-        for job in items(doc, "invalidDispatchJobs")? {
+        let jobs = items(doc, "invalidDispatchJobs")?
+        for x in items(std.sys.Fs.read_text("../conformance/outbox/outbox-timers.json")?, "invalidDispatchJobs")? { jobs.push(x.clone()) }
+        for job in jobs {
             count += 1
             assert job_of(job).problem() == text_of(std.json.Cursor.new(job), "error")
         }
-        assert count == 21
+        assert count == 23
+        let j = seroni.data.DispatchJob.new("shop:x", "https://a.example.com", 1i64)
+        j.dispatch_pool_code = .Some("slow")
+        j.connection_code = .Some("own")
+        assert j.problem() == .None
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        assert seroni.data.job_payload(cx, j, "1").ends_with(",\"dispatchPoolCode\":\"slow\",\"connectionCode\":\"own\"}")
+        j.dispatch_pool_id = .Some("p")
+        assert j.problem() == .Some("dispatchPoolId and dispatchPoolCode cannot both be set")
     }
 }
 

@@ -150,6 +150,11 @@ API.
 `push.ticket.key` is `{kid}:{base64url of a 32-byte Ed25519 seed}`. To change it, put the new key first and the old one after a
 comma, and run `sync`.
 
+## Dispatch jobs
+
+A plan may carry dispatch jobs: `.dispatch(DispatchJob.new(code, target, payload))`. `scheduled_for` delays one,
+`expires_at` lets it lapse, and a pool or a connection is named by its id or by its code, not by both.
+
 ## Mail
 
 A plan may carry mails: `Plan.new(event).mail(seroni.mail.Message { kind: CONFIRMATION, to: [..], subject: .., text: .. })`.
@@ -264,4 +269,4 @@ a row's trace on yet, so a delivery begins a new one until it does; until then t
   `MAIL_IN_JOINED_RUN`, and `send_mail` in a transaction with `MAIL_IN_TRANSACTION`: the runner cannot see that commit. The
   other languages wait for it. With `platform` both work.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- Not built: metrics of the database pool and of Redis, pages that listen to pushes (`<fc-push>`), push at start-up `sync`, the outcomes of mails (delivered, bounced), workflows, spans and their export, warnings about legacy setting names, dispatch job timers, pools and connection codes.
+- Not built: metrics of the database pool and of Redis, pages that listen to pushes (`<fc-push>`), push at start-up `sync`, the outcomes of mails (delivered, bounced), workflows, spans and their export, warnings about legacy setting names.

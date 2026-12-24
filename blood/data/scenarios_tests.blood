@@ -254,7 +254,7 @@ priv fn run_one(mut db: pg.Conn, mut others: pg.Conn, s: Scenario) -> str
     if s.join is .Some(join) {
         if !join.autoCommit { let _ = db.simple_query("BEGIN")? }
         if join.callerInsert { let _ = db.simple_query("INSERT INTO thing VALUES ('mine', 'acme', 1, 'callers', 'C-1')")? }
-        let got = provide { Recorded(log.share()), seroni.mail.Mailer.None, seroni.metrics.Metrics.None } { try seroni.data.run_joined<Option<Thing>, Change>(mut db, cx, change, policy) }
+        let got = provide { seroni.data.Modules.None, Recorded(log.share()), seroni.mail.Mailer.None, seroni.metrics.Metrics.None } { try seroni.data.run_joined<Option<Thing>, Change>(mut db, cx, change, policy) }
         if s.expect.throws is .Some(_) { return if got is .Err(_) { "" } else { "a joined run needs a transaction" } }
         why = problem(s.expect, got)
         if join.followUp is .Some(next) {
@@ -262,7 +262,7 @@ priv fn run_one(mut db: pg.Conn, mut others: pg.Conn, s: Scenario) -> str
             shape.execute = next.op.clone()
             let _ = others.simple_query("DELETE FROM fault")?
             let after = Change { ask: next.clone(), shape, connected: true }
-            let second = provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None, seroni.metrics.Metrics.None } { try seroni.data.run_joined<Option<Thing>, Change>(mut db, cx, after, policy) }
+            let second = provide { seroni.data.Phases.Unwatched, seroni.data.Modules.None, seroni.mail.Mailer.None, seroni.metrics.Metrics.None } { try seroni.data.run_joined<Option<Thing>, Change>(mut db, cx, after, policy) }
             if second is .Err(e) { why.push(" follow-up failed: $e") }
         }
         let seen = seroni.data.testdb.lines(mut others, THINGS)?
@@ -272,10 +272,10 @@ priv fn run_one(mut db: pg.Conn, mut others: pg.Conn, s: Scenario) -> str
         let gone = seroni.data.testdb.open("t_scenarios")?
         defer pg.Conn.close(move gone)
         let _ = seroni.data.testdb.lines(mut others, "SELECT pg_terminate_backend(${gone.backend_pid()})::text")?
-        let got = provide { Recorded(log.share()), seroni.mail.Mailer.None, seroni.metrics.Metrics.None } { try seroni.data.run<Option<Thing>, Change>(mut gone, cx, change, policy) }
+        let got = provide { seroni.data.Modules.None, Recorded(log.share()), seroni.mail.Mailer.None, seroni.metrics.Metrics.None } { try seroni.data.run<Option<Thing>, Change>(mut gone, cx, change, policy) }
         why = problem(s.expect, got)
     } else {
-        let got = provide { Recorded(log.share()), seroni.mail.Mailer.None, seroni.metrics.Metrics.None } { try seroni.data.run<Option<Thing>, Change>(mut db, cx, change, policy) }
+        let got = provide { seroni.data.Modules.None, Recorded(log.share()), seroni.mail.Mailer.None, seroni.metrics.Metrics.None } { try seroni.data.run<Option<Thing>, Change>(mut db, cx, change, policy) }
         why = problem(s.expect, got)
         if !(db.tx_status() is .Idle) { why.push(" the connection was left in a transaction") }
     }
