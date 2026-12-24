@@ -16,6 +16,7 @@ Copy the orders example (`blood/examples/orders`): it has one of each thing belo
 | Routes and their handler | `api.blood` |
 | Handling an event of the platform | `parcels.blood` |
 | A scheduled job | `summary.blood` |
+| A workflow: states, a wait, a timeout | `chase.blood` |
 | A mail with a change | `order.blood` (`confirmation`) |
 | Roles, event types, mail types, subscriptions, jobs, push topics sent by `sync` | `definitions.blood` |
 | Settings, start-up, metrics, which layers go where | `main.blood` |
@@ -44,7 +45,7 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
   a browser's session, because any site can send a form.
 - `.once()` makes a write safe to repeat with an `Idempotency-Key`; `.rate(..)` limits it. With several
   replicas provide `seroni.redis.Limits`, else each counts for itself.
-- A bearer token names permissions only when its caller asked for them (`scope=*` for all, once Logres has it; a
+- A bearer token names permissions only when its caller asked for them (`scope=*` for all, from Logres v0.57.0; a
   large set can pass a proxy's header limit). For other callers, map roles with
   `seroni.auth.Permissions.ByRole`, which adds to what a token names.
 - For a route that only field workers use, call `seroni.auth.field_worker(call)?`. Before something that cannot be
@@ -56,6 +57,24 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
 - `fail seroni.logres.reject(..)` when it can never succeed. Any other failure is tried again.
 - Nothing can stop a handler from outside. Set a `statement_timeout`, and let a long job ask
   `std.tasks.scope_cancelled()` now and then.
+
+## Workflows
+
+Use one for work that waits for people, for other services or for days. For one step after an event, a receiver is enough.
+
+- Start, signal and cancel with `.step(..)` on a use case's plan, never beside it. Make the id with
+  `seroni.workflow.new_run()` before the use case.
+- `.claim(token)` at the start when the signal can come early. A token is unique among the client's runs: put the
+  record's id in it.
+- Every state needs its targets in `to`, `timeout_to` or `error_to`, or `terminal: true`. Going elsewhere fails the run.
+- `decide` and `signalled` get the transaction: use it for every write, run use cases with `seroni.data.run_joined`, and
+  never commit it or hide a failed statement.
+- `call` may run twice, at the same time too. Send `s.key()` with every call, and ask `std.tasks.scope_cancelled()`.
+- `wait` is asked again at every visit: its tokens must follow from the run's data.
+- Use `s.now`, not the clock. Keep personal data out of attributes, error codes and messages: people see them.
+- `fail seroni.workflow.failed(..)` tries again, `fatal(..)` does not.
+- A run in flight continues with new code after a deploy. Keep the states it may be in, and what their data decodes into.
+- Test the rules as pure functions, and the graph with `flow.problems() == []`.
 
 ## Push
 

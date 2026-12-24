@@ -5,7 +5,7 @@ priv fn someone() -> seroni.Context { seroni.Context { client: "acme", correlati
 priv fn an_order(status: str) -> orders.Order { orders.Order { id: "ord_1", version: 3, customer: "Ada", quantity: 2, status: status.clone() } }
 
 test "placing writes the order for the caller's client and says so" {
-    let cmd = orders.PlaceOrder { id: "ord_1", customer: "Ada", quantity: 2 }
+    let cmd = orders.PlaceOrder { id: "ord_1", run: "wfr_0000000000001", customer: "Ada", quantity: 2 }
     seroni.data.Command.validate(cmd)?
     seroni.data.Command.authorize(cmd, someone())?
     let .Commit(plan) = seroni.data.UseCase.execute(cmd, someone(), ())? else { assert false; return }
@@ -37,6 +37,6 @@ test "only a service ships an order, and not a cancelled one" {
 test "nobody without the permission places an order" {
     let cx = someone()
     cx.permissions = ["orders:order:read"]
-    let refused = try seroni.data.Command.authorize(orders.PlaceOrder { id: "ord_1", customer: "Ada", quantity: 2 }, cx)
+    let refused = try seroni.data.Command.authorize(orders.PlaceOrder { id: "ord_1", run: "wfr_0000000000001", customer: "Ada", quantity: 2 }, cx)
     assert refused is .Err(_)
 }

@@ -156,7 +156,7 @@ def check(what, got, want):
 
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
-       "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "LOGRES_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec",
+       "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "LOGRES_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP,
        "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics"}
 log = open(os.path.join(work.name, "log"), "w+")
 service = subprocess.Popen([BINARY], env=env, cwd=work.name, stdout=log, stderr=log)
@@ -318,7 +318,7 @@ try:
     twist["live"] = True
     check("a live one can, and a supervisor in the worker's place", cancel(worker(act={"sub": "fwu_boss", "typ": "field_worker", "name": "Bo"})).status, 200)
     def sync(*more, **changed):
-        r = subprocess.run([BINARY, "sync", *more], env={**env, "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP, **changed}, cwd=work.name, capture_output=True, text=True, timeout=30)
+        r = subprocess.run([BINARY, "sync", *more], env={**env, **changed}, cwd=work.name, capture_output=True, text=True, timeout=30)
         return r.returncode, r.stderr
     def rows(what): return subprocess.run(["psql", DATABASE, "-qtAc", what], capture_output=True, text=True, check=True).stdout.strip()
     pushed = json.loads(rows(f"SELECT payload FROM outbox_messages WHERE type = 'PUSH' AND message_group = 'orders:order:{placed}'"))
@@ -375,17 +375,40 @@ try:
     code, said = sync("--dry-run")
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 1: parcel-sent" in said), (0, [], True))
     code, said = sync()
-    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "scheduled-jobs", "push"]))
-    check("and says what came of the rules", "PUSH sent=1 created=7" in said, True)
-    check("with the topic rules and the public key only", (synced[6][1]["rules"], synced[6][1]["keys"]["keys"][0]["kid"], "d" in synced[6][1]["keys"]["keys"][0]), ([{"pattern": "orders:order:{id}", "requires": ["orders:order:read"], "public": False}], "k9", False))
-    check("with this service as the target", (synced[4][1]["subscriptions"][0]["target"], synced[5][1]["jobs"][0]["targetUrl"]), (APP + "/fc/dispatch", APP + "/fc/scheduled-jobs"))
+    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push"]))
+    check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
+    check("and says what came of the rules", "PUSH sent=2 created=7" in said, True)
+    check("with the topic rules and the public key only", (synced[7][1]["rules"], synced[7][1]["keys"]["keys"][0]["kid"], "d" in synced[7][1]["keys"]["keys"][0]), ([{"pattern": p, "requires": ["orders:order:read"], "public": False} for p in ("orders:order:{id}", "orders:workflow:{run}")], "k9", False))
+    check("with this service as the target", (synced[4][1]["subscriptions"][0]["target"], synced[6][1]["jobs"][0]["targetUrl"]), (APP + "/fc/dispatch", APP + "/fc/scheduled-jobs"))
     check("the mail types with them", synced[2][1]["mailTypes"], [{"code": "orders:sales:order:confirmation", "name": "Order confirmation", "description": "Says that an order was placed.", "repeatWindowSeconds": 600}])
     synced.clear()
     twist["deny"] = "event-types"
     code, said = sync()
-    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 7, True))
+    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 8, True))
     check("a service cannot hold the streams itself", (lambda r: (r[0], "push gateway" in r[1]))(sync(PUSH_DRIVER="postgres")), (1, True))
     check("a path without an address is refused", sync(LOGRES_SUBSCRIPTION_TARGET_BASE_URL="")[0], 1)
+    chased, unsent = [json.loads(place(k).text)["id"] for k in ("w-1", "w-2")]
+    def runs(order, what): return rows(f"SELECT {what} FROM fw_workflow_runs r JOIN fw_workflow_attributes a ON a.run_id = r.id WHERE a.name = 'order_id' AND a.value = '{order}'")
+    def wake(order, secret="whsec", path="/fc/dispatch/workflows"):
+        """Delivers the order's newest wake-up as the platform does."""
+        job, sent = rows(f"SELECT id || '|' || payload FROM outbox_messages WHERE type = 'DISPATCH_JOB' AND payload LIKE '%{runs(order, 'r.id')}%' ORDER BY id DESC LIMIT 1").split("|", 1)
+        sent = json.loads(sent)
+        body = json.dumps({"id": job, "type": sent["code"], "attemptNumber": 1, "clientId": "clt_8", "clientCode": "quiet", "data": json.loads(sent["payload"])})
+        at = str(int(time.time()))
+        r = raw("POST", path, body, X_Dispatch_Job_Id=job, X_Event_Type=sent["code"], X_Logres_Client="clt_8:quiet", X_Logres_Timestamp=at,
+                X_Logres_Signature=hmac.new(secret.encode(), (at + body).encode(), "sha256").hexdigest())
+        return r.status, r.text, sent
+    check("a new order starts its workflow", runs(chased, "state || ' ' || current_state || ' ' || started_by"), "QUEUED await-parcel prn_ada")
+    check("whose wake-ups have an address of their own", wake(chased, secret="guess")[2]["targetUrl"], APP + "/fc/dispatch/workflows")
+    check("a forged wake-up moves nothing", (wake(chased, secret="guess")[0], runs(chased, "state")), (401, "QUEUED"))
+    check("a signed one does", (wake(chased)[:2], runs(chased, "state")), ((200, '{"ack":true}'), "WAITING"))
+    check("a wait of two days is scheduled", (wake(chased)[:2], "scheduledFor" in wake(chased)[2], runs(chased, "state")), ((200, '{"ack":true}'), True, "WAITING"))
+    deliver("dj_w1", chased)
+    check("the parcel's news is a signal in the use case's transaction", (wake(chased)[0], runs(chased, "state || ' ' || output")), (200, 'COMPLETED {"status": "SHIPPED"}'))
+    wake(unsent)
+    rows(f"UPDATE fw_workflow_runs SET wake_at = now() - interval '1 second' WHERE id = '{runs(unsent, 'r.id')}'")
+    check("an order that waits too long is reported", (wake(unsent)[0], runs(unsent, "state || ' ' || output"), rows(f"SELECT count(*) FROM outbox_messages WHERE type = 'EVENT' AND payload LIKE '%order:late%{unsent}%'")), (200, 'COMPLETED {"status": "LATE"}', "1"))
+    check("the log says how a run ended, and nothing of its data", (f"{runs(unsent, 'r.id')} chase-parcel ended: COMPLETED" in open(log.name).read(), unsent in open(log.name).read()), (True, False))
     trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
     joined = raw("POST", "/orders", json.dumps({"customer": "Traced", "quantity": 1}), Authorization=other, Content_Type="application/json", traceparent=f"00-{trace}-{span}-01", tracestate="vendor=a")
     _, same, step, flags = joined.headers["traceparent"].split("-")

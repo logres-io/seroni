@@ -1,0 +1,30 @@
+/// The settings of the workflows.
+namespace seroni.logres.settings
+
+pub fn workflows() -> Vec<seroni.config.Declared> {
+    let all = [
+        seroni.config.duration("workflow.delivery-budget", "How long one delivery goes on from state to state before it hands over.").or(.Duration(10000000000)),
+        seroni.config.duration("workflow.max-sleep-hop", "The longest a wake-up is scheduled ahead; a longer sleep takes several.").or(.Duration(604800000000000)),
+        seroni.config.int("workflow.max-payload-bytes", "The most bytes of JSON of an input, the data, an output and a signal.").or(.Int(65536)),
+        seroni.config.duration("workflow.progress-interval", "The shortest time between two pushes for one run that only goes from state to state.").or(.Duration(1000000000)),
+        seroni.config.text("workflow.dispatch-pool-id", "The platform's dispatch pool for the wake-ups, by its id."),
+        seroni.config.text("workflow.dispatch-pool-code", "The same by its code; not both."),
+        seroni.config.duration("workflow.repair-interval", "How often runs are looked for whose wake-up was lost; 0s is never.").or(.Duration(300000000000)),
+        seroni.config.duration("workflow.repair-grace", "How late a wake-up must be before the repair does its work.").or(.Duration(120000000000)),
+    ]
+    [seroni.config.Declared { module: "workflow", setting: s.clone() } for s in all]
+}
+
+/// The workflows with these settings, and how often to repair. `Workflows.problems` says what is wrong with them.
+pub fn workflows_of(values: seroni.config.Values, application: str, target_url: str, flows: Vec<seroni.workflow.Flow>)
+    -> (seroni.workflow.Workflows, seroni.logres.workflows.Repairs) fails { seroni.config.Unset } {
+    let w = seroni.workflow.Workflows {
+        application: application.clone(), target_url: target_url.clone(), flows: flows.clone(),
+        budget_ms: values.duration("workflow.delivery-budget")? / 1000000, max_hop_ms: values.duration("workflow.max-sleep-hop")? / 1000000,
+        max_payload_bytes: values.int("workflow.max-payload-bytes")?, progress_ms: values.duration("workflow.progress-interval")? / 1000000,
+        repair_grace_ms: values.duration("workflow.repair-grace")? / 1000000,
+    }
+    if (try values.text("workflow.dispatch-pool-id")) is .Ok(id) { w.pool_id = .Some(id.clone()) }
+    if (try values.text("workflow.dispatch-pool-code")) is .Ok(code) { w.pool_code = .Some(code.clone()) }
+    (w, seroni.logres.workflows.Repairs { every_ms: values.duration("workflow.repair-interval")? / 1000000 })
+}

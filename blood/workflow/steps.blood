@@ -1,0 +1,174 @@
+/// Starting, signalling and cancelling runs as part of a use case, in its transaction (workflows contract, section 6).
+namespace seroni.workflow
+
+/// A new run's id. Make it before the use case, so that a retry cannot start a second run.
+pub fn new_run() -> str needs { seroni.Ids } { seroni.new_id("wfr") }
+
+/// A run to start: `seroni.workflow.start("approval", cmd.run, input, data)`, then `.step()` into the plan.
+@derive(Eq, Show, std.Json)
+pub struct Start {
+    pub flow: str,
+    pub run: str,
+    pub input: str,
+    pub data: str,
+    /// At most one run of the workflow is active for the client and this key.
+    pub unique: str = "",
+    /// Do nothing when there is one, instead of refusing. Then no run has the id of this start.
+    pub skip: bool = false,
+    pub claims: Vec<str> = [],
+    pub names: Vec<str> = [],
+    pub values: Vec<str> = [],
+    /// Instead of the workflow's own `timeout_ms`; 0 is without limit.
+    pub timeout_ms: Option<i64> = .None,
+}
+pub fn start<I: std.Json, D: std.Json>(flow: str, run: str, input: I, data: D) -> Start {
+    Start { flow: flow.clone(), run: run.clone(), input: std.json.encode(input), data: std.json.encode(data) }
+}
+/// Refuse with `WORKFLOW_ALREADY_ACTIVE` when a run with this key is active.
+pub fn Start.once_for(move s: Start, key: str) -> Start { s.unique = key.clone(); s }
+pub fn Start.or_skip(move s: Start) -> Start { s.skip = true; s }
+/// The run owns this token from the start, so that a signal that comes before its wait is kept for it.
+pub fn Start.claim(move s: Start, token: str) -> Start { s.claims.push(token.clone()); s }
+/// Something to find the run by. Short, and nothing secret.
+pub fn Start.attribute(move s: Start, name: str, value: str) -> Start { s.names.push(name.clone()); s.values.push(value.clone()); s }
+pub fn Start.within(move s: Start, ms: i64) -> Start { s.timeout_ms = .Some(ms); s }
+pub fn Start.step(s: Start) -> seroni.data.ModuleStep { seroni.data.ModuleStep { module: "workflow", action: "start", data: std.json.encode(s) } }
+
+@derive(Eq, Show, std.Json)
+priv struct Resume { token: str, payload: str, required: bool }
+/// Sends a signal to the run that owns `token`. Nothing happens when none does.
+pub fn resume<T: std.Json>(token: str, payload: T) -> seroni.data.ModuleStep { resume_step(token, std.json.encode(payload), false) }
+/// The same, but refuses with `WORKFLOW_WAIT_NOT_FOUND` when no run owns it.
+pub fn resume_required<T: std.Json>(token: str, payload: T) -> seroni.data.ModuleStep { resume_step(token, std.json.encode(payload), true) }
+priv fn resume_step(token: str, payload: str, required: bool) -> seroni.data.ModuleStep {
+    seroni.data.ModuleStep { module: "workflow", action: "resume", data: std.json.encode(Resume { token: token.clone(), payload: payload.clone(), required }) }
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Cancel { run: str, reason: str }
+/// Ends a run as soon as its state allows. Nothing happens when it has ended.
+pub fn cancel(run: str, reason: str) -> seroni.data.ModuleStep {
+    seroni.data.ModuleStep { module: "workflow", action: "cancel", data: std.json.encode(Cancel { run: run.clone(), reason: reason.trim() }) }
+}
+
+/// Does the workflow steps of plans. Provide it where the use cases run.
+pub layer Steps(w: Workflows): seroni.data.Modules needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids } {
+    fn apply(mut tx: pg.Conn, cx: seroni.Context, step: seroni.data.ModuleStep) fails { seroni.Error } {
+        let malformed = seroni.internal("NO_MODULE", "the step ${step.module} ${step.action} is none of the workflows'")
+        if step.module != "workflow" { fail malformed.clone() }
+        if step.action == "start" { return begin(w, mut tx, cx, std.json.decode<Start>(step.data) catch { _ => fail malformed.clone() })? }
+        if step.action == "resume" { return signal(w, mut tx, cx, std.json.decode<Resume>(step.data) catch { _ => fail malformed.clone() })? }
+        if step.action == "cancel" { return stop(w, mut tx, cx, std.json.decode<Cancel>(step.data) catch { _ => fail malformed.clone() })? }
+        fail malformed.clone()
+    }
+}
+
+priv fn misuse(why: str) -> seroni.Error { seroni.internal("WORKFLOW", why) }
+priv fn is_token(t: str) -> bool { !t.trim().is_empty() && t.char_count() <= 255 }
+priv fn is_attribute(name: str, value: str) -> bool {
+    if name.is_empty() || name.len() > 63 || name.byte(0) < 'a' || name.byte(0) > 'z' || value.len() > 255 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-') { return false }
+    }
+    true
+}
+priv fn parent(cx: seroni.Context) -> Option<str> { match cx.trace { .Some(t) => .Some(t.parent()), .None => .None } }
+
+priv const LOCK_FLOW: str = r"SELECT pg_advisory_xact_lock(hashtext('fw_workflow_kind'), hashtext($1::text || ':' || $2::text))"
+priv const ADD_KEY: str = r"INSERT INTO fw_workflow_unique_keys (client_id, workflow, unique_key, run_id, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING"
+priv const KEY_OWNER: str = r"SELECT run_id FROM fw_workflow_unique_keys WHERE client_id = $1 AND workflow = $2 AND unique_key = $3"
+priv const COUNT_ACTIVE: str = r"SELECT count(*) FROM fw_workflow_runs WHERE client_id = $1 AND workflow = $2 AND state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')"
+priv const ADD_RUN: str = r"INSERT INTO fw_workflow_runs (
+        id, client_id, workflow, version, state, current_state, stage, started_by, correlation_id, start_traceparent,
+        created_at, updated_at, deadline_at, purge_when_finished, input, data
+    ) VALUES ($1, $2, $3, $4, 'QUEUED', $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, $14)"
+priv const ADD_CLAIM: str = r"INSERT INTO fw_workflow_waits (client_id, token, run_id, waiting, created_at) VALUES ($1, $2, $3, FALSE, $4) ON CONFLICT DO NOTHING"
+priv const SET_ATTRIBUTE: str = r"INSERT INTO fw_workflow_attributes (run_id, name, client_id, value, updated_at) VALUES ($1, $2, $3, $4, $5)
+    ON CONFLICT (run_id, name) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"
+
+priv fn begin(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, s: Start) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids } fails { seroni.Error } {
+    let f = match w.flow(s.flow) { .Some(f) => f, .None => fail misuse("there is no workflow ${s.flow}") }
+    if !s.run.starts_with("wfr_") || !seroni.tsid.is_canonical(s.run[4..]) { fail misuse("the id of a run comes from seroni.workflow.new_run: ${s.run}") }
+    if s.unique.char_count() > 255 { fail misuse("the unique key of a workflow is at most 255 characters") }
+    for t in s.claims { if !is_token(t) { fail misuse("a claimed token is 1 to 255 characters") } }
+    for i in 0..s.names.len() { if !is_attribute(s.names[i], s.values[i]) { fail misuse("the attribute ${s.names[i]} must match [a-z][a-z0-9_.-]{0,62} and have at most 255 bytes") } }
+    let limit = s.timeout_ms ?? f.timeout_ms
+    if limit < 0 || limit > YEAR_MS { fail misuse("the time limit of a run is 0 to 365 days") }
+    let most = w.max_payload_bytes.to_u64()
+    if s.input.len() > most { fail seroni.validation(PAYLOAD_TOO_LARGE, "The workflow input exceeds the maximum allowed size.") }
+    if s.data.len() > most { fail seroni.validation(PAYLOAD_TOO_LARGE, "The initial workflow state exceeds the maximum allowed size.") }
+
+    let _ = rows(mut tx, sql(LOCK_FLOW).bind(cx.client).bind(f.name))?
+    let at = now()
+    let when = seroni.instant_text(at)
+    if !s.unique.is_empty() {
+        if change(mut tx, sql(ADD_KEY).bind(cx.client).bind(f.name).bind(s.unique).bind(s.run).bind(when))? == 0 {
+            if s.skip { return }
+            let owner = rows(mut tx, sql(KEY_OWNER).bind(cx.client).bind(f.name).bind(s.unique))?
+            let held = if owner.is_empty() { "" } else { owner[0].text(0) ?? "" }
+            fail seroni.business_rule(ALREADY_ACTIVE, "An active workflow already exists for this key.")
+                .with_detail("workflow", f.name).with_detail("uniqueKey", s.unique).with_detail("existingRunId", held)
+        }
+    }
+    let active = rows(mut tx, sql(COUNT_ACTIVE).bind(cx.client).bind(f.name))?
+    if (active[0].i64(0) catch { e => fail seroni.data.bad_column(e) }) >= f.max_active {
+        fail seroni.business_rule(LIMIT, "Too many workflows of this kind are already active.").with_detail("workflow", f.name).with_detail("limit", "${f.max_active}")
+    }
+    let deadline: Option<std.time.Timestamp> = if limit > 0 { .Some(later_by(at, limit)) } else { .None }
+    let stage = if f.state(f.initial) is .Some(first) { first.stage.clone() } else { "" }
+    let _ = change(mut tx, sql(ADD_RUN).bind(s.run).bind(cx.client).bind(f.name).bind(f.version).bind(f.initial).bind_opt(some_text(stage)).bind_opt(cx.principal)
+        .bind(cx.correlation).bind_opt(parent(cx)).bind(when).bind_opt(text_at(deadline)).bind(f.purge).bind(s.input).bind(s.data))?
+    for t in s.claims {
+        if change(mut tx, sql(ADD_CLAIM).bind(cx.client).bind(t).bind(s.run).bind(when))? == 0 {
+            fail seroni.business_rule(TOKEN_IN_USE, "Another active workflow already owns this wait token.").with_detail("token", t)
+        }
+    }
+    for i in 0..s.names.len() { let _ = change(mut tx, sql(SET_ATTRIBUTE).bind(s.run).bind(s.names[i]).bind(cx.client).bind(s.values[i]).bind(when))? }
+    let jobs: Vec<seroni.data.DispatchJob> = [wake_job(w, f.name, s.run, 1, .None)]
+    if deadline is .Some(d) { jobs.push(deadline_job(w, f.name, s.run, hop(w, at, d))) }
+    send(mut tx, cx, jobs, at)?
+}
+
+/// Locks the wait: a run that is about to wait on the token and a signal for it cannot miss each other.
+priv const WAIT_OWNER: str = r"SELECT run_id, waiting FROM fw_workflow_waits WHERE client_id = $1 AND token = $2 FOR UPDATE"
+priv const ADD_RESUME: str = r"INSERT INTO fw_workflow_resumes (run_id, token, seq, client_id, payload, resumed_by, traceparent, created_at)
+    SELECT $1::text, $2::text, COALESCE(MAX(seq), 0) + 1, $3::text, $4::jsonb, $5::text, $6::text, $7::timestamptz FROM fw_workflow_resumes WHERE run_id = $1 AND token = $2"
+priv const WAKE_NOW: str = r"UPDATE fw_workflow_runs SET dispatch_seq = dispatch_seq + 1, updated_at = $3
+    WHERE id = $1 AND client_id = $2 AND state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED') RETURNING workflow, dispatch_seq"
+priv const CANCEL_RUN: str = r"UPDATE fw_workflow_runs
+    SET cancel_requested_at = COALESCE(cancel_requested_at, $3), cancel_requested_by = COALESCE(cancel_requested_by, $4),
+        cancel_reason = COALESCE(NULLIF($5, ''), cancel_reason), dispatch_seq = dispatch_seq + 1, updated_at = $3
+    WHERE id = $1 AND client_id = $2 AND state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED') RETURNING workflow, dispatch_seq"
+
+priv fn signal(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, r: Resume) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids } fails { seroni.Error } {
+    if !is_token(r.token) { fail misuse("a token is 1 to 255 characters") }
+    if r.payload.len() > w.max_payload_bytes.to_u64() { fail seroni.validation(PAYLOAD_TOO_LARGE, "The signal payload exceeds the maximum allowed size.") }
+    let owner = rows(mut tx, sql(WAIT_OWNER).bind(cx.client).bind(r.token))?
+    if owner.is_empty() {
+        if r.required { fail seroni.not_found(WAIT_NOT_FOUND, "No active workflow is waiting for this signal.") }
+        return
+    }
+    let run = owner[0].text(0) catch { e => fail seroni.data.bad_column(e) }
+    let waiting = owner[0].bool(1) catch { e => fail seroni.data.bad_column(e) }
+    let at = now()
+    let _ = change(mut tx, sql(ADD_RESUME).bind(run).bind(r.token).bind(cx.client).bind(r.payload).bind_opt(cx.principal).bind_opt(parent(cx)).bind(seroni.instant_text(at)))?
+    if !waiting { return }
+    let changed = rows(mut tx, sql(WAKE_NOW).bind(run).bind(cx.client).bind(seroni.instant_text(at)))?
+    woken(w, mut tx, cx, run, changed, at)?
+}
+
+priv fn stop(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, c: Cancel) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids } fails { seroni.Error } {
+    let at = now()
+    let done = rows(mut tx, sql(CANCEL_RUN).bind(c.run).bind(cx.client).bind(seroni.instant_text(at)).bind_opt(cx.principal).bind(c.reason))?
+    woken(w, mut tx, cx, c.run, done, at)?
+}
+
+/// Sends the wake-up that a changed run counted.
+priv fn woken(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, run: str, changed: Vec<seroni.data.Row>, at: std.time.Timestamp)
+    needs { std.sys.Net, std.sys.Poll, seroni.Ids } fails { seroni.Error } {
+    if changed.is_empty() { return }
+    let flow = changed[0].text(0) catch { e => fail seroni.data.bad_column(e) }
+    let seq = changed[0].i64(1) catch { e => fail seroni.data.bad_column(e) }
+    send(mut tx, cx, [wake_job(w, flow, run, seq, .None)], at)?
+}

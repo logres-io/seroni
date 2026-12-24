@@ -9,6 +9,24 @@ priv fn read(given: Vec<(str, str)>) -> seroni.config.Values fails { seroni.conf
     seroni.config.load(seroni.config.Sources { env }, seroni.logres.settings.push(), seroni.config.Rules {})?
 }
 
+test "workflow settings: the defaults are those of the package, and what is set counts" {
+    provide { std.sys.Host } {
+        let none: Map<str, str> = Map.new()
+        let flows: Vec<seroni.workflow.Flow> = [seroni.workflow.Flow { name: "f", initial: "a", states: [seroni.workflow.State { name: "a", terminal: true }] }]
+        let values = seroni.config.load(seroni.config.Sources { env: none }, seroni.logres.settings.workflows(), seroni.config.Rules {})?
+        let (w, repairs) = seroni.logres.settings.workflows_of(values, "orders", "https://orders.example.com", flows)?
+        assert w == seroni.workflow.Workflows { application: "orders", target_url: "https://orders.example.com", flows: flows.clone() }
+        assert repairs == seroni.logres.workflows.Repairs {}
+        assert w.problems() == []
+        let env: Map<str, str> = Map.new()
+        for (k, v) in [("WORKFLOW_DELIVERY_BUDGET", "0s"), ("WORKFLOW_REPAIR_INTERVAL", "0s"), ("WORKFLOW_DISPATCH_POOL_ID", "p1"), ("WORKFLOW_DISPATCH_POOL_CODE", "slow")] { env.insert(k.clone(), v.clone()) }
+        let set = seroni.config.load(seroni.config.Sources { env }, seroni.logres.settings.workflows(), seroni.config.Rules {})?
+        let (both, never) = seroni.logres.settings.workflows_of(set, "orders", "https://orders.example.com", flows)?
+        assert both.budget_ms == 0 && never.every_ms == 0
+        assert both.problems().len() == 1
+    }
+}
+
 test "push settings: a key is enough" {
     provide { std.sys.Host } {
         let values = read([("push.ticket.key", KEY)])?

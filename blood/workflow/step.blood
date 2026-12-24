@@ -1,0 +1,157 @@
+/// What the states of a workflow do: the service gives a layer of `States`, and the engine calls it (workflows
+/// contract, section 4).
+namespace seroni.workflow
+
+/// What a state's handler is told.
+pub struct Step {
+    pub run: str,
+    pub flow: str,
+    pub version: i64,
+    pub state: str,
+    /// The run's data as JSON; `json` reads it.
+    pub data: str,
+    /// From 1.
+    pub attempt: i64,
+    pub attempts: i64,
+    /// How many steps the run has made.
+    pub transitions: i64,
+    /// Use this, not the clock.
+    pub now: std.time.Timestamp,
+    pub created: std.time.Timestamp,
+    /// Who started the run. A fact, and not who is at work now.
+    pub started_by: Option<str> = .None,
+    pub attributes: Vec<seroni.data.Pair> = [],
+    /// Why the state before failed for good, in the state that `error_to` names.
+    pub last_error: Option<LastError> = .None,
+}
+
+@derive(Eq, Show)
+pub struct LastError { pub state: str, pub code: str, pub message: str }
+
+/// The run's data as a type.
+pub fn Step.json<T: std.Json>(s: Step) -> T fails { Failed } {
+    std.json.decode<T>(s.data) catch { _ => fail failed("the data of ${s.flow} does not decode into what ${s.state} takes") }
+}
+
+/// The key to send with a call to another service: the same for every attempt, and another one when the run comes
+/// to this state again.
+pub fn Step.key(s: Step) -> str { "${s.run}:${s.state}:${s.transitions - (s.attempt - 1)}" }
+
+pub fn Step.attribute(s: Step, name: str) -> Option<str> {
+    for a in s.attributes { if a.key == name { return .Some(a.value.clone()) } }
+    .None
+}
+
+/// A signal that a wait has taken.
+pub struct Signal {
+    pub token: str,
+    /// Who sent it.
+    pub by: Option<str>,
+    /// Its JSON.
+    pub payload: str,
+}
+pub fn Signal.json<T: std.Json>(s: Signal) -> T fails { Failed } {
+    std.json.decode<T>(s.payload) catch { _ => fail failed("the signal ${s.token} does not decode into what its handler takes") }
+}
+
+@derive(Eq, Show)
+pub enum Way {
+    To(str),
+    Sleep { ms: i64, to: str },
+    SleepUntil { at: std.time.Timestamp, to: str },
+    Complete { output: str },
+    Fail { code: str, message: str },
+}
+
+/// Where a run goes from a state, and the data it takes along.
+@derive(Eq, Show)
+pub struct Next {
+    pub way: Way,
+    pub data: str,
+    pub attributes: Vec<seroni.data.Pair> = [],
+    pub events: Vec<seroni.data.Event> = [],
+}
+
+/// On to `state` at once.
+pub fn go<D: std.Json>(state: str, data: D) -> Next { Next { way: .To(state.clone()), data: std.json.encode(data) } }
+/// On to `state` after a pause of up to a year.
+pub fn sleep<D: std.Json>(ms: i64, state: str, data: D) -> Next { Next { way: .Sleep { ms, to: state.clone() }, data: std.json.encode(data) } }
+pub fn sleep_until<D: std.Json>(at: std.time.Timestamp, state: str, data: D) -> Next { Next { way: .SleepUntil { at, to: state.clone() }, data: std.json.encode(data) } }
+/// The run is done. Only a `terminal` state may say so.
+pub fn complete<O: std.Json, D: std.Json>(output: O, data: D) -> Next { Next { way: .Complete { output: std.json.encode(output) }, data: std.json.encode(data) } }
+/// The run failed. The code and the message are shown to administrators: no personal data.
+pub fn give_up<D: std.Json>(code: str, message: str, data: D) -> Next { Next { way: .Fail { code: code.clone(), message: message.clone() }, data: std.json.encode(data) } }
+
+/// Something to find the run by, such as `order_id`. Short, and nothing secret.
+pub fn Next.with_attribute(move n: Next, name: str, value: str) -> Next { n.attributes.push(seroni.data.Pair { key: name.clone(), value: value.clone() }); n }
+/// An event, written with this step.
+pub fn Next.emit(move n: Next, move e: seroni.data.Event) -> Next { n.events.push(move e); n }
+
+/// An attempt failed. The reason goes to the log, and nowhere else.
+@derive(Eq, Show)
+pub struct Failed {
+    pub why: str,
+    /// Set when no other attempt can help: the run's error code.
+    pub code: Option<str> = .None,
+    /// The pause before the next attempt, instead of the state's own.
+    pub after_ms: Option<i64> = .None,
+}
+pub fn failed(why: str) -> Failed { Failed { why: why.clone() } }
+/// No other attempt can help.
+pub fn fatal(code: str, why: str) -> Failed { Failed { why: why.clone(), code: .Some(code.clone()) } }
+/// Try again after `ms`, such as a `Retry-After` says.
+pub fn retry_after(ms: i64, why: str) -> Failed { Failed { why: why.clone(), after_ms: .Some(ms) } }
+
+/// One signal that ends a wait.
+@derive(Eq, Show)
+pub struct Awaited {
+    /// Unique among the client's runs, such as `approval:ord_1`.
+    pub token: str,
+    /// For an inbox of open questions: who is asked, and what.
+    pub role: str = "",
+    pub principal: str = "",
+    pub label: str = "",
+}
+
+/// What a wait state waits for.
+@derive(Eq, Show)
+pub struct Wait {
+    /// Whichever comes first ends the wait.
+    pub signals: Vec<Awaited>,
+    pub timeout: Option<Timeout> = .None,
+    /// Keep the tokens until the run ends: a signal that comes between two visits then counts at the next one.
+    /// Without it a stale answer never answers a later wait.
+    pub keep_tokens: bool = false,
+}
+@derive(Eq, Show)
+pub struct Timeout {
+    /// How long after the wait began, when `at` is not set.
+    pub after_ms: i64 = 0,
+    pub at: Option<std.time.Timestamp> = .None,
+    /// The state's `timeout_to`, or one of its `to`.
+    pub to: str,
+    /// The data to go on with, when it changes.
+    pub data: Option<str> = .None,
+}
+
+pub fn wait_for(token: str) -> Wait { Wait { signals: [Awaited { token: token.clone() }] } }
+pub fn Wait.or_for(move w: Wait, move a: Awaited) -> Wait { w.signals.push(move a); w }
+/// Give up `ms` after the wait began, and go to `state`.
+pub fn Wait.within(move w: Wait, ms: i64, state: str) -> Wait { w.timeout = .Some(Timeout { after_ms: ms, to: state.clone() }); w }
+/// Give up at a moment.
+pub fn Wait.until(move w: Wait, at: std.time.Timestamp, state: str) -> Wait { w.timeout = .Some(Timeout { at: .Some(at), to: state.clone() }); w }
+
+/// What the states do. Choose by `s.flow` and `s.state`. A failure is one attempt; the state says how many there are.
+pub shareable service States {
+    /// A `Tx` state. `tx` is the transaction that also moves the run on: run a use case in it with
+    /// `seroni.data.run_joined`. When it fails nothing it wrote is kept. Do not commit it.
+    fn decide(mut tx: pg.Conn, cx: seroni.Context, s: Step) -> Next fails { Failed, seroni.Error }
+    /// An `External` state. It may run twice, at the same time too: send `s.key()` along. Ask
+    /// `std.tasks.scope_cancelled()` in a long one; it says that the state's `timeout_ms` is over.
+    fn call(cx: seroni.Context, s: Step) -> Next fails { Failed, seroni.Error }
+    /// What a `Wait` state waits for. It is asked again at every visit, so the
+    /// tokens must follow from the run's data alone. Its timeout counts from the first visit.
+    fn wait(s: Step) -> Wait fails { Failed, seroni.Error }
+    /// A signal came to a `Wait` state, in the transaction that ends the wait.
+    fn signalled(mut tx: pg.Conn, cx: seroni.Context, s: Step, signal: Signal) -> Next fails { Failed, seroni.Error }
+}

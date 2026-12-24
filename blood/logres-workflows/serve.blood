@@ -1,0 +1,60 @@
+/// The repair of stranded runs, beside the server.
+namespace seroni.logres.workflows
+
+@derive(Eq, Show)
+pub struct Repairs {
+    /// 0 is never.
+    pub every_ms: i64 = 300000,
+    pub first_ms: i64 = 60000,
+}
+
+/// `seroni.logres.serve_with_jobs`, and the repair beside it. One instance repairs at a time.
+pub fn serve(at: seroni.http.Listen, times: seroni.logres.JobTimes, w: seroni.workflow.Workflows, pool: sql.pg.Pool, repairs: Repairs)
+    needs {
+        seroni.workflow.States, seroni.workflow.Journal, seroni.logres.JobHandlers, seroni.logres.JobQueue, seroni.logres.JobReports, seroni.locks.Locks, seroni.http.Api,
+        seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers, seroni.metrics.Metrics, seroni.http.RequestLog, seroni.Ids,
+        std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Signals, std.tasks.Tasks
+    }
+    fails { seroni.http.NoDocument } {
+    let problems = w.problems()
+    if repairs.every_ms < 0 || repairs.every_ms > 86400000 { problems.push("workflow.repair-interval must be 0 to 24 hours") }
+    if !problems.is_empty() { fail seroni.http.NoDocument { problems } }
+    let stop = std.sync.WaitFlag.new()
+    let ended: std.Result<(), seroni.http.NoDocument> = .Ok(())
+    scope {
+        let repairing = fork { if repairs.every_ms > 0 { keep_repairing(w, pool, repairs, stop) } }
+        ended = try seroni.logres.serve_with_jobs(at, times)
+        stop.notify_all()
+        std.tasks.Task.join_ok(move repairing)
+    }
+    std.sync.WaitFlag.close(move stop)
+    ended?
+}
+
+priv fn keep_repairing(w: seroni.workflow.Workflows, pool: sql.pg.Pool, repairs: Repairs, stop: std.sync.WaitFlag) needs {
+    seroni.workflow.States, seroni.workflow.Journal, seroni.locks.Locks, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
+    std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
+} {
+    let pause = repairs.first_ms
+    while !stop.wait_timeout(pause.to_u64() * 1000000) {
+        pause = repairs.every_ms
+        repair_once(w, pool, stop)
+    }
+}
+
+priv const LEASE_MS: i64 = 300000
+
+priv fn repair_once(w: seroni.workflow.Workflows, pool: sql.pg.Pool, stop: std.sync.WaitFlag) needs {
+    seroni.workflow.States, seroni.workflow.Journal, seroni.locks.Locks, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
+    std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
+} {
+    let took = seroni.locks.Locks.take(seroni.locks.service_key("fw-workflows-repair"), LEASE_MS) catch { e => {
+        seroni.workflow.Journal.line("warning workflows were not repaired: ${e.why}")
+        return
+    } }
+    let lease = match took { .Some(l) => l.clone(), .None => return }
+    // A pass that outlives its lease does no harm: a run is locked while it is moved on.
+    let done = try seroni.workflow.repair(w, pool, || -> bool { stop.wait_timeout(0) || lease.over() })
+    if done is .Err(e) { seroni.workflow.Journal.line("error workflows were not repaired: ${e.code} ${if e.cause.is_empty() { e.message } else { e.cause }}") }
+    let _ = try seroni.locks.Locks.release(lease)
+}

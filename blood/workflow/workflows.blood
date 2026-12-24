@@ -1,0 +1,120 @@
+/// A service's workflows and how they are run (workflows contract, sections 2, 9 and 11).
+namespace seroni.workflow
+
+pub const LIMIT: str = "WORKFLOW_LIMIT"
+pub const ALREADY_ACTIVE: str = "WORKFLOW_ALREADY_ACTIVE"
+pub const TOKEN_IN_USE: str = "WORKFLOW_TOKEN_IN_USE"
+pub const WAIT_NOT_FOUND: str = "WORKFLOW_WAIT_NOT_FOUND"
+pub const PAYLOAD_TOO_LARGE: str = "WORKFLOW_PAYLOAD_TOO_LARGE"
+pub const STEP_FAILED: str = "STEP_FAILED"
+pub const TIMED_OUT: str = "TIMED_OUT"
+pub const MAX_TRANSITIONS: str = "MAX_TRANSITIONS_EXCEEDED"
+pub const UNDECLARED: str = "UNDECLARED_TRANSITION"
+pub const DECODE_FAILED: str = "DATA_DECODE_FAILED"
+pub const UNKNOWN_STATE: str = "UNKNOWN_STATE"
+
+@derive(Eq, Show)
+pub struct Workflows {
+    /// The code of this application at the platform.
+    pub application: str,
+    /// Where the platform delivers the wake-ups.
+    pub target_url: str,
+    pub flows: Vec<Flow>,
+    /// How long one delivery goes on from state to state before it hands over to another.
+    pub budget_ms: i64 = 10000,
+    /// The longest a wake-up is scheduled ahead. A longer sleep takes several.
+    pub max_hop_ms: i64 = 604800000,
+    pub max_payload_bytes: i64 = 65536,
+    /// Tell the pages that show a run, no more often than this while it goes from state to state.
+    pub pushes: bool = true,
+    pub progress_ms: i64 = 1000,
+    /// The dispatch pool of the wake-ups.
+    pub pool_id: Option<str> = .None,
+    pub pool_code: Option<str> = .None,
+    /// How late a wake-up must be before `repair` does its work.
+    pub repair_grace_ms: i64 = 120000,
+}
+
+pub fn Workflows.flow(w: Workflows, name: str) -> Option<Flow> {
+    for f in w.flows { if f.name == name { return .Some(f.clone()) } }
+    .None
+}
+
+/// Everything wrong with the settings and the workflows.
+pub fn Workflows.problems(w: Workflows) -> Vec<str> {
+    let out: Vec<str> = []
+    if wake_job(w, "x", "x", 1, .None).problem() is .Some(why) { out.push("workflow: $why") }
+    if w.budget_ms < 0 || w.budget_ms > 600000 { out.push("workflow.delivery-budget must be 0 to 10 minutes") }
+    if w.max_hop_ms < 3600000 || w.max_hop_ms > 2592000000 { out.push("workflow.max-sleep-hop must be 1 to 720 hours") }
+    if w.max_payload_bytes < 1024 || w.max_payload_bytes > 1048576 { out.push("workflow.max-payload-bytes must be 1024 to 1048576") }
+    if w.progress_ms < 0 || w.progress_ms > 60000 { out.push("workflow.progress-interval must be 0 to 1 minute") }
+    if w.repair_grace_ms < 10000 || w.repair_grace_ms > 86400000 { out.push("workflow.repair-grace must be 10 seconds to 24 hours") }
+    if w.pool_id is .Some(_) && w.pool_code is .Some(_) { out.push("workflow.dispatch-pool-id and workflow.dispatch-pool-code cannot both be set") }
+    let seen: Vec<str> = []
+    for f in w.flows {
+        if seen.contains(f.name) { out.push("workflow \"${f.name}\": declared twice") }
+        seen.push(f.name.clone())
+        for p in f.problems() { out.push(p.clone()) }
+    }
+    out
+}
+
+/// What this package records, for `seroni.metrics.Metrics.Memory`.
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.counter("fw_workflow_started_total", "Workflow runs that started executing.", ["workflow"]),
+        seroni.metrics.counter("fw_workflow_finished_total", "Workflow runs that reached a terminal state.", ["workflow", "state"]),
+        seroni.metrics.counter("fw_workflow_transitions_total", "Workflow state transitions by outcome.", ["workflow", "state", "outcome"]),
+        seroni.metrics.timer("fw_workflow_state_duration_seconds", "Duration of workflow state executions.", ["workflow", "state"]),
+        seroni.metrics.timer("fw_workflow_wait_duration_seconds", "How long workflow runs spent waiting before resume or timeout.", ["workflow", "state"]),
+        seroni.metrics.counter("fw_workflow_repaired_total", "Stranded workflow runs woken by the repair loop.", ["workflow"]),
+    ]
+}
+
+/// The event type of a run that ended, for the definitions.
+pub fn ended_type(application: str) -> str { "$application:workflow:run:ended" }
+/// The topic pattern of the runs, for the push topics.
+pub fn topic_pattern(application: str) -> str { "$application:workflow:{run}" }
+
+/// Where the engine writes its log lines.
+pub shareable service Journal default Journal.Silent { fn line(text: str) }
+pub layer Journal.Silent: Journal { fn line(_text: str) {} }
+
+/// What a wake-up says.
+@derive(Eq, Show)
+pub struct Wake { pub run: str, pub seq: i64 = 0, pub deadline: bool = false }
+
+/// Reads the data of a wake-up; `.None` when it is none.
+pub fn Wake.read(json: str) -> Option<Wake> {
+    let c = std.json.Cursor.new(json)
+    let run = c.field("run") catch { _ => return .None }
+    .Some(Wake {
+        run: run.as_str() catch { _ => return .None },
+        seq: c.i64_or("seq", 0) catch { _ => return .None },
+        deadline: c.bool_or("deadline", false) catch { _ => return .None },
+    })
+}
+
+priv fn job(w: Workflows, flow: str, run: str, payload: str, key: str, at: Option<std.time.Timestamp>) -> seroni.data.DispatchJob {
+    // No message group: the job of a long sleep would hold back the one that a signal sends.
+    seroni.data.DispatchJob {
+        code: "${w.application}:workflow:$flow", source: w.application.clone(), target_url: w.target_url.clone(), payload: payload.clone(),
+        external_id: .Some(run.clone()), idempotency_key: .Some(key.clone()), scheduled_for: at.clone(),
+        dispatch_pool_id: w.pool_id.clone(), dispatch_pool_code: if w.pool_id is .Some(_) { .None } else { w.pool_code.clone() },
+    }
+}
+priv fn wake_job(w: Workflows, flow: str, run: str, seq: i64, at: Option<std.time.Timestamp>) -> seroni.data.DispatchJob {
+    job(w, flow, run, "{\"run\":${std.json.encode(run)},\"seq\":$seq}", "$run:w:$seq", at)
+}
+priv fn deadline_job(w: Workflows, flow: str, run: str, at: std.time.Timestamp) -> seroni.data.DispatchJob {
+    job(w, flow, run, "{\"run\":${std.json.encode(run)},\"deadline\":true}", "$run:dl:${at.ns / 1000000000}", .Some(at))
+}
+/// The moment, or the last one that a job is scheduled for.
+priv fn hop(w: Workflows, from: std.time.Timestamp, to: std.time.Timestamp) -> std.time.Timestamp {
+    let most = later_by(from, w.max_hop_ms)
+    if to.ns > most.ns { most } else { to }
+}
+priv fn send(mut tx: pg.Conn, cx: seroni.Context, jobs: [seroni.data.DispatchJob], at: std.time.Timestamp)
+    needs { std.sys.Net, std.sys.Poll, seroni.Ids } fails { seroni.Error } {
+    seroni.data.write_events(mut tx, cx, [], jobs, at) catch { e => fail broken(e) }
+}

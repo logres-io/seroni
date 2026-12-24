@@ -1,0 +1,179 @@
+/// What the shared vectors do not say: limits, keys, long sleeps, purging, deliveries that meet, and the repair.
+namespace seroni.workflow.test
+
+priv fn one(pool: sql.pg.Pool, text: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let r = ask(pool, seroni.data.Statement.new(text))?
+    if r.is_empty() { "nothing" } else { r[0].text(0) ?? "null" }
+}
+priv fn begin(pool: sql.pg.Pool, flow: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.Ids } fails { seroni.Error } {
+    let run = seroni.workflow.new_run()
+    act(pool, seroni.workflow.start(flow, run, Nothing {}, N { n: 0 }).step())?
+    run
+}
+priv const JOB_COUNT: str = "SELECT count(*)::text FROM outbox_messages WHERE type = 'DISPATCH_JOB'"
+
+test "a start: keys, claims, sizes, attributes and names" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } { provide { seroni.Ids.Live } {
+        let pool = fresh("wf_start")?
+        defer sql.pg.Pool.close(move pool)
+        let first = seroni.workflow.new_run()
+        act(pool, seroni.workflow.start("p-wait", first, Nothing {}, N { n: 0 }).once_for("k").claim("approval:k1").attribute("order_id", "ord_1").step())?
+        assert one(pool, "SELECT value FROM fw_workflow_attributes WHERE name = 'order_id'")? == "ord_1"
+
+        let again = seroni.workflow.start("p-wait", seroni.workflow.new_run(), Nothing {}, N { n: 0 })
+        let .Err(taken) = try act(pool, again.clone().once_for("k").step()) else { assert false; return }
+        assert taken.code == seroni.workflow.ALREADY_ACTIVE
+        assert [d.value.clone() for d in taken.details if d.key == "existingRunId"] == [first]
+        act(pool, again.clone().once_for("k").or_skip().step())?
+        let .Err(owned) = try act(pool, again.clone().claim("approval:k1").step()) else { assert false; return }
+        assert owned.code == seroni.workflow.TOKEN_IN_USE
+
+        let big = seroni.workflow.start("p-wait", seroni.workflow.new_run(), "x".repeat(65536), N { n: 0 })
+        let .Err(large) = try act(pool, big.step()) else { assert false; return }
+        assert large.code == seroni.workflow.PAYLOAD_TOO_LARGE
+        for wrong in [
+            seroni.workflow.start("none", seroni.workflow.new_run(), Nothing {}, Nothing {}), seroni.workflow.start("p-tx", "wfr_1", Nothing {}, Nothing {}),
+            again.clone().attribute("Order", "x"), again.clone().claim(" "), again.clone().within(-1),
+        ] { let .Err(_) = try act(pool, wrong.step()) else { assert false; return } }
+        let .Err(_) = try act(pool, seroni.data.ModuleStep { module: "other", action: "start", data: "{}" }) else { assert false; return }
+        // Nothing of what was refused or skipped is left.
+        assert one(pool, "SELECT count(*)::text FROM fw_workflow_runs")? == "1"
+        assert one(pool, JOB_COUNT)? == "1"
+    } } }
+}
+
+test "one client has no more active runs of a workflow than it may" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } { provide { seroni.Ids.Live } {
+        let pool = fresh("wf_limit")?
+        defer sql.pg.Pool.close(move pool)
+        for _i in 0..100 { let _ = begin(pool, "p-tx")? }
+        let .Err(e) = try begin(pool, "p-tx") else { assert false; return }
+        assert e.code == seroni.workflow.LIMIT
+        let _ = begin(pool, "p-loop")?
+    } } }
+}
+
+test "a run is moved on by one delivery at a time, and a stale wake-up does nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } { provide { seroni.Ids.Live } {
+        let pool = fresh("wf_busy")?
+        defer sql.pg.Pool.close(move pool)
+        let book = std.sync.Shared.new_mutex<Book>(Book {})
+        defer std.sync.Shared.release_mutex(move book)
+        let run = begin(pool, "p-tx")?
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.None } { provide { Kinds(book.share(), set(), pool) } {
+            {
+                let other = pool.acquire()?
+                defer sql.pg.Pool.release(pool, move other)
+                let _ = other.conn.simple_query("BEGIN; SELECT pg_advisory_xact_lock(hashtext('fw_workflow_run'), hashtext('$run'))")?
+                assert seroni.workflow.deliver(set(), pool, cx, seroni.workflow.Wake { run: run.clone(), seq: 1 })?.retry_ms == 2000
+                let _ = other.conn.simple_query("ROLLBACK")?
+            }
+            for w in [seroni.workflow.Wake { run: run.clone(), seq: 9 }, seroni.workflow.Wake { run: "wfr_none", seq: 1 }] {
+                assert seroni.workflow.deliver(set(), pool, cx, w)?.retry_ms == 0
+            }
+            let stranger = seroni.Context { client: "other", correlation: "c" }
+            assert seroni.workflow.deliver(set(), pool, stranger, seroni.workflow.Wake { run: run.clone(), seq: 1 })?.retry_ms == 0
+            assert one(pool, "SELECT state FROM fw_workflow_runs")? == "QUEUED"
+            // Many at once: the run ends once.
+            let _ = std.tasks.run_workers<bool>(3, |_k: u64| -> bool { (try seroni.workflow.deliver(set(), pool, cx, seroni.workflow.Wake { run: run.clone(), seq: 1 })) is .Ok(_) })
+            let _ = seroni.workflow.deliver(set(), pool, cx, seroni.workflow.Wake { run: run.clone(), seq: 1 })?
+        } }
+        assert one(pool, "SELECT state || ' ' || transitions FROM fw_workflow_runs")? == "COMPLETED 2"
+        assert one(pool, "SELECT count(*)::text FROM outbox_messages WHERE payload::text LIKE '%workflow:run:ended%'")? == "1"
+    } } }
+}
+
+test "a handler that hides a failed statement is a failed attempt" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } { provide { seroni.Ids.Live } {
+        let pool = fresh("wf_hides")?
+        defer sql.pg.Pool.close(move pool)
+        let book = std.sync.Shared.new_mutex<Book>(Book {})
+        defer std.sync.Shared.release_mutex(move book)
+        let _ = begin(pool, "swallows")?
+        let desk = Desk {}
+        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.None } { provide { Kinds(book.share(), set(), pool) } { run_due(pool, mut desk)? } }
+        assert one(pool, "SELECT state || ' ' || state_attempts FROM fw_workflow_runs")? == "RETRYING 1"
+    } } }
+}
+
+priv struct Naps { ms: i64, purge: bool }
+layer Napping(naps: Naps): seroni.workflow.States {
+    fn decide(mut _tx: pg.Conn, _cx: seroni.Context, s: seroni.workflow.Step) -> seroni.workflow.Next fails { seroni.workflow.Failed, seroni.Error } {
+        if s.state == "a" { return seroni.workflow.sleep(naps.ms, "b", N { n: 1 }).with_attribute("phase", "asleep").with_attribute("Bad", "x") }
+        seroni.workflow.complete(Ended { ok: true }, s.json<N>()?).emit(seroni.data.Event.new("orders:billing:nap:taken", s.run, Nothing {}))
+    }
+    fn call(_cx: seroni.Context, _s: seroni.workflow.Step) -> seroni.workflow.Next fails { seroni.workflow.Failed, seroni.Error } { fail seroni.workflow.failed("none") }
+    fn wait(_s: seroni.workflow.Step) -> seroni.workflow.Wait fails { seroni.workflow.Failed, seroni.Error } { fail seroni.workflow.failed("none") }
+    fn signalled(mut _tx: pg.Conn, _cx: seroni.Context, _s: seroni.workflow.Step, _g: seroni.workflow.Signal) -> seroni.workflow.Next fails { seroni.workflow.Failed, seroni.Error } { fail seroni.workflow.failed("none") }
+}
+
+test "a sleep of three weeks takes several wake-ups, and a purged run keeps no data" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } { provide { seroni.Ids.Live } {
+        let pool = fresh("wf_nap")?
+        defer sql.pg.Pool.close(move pool)
+        let _ = begin(pool, "p-sleep")?
+        let _ = ask(pool, seroni.data.Statement.new("UPDATE fw_workflow_runs SET purge_when_finished = TRUE"))?
+        let desk = Desk {}
+        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.None, Napping(Naps { ms: 21 * 86400000, purge: true }) } {
+            run_due(pool, mut desk)?
+            assert one(pool, "SELECT string_agg(name || '=' || value, ',') FROM fw_workflow_attributes")? == "phase=asleep"
+            for week in 1..4 {
+                assert one(pool, "SELECT state FROM fw_workflow_runs")? == "SLEEPING"
+                assert one(pool, JOB_COUNT)? == "${week + 1}"
+                seroni.http.Hands.turn(7 * 86400000)
+                run_due(pool, mut desk)?
+            }
+        }
+        assert one(pool, "SELECT state || ' ' || (input IS NULL AND data IS NULL AND output IS NULL AND purged_at IS NOT NULL) FROM fw_workflow_runs")? == "COMPLETED true"
+        assert one(pool, "SELECT count(*)::text FROM outbox_messages WHERE payload::text LIKE '%orders:billing:nap:taken%'")? == "1"
+    } } }
+}
+
+test "the repair moves on what lost its wake-up, and nothing else" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } { provide { seroni.Ids.Live } {
+        let pool = fresh("wf_repair")?
+        defer sql.pg.Pool.close(move pool)
+        let book = std.sync.Shared.new_mutex<Book>(Book {})
+        defer std.sync.Shared.release_mutex(move book)
+        let run = begin(pool, "p-wait")?
+        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.Memory(seroni.workflow.metrics(), 100) } { provide { Kinds(book.share(), set(), pool) } {
+            assert seroni.workflow.repair(set(), pool, || -> bool { false })? == 0
+            // Its first job never came.
+            seroni.http.Hands.turn(121000)
+            assert seroni.workflow.repair(set(), pool, || -> bool { true })? == 0
+            assert seroni.workflow.repair(set(), pool, || -> bool { false })? == 1
+            assert one(pool, "SELECT state FROM fw_workflow_runs")? == "WAITING"
+            assert seroni.workflow.repair(set(), pool, || -> bool { false })? == 0
+            // The signal is stored, and the job it sent is lost.
+            act(pool, seroni.workflow.resume("approval:k1", Approved { approved: true }))?
+            seroni.http.Hands.turn(121000)
+            assert seroni.workflow.repair(set(), pool, || -> bool { false })? == 1
+            assert one(pool, "SELECT state FROM fw_workflow_runs WHERE id = '$run'")? == "COMPLETED"
+            assert (seroni.metrics.Metrics.text() ?? "").contains("fw_workflow_repaired_total{workflow=\"p-wait\"} 2")
+            assert (seroni.metrics.Metrics.text() ?? "").contains("fw_workflow_finished_total{workflow=\"p-wait\",state=\"COMPLETED\"} 1")
+        } }
+    } } }
+}
+
+test "with no time budget every state is a delivery of its own" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } { provide { seroni.Ids.Live } {
+        let pool = fresh("wf_budget")?
+        defer sql.pg.Pool.close(move pool)
+        let book = std.sync.Shared.new_mutex<Book>(Book {})
+        defer std.sync.Shared.release_mutex(move book)
+        let run = begin(pool, "p-tx")?
+        let w = set()
+        w.budget_ms = 0
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        provide { seroni.workflow.Journal.Silent, seroni.metrics.Metrics.None } { provide { Kinds(book.share(), w, pool) } {
+            let _ = seroni.workflow.deliver(w, pool, cx, seroni.workflow.Wake { run: run.clone(), seq: 1 })?
+            assert one(pool, "SELECT current_state || dispatch_seq FROM fw_workflow_runs")? == "b2"
+            // The first wake-up once more: the second one is on its way, and this one has nothing to do.
+            assert seroni.workflow.deliver(w, pool, cx, seroni.workflow.Wake { run: run.clone(), seq: 1 })?.retry_ms == 0
+            assert one(pool, "SELECT current_state || dispatch_seq || state FROM fw_workflow_runs")? == "b2RUNNING"
+            let _ = seroni.workflow.deliver(w, pool, cx, seroni.workflow.Wake { run: run.clone(), seq: 2 })?
+        } }
+        assert one(pool, "SELECT state FROM fw_workflow_runs")? == "COMPLETED"
+    } } }
+}

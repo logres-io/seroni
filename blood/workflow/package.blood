@@ -1,0 +1,16 @@
+/// Durable workflows: state machines that run for hours or months, in PostgreSQL, moved on by the platform's dispatch jobs.
+Package {
+    name: "seroni.workflow"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni.metrics", caps: [] }
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.mail", caps: [.Clock, .Random] }
+        Dep { name: "seroni.data", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+    test_deps: [Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }]
+}

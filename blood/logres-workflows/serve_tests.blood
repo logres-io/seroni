@@ -1,0 +1,79 @@
+/// The repair as it runs beside the server, on a real PostgreSQL and in real time.
+namespace seroni.logres.workflows
+
+layer Ends: seroni.workflow.States {
+    fn decide(mut _tx: pg.Conn, _cx: seroni.Context, s: seroni.workflow.Step) -> seroni.workflow.Next fails { seroni.workflow.Failed, seroni.Error } { seroni.workflow.complete(1i64, 1i64) }
+    fn call(_cx: seroni.Context, _s: seroni.workflow.Step) -> seroni.workflow.Next fails { seroni.workflow.Failed, seroni.Error } { fail seroni.workflow.failed("none") }
+    fn wait(_s: seroni.workflow.Step) -> seroni.workflow.Wait fails { seroni.workflow.Failed, seroni.Error } { fail seroni.workflow.failed("none") }
+    fn signalled(mut _tx: pg.Conn, _cx: seroni.Context, _s: seroni.workflow.Step, _g: seroni.workflow.Signal) -> seroni.workflow.Next fails { seroni.workflow.Failed, seroni.Error } { fail seroni.workflow.failed("none") }
+}
+
+priv fn cell(pool: sql.pg.Pool, text: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let lease = pool.acquire() catch { _ => return "no connection" }
+    defer sql.pg.Pool.release(pool, move lease)
+    let r = seroni.data.query(mut lease.conn, seroni.data.Statement.new(text)) catch { e => return "$e" }
+    r[0].text(0) ?? "null"
+}
+
+test "the repair runs until it is told to stop, and leaves a run alone while another instance repairs" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.metrics.Metrics.None, seroni.workflow.Journal.Silent } { provide { seroni.locks.Locks.Memory, Ends } {
+        let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+        let config = pg.Config.from_url(url)?
+        {
+            let first = pg.connect(config)?
+            defer pg.Conn.close(move first)
+            let _ = first.simple_query("DROP DATABASE IF EXISTS wf_beside WITH (FORCE)")?
+            let _ = first.simple_query("CREATE DATABASE wf_beside")?
+        }
+        config.database = "wf_beside"
+        let pool = sql.pg.Pool.open(sql.pg.PoolConfig.from_pg(config))?
+        defer sql.pg.Pool.close(move pool)
+        let w = seroni.workflow.Workflows { application: "orders", target_url: "https://orders.example.com", flows: [
+            seroni.workflow.Flow { name: "f", initial: "a", states: [seroni.workflow.State { name: "a", terminal: true }] },
+        ] }
+        {
+            let lease = pool.acquire()?
+            defer sql.pg.Pool.release(pool, move lease)
+            let all = seroni.data.outbox_migrations()
+            for m in seroni.workflow.migrations() { all.push(m.clone()) }
+            let _ = seroni.data.migrate(mut lease.conn, all)?
+            let _ = seroni.workflow.prepare(mut lease.conn)?
+            let _ = lease.conn.simple_query("BEGIN")?
+            let step = seroni.workflow.start("f", seroni.workflow.new_run(), 1i64, 1i64).step()
+            provide { seroni.workflow.Steps(w) } { seroni.data.Modules.apply(mut lease.conn, seroni.Context { client: "acme", correlation: "c" }, step)? }
+            let _ = lease.conn.simple_query("COMMIT")?
+            // Its wake-up was lost ten minutes ago.
+            let _ = lease.conn.simple_query("UPDATE fw_workflow_runs SET created_at = now() - interval '10 minutes'")?
+        }
+        let .Some(held) = seroni.locks.Locks.take(seroni.locks.service_key("fw-workflows-repair"), 60000)? else { assert false; return }
+        let stop = std.sync.WaitFlag.new()
+        let (before, after) = ("", "")
+        scope {
+            let repairing = fork { keep_repairing(w, pool, Repairs { every_ms: 20, first_ms: 20 }, stop) }
+            std.sys.Clock.sleep(std.time.millis(200))
+            before = cell(pool, "SELECT state FROM fw_workflow_runs")
+            let _ = try seroni.locks.Locks.release(held)
+            for _i in 0..100 {
+                after = cell(pool, "SELECT state FROM fw_workflow_runs")
+                if after == "COMPLETED" { break }
+                std.sys.Clock.sleep(std.time.millis(20))
+            }
+            stop.notify_all()
+            std.tasks.Task.join_ok(move repairing)
+        }
+        std.sync.WaitFlag.close(move stop)
+        assert before == "QUEUED"
+        assert after == "COMPLETED"
+    } }
+}
+
+test "the address of the wake-ups, and the diagrams that sync sends" {
+    let receivers = seroni.logres.Receivers { application: "orders", signing: seroni.logres.Signing { secret: "x" } }
+    assert target("https://orders.example.com/", receivers) == "https://orders.example.com/fc/dispatch/workflows"
+    let w = seroni.workflow.Workflows { application: "orders", target_url: "", flows: [
+        seroni.workflow.Flow { name: "f", initial: "a", states: [seroni.workflow.State { name: "a", terminal: true }] },
+    ] }
+    let p = processes(w)
+    assert p[0].code == "orders:workflow:f"
+    assert p[0].body == .Some("stateDiagram-v2\n    [*] --> a\n    a --> [*]\n")
+}

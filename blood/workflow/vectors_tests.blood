@@ -1,0 +1,490 @@
+/// Runs the shared vectors conformance/workflows/*.json on a real PostgreSQL. The workflows are those of the
+/// reference, go/workflow/ledger_vector_test.go and failures_vector_test.go.
+namespace seroni.workflow.test
+
+@derive(std.Json)
+priv struct N { n: i64 }
+@derive(std.Json)
+priv struct Got { got: Vec<i64> }
+@derive(std.Json)
+priv struct Ended { ok: bool }
+@derive(std.Json)
+priv struct EndedLate { ok: bool, late: bool }
+@derive(std.Json)
+priv struct Approved { approved: bool }
+@derive(std.Json)
+priv struct Vote { v: i64 = 0 }
+@derive(std.Json)
+priv struct Nothing {}
+
+priv struct Book { keys: Vec<str> = [], calls: i64 = 0, lines: Vec<str> = [] }
+
+priv fn put_back(move book: std.sync.Shared<std.sync.Mutex<Book>>) { std.sync.Shared.release_mutex(move book) }
+
+layer Said(move book: std.sync.Shared<std.sync.Mutex<Book>>): seroni.workflow.Journal {
+    let state: std.sync.Shared<std.sync.Mutex<Book>> = move book
+    defer put_back(move state)
+    fn line(text: str) { std.sync.Shared.with_mutex(state, { mut b => b.lines.push(text.clone()) }) }
+}
+
+layer Kinds(move book: std.sync.Shared<std.sync.Mutex<Book>>, w: seroni.workflow.Workflows, pool: sql.pg.Pool): seroni.workflow.States needs {
+    seroni.workflow.Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
+} {
+    let state: std.sync.Shared<std.sync.Mutex<Book>> = move book
+    defer put_back(move state)
+
+    fn decide(mut tx: pg.Conn, _cx: seroni.Context, s: seroni.workflow.Step) -> seroni.workflow.Next fails { seroni.workflow.Failed, seroni.Error } {
+        let d = s.json<N>()?
+        let more = N { n: d.n + 1 }
+        let at = "${s.flow}/${s.state}"
+        if s.state == "refund" { return seroni.workflow.complete(Ended { ok: false }, d) }
+        if s.state == "done" { return seroni.workflow.complete(Ended { ok: true }, d) }
+        if s.state == "late" { return seroni.workflow.complete(EndedLate { ok: false, late: true }, more) }
+        if at == "p-tx/a" { return seroni.workflow.go("b", more) }
+        if at == "p-loop/a" { return seroni.workflow.go("b", more) }
+        if at == "p-loop/b" { return seroni.workflow.go("a", more) }
+        if at == "p-sleep/a" { return seroni.workflow.sleep(3600000, "b", more) }
+        if at == "p-deadline/a" { return seroni.workflow.sleep(7200000, "b", more) }
+        if s.state == "b" { return seroni.workflow.complete(Ended { ok: true }, more) }
+        if at == "f-tx-flaky/a" {
+            effect(mut tx, s.run, "a")?
+            if again(state) == 1 { fail seroni.workflow.failed("flaky") }
+            return seroni.workflow.go("done", more)
+        }
+        if at == "f-tx-sql-error/a" {
+            effect(mut tx, s.run, "a")?
+            let _ = seroni.data.exec(mut tx, seroni.data.Statement.new("SELECT 1/0")) catch { e => fail seroni.internal("SQL", "$e") }
+            return seroni.workflow.go("done", d)
+        }
+        if at == "swallows/a" {
+            let _ = try seroni.data.exec(mut tx, seroni.data.Statement.new("SELECT 1/0"))
+            return seroni.workflow.go("done", d)
+        }
+        if s.state == "ship" {
+            effect(mut tx, s.run, "ship")?
+            return if s.flow == "f-late-failure-active" { seroni.workflow.sleep(3600000, "done", d) } else { seroni.workflow.go("done", d) }
+        }
+        seroni.workflow.go("w", more)
+    }
+
+    fn call(cx: seroni.Context, s: seroni.workflow.Step) -> seroni.workflow.Next fails { seroni.workflow.Failed, seroni.Error } {
+        std.sync.Shared.with_mutex(state, { mut b => b.keys.push("${s.attempt}:${s.key()}") })
+        let call = again(state)
+        let d = s.json<N>()?
+        let more = N { n: d.n + 1 }
+        if s.flow == "f-step-timeout" {
+            // Looks at real time: the clock of these tests stands still.
+            let never = std.sync.WaitFlag.new()
+            let looks: i64 = 0
+            while looks < 1000 && !std.tasks.scope_cancelled() { let _ = never.wait_timeout(10000000); looks += 1 }
+            std.sync.WaitFlag.close(move never)
+            if looks < 1000 { fail seroni.workflow.failed("cancelled") }
+            return seroni.workflow.go("done", d)
+        }
+        if s.flow.starts_with("f-late") {
+            if call > 1 { return seroni.workflow.go("ship", more) }
+            provide { Kinds(state.share(), w, pool) } { let _ = seroni.workflow.deliver(w, pool, cx, seroni.workflow.Wake { run: s.run.clone(), seq: 1 })? }
+            if s.flow != "f-late-success" { fail seroni.workflow.fatal("duplicate", "already charging") }
+            return seroni.workflow.go("ship", more)
+        }
+        if s.flow.starts_with("p-fatal") { fail seroni.workflow.fatal("card_declined", "declined") }
+        if s.flow.starts_with("p-exhausted") { fail seroni.workflow.failed("boom") }
+        if s.attempt == 1 { fail seroni.workflow.failed("flaky") }
+        seroni.workflow.go("done", more)
+    }
+
+    fn wait(s: seroni.workflow.Step) -> seroni.workflow.Wait fails { seroni.workflow.Failed, seroni.Error } {
+        if s.flow == "f-wait-panic" { fail seroni.internal("", "wait function") }
+        if s.state == "ask" {
+            let w = seroni.workflow.wait_for("decision:k1").within(3600000, "hold")
+            w.keep_tokens = s.flow == "t-keep"
+            return w
+        }
+        if s.state == "hold" { return seroni.workflow.wait_for("go-on:k1") }
+        let w = seroni.workflow.wait_for("approval:k1")
+        if s.flow == "p-wait" { w.within(3600000, "late") } else { w }
+    }
+
+    fn signalled(mut tx: pg.Conn, _cx: seroni.Context, s: seroni.workflow.Step, signal: seroni.workflow.Signal) -> seroni.workflow.Next fails { seroni.workflow.Failed, seroni.Error } {
+        if s.state == "ask" {
+            let d = s.json<Got>()?
+            d.got.push(signal.json<Vote>()?.v)
+            return if d.got.len() == 2 { seroni.workflow.complete(Ended { ok: true }, d) } else { seroni.workflow.go("hold", d) }
+        }
+        if s.state == "hold" { return seroni.workflow.go("ask", s.json<Got>()?) }
+        if s.flow.starts_with("f-signal") {
+            effect(mut tx, s.run, "w")?
+            if again(state) == 1 {
+                if s.flow == "f-signal-panic" { fail seroni.internal("", "signal handler") }
+                fail seroni.workflow.failed("flaky")
+            }
+        }
+        let d = s.json<N>()?
+        seroni.workflow.complete(Ended { ok: signal.json<Approved>()?.approved }, N { n: d.n + 1 })
+    }
+}
+
+/// Which call of the process this is.
+priv fn again(book: std.sync.Shared<std.sync.Mutex<Book>>) -> i64 { std.sync.Shared.with_mutex(book, { mut b => b.calls += 1; b.calls }) }
+priv fn effect(mut tx: pg.Conn, run: str, label: str) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    let _ = seroni.data.exec(mut tx, seroni.data.Statement.new(r"INSERT INTO wf_effects (run_id, label) VALUES ($1, $2)").bind(run).bind(label)) catch { e => fail seroni.internal("SQL", "$e") }
+}
+
+priv fn state(name: str, kind: seroni.workflow.StateKind, to: Vec<str>) -> seroni.workflow.State {
+    seroni.workflow.State { name: name.clone(), kind, to: to.clone(), terminal: to.is_empty(), backoff_ms: [10000] }
+}
+priv fn flow(name: str, states: Vec<seroni.workflow.State>) -> seroni.workflow.Flow {
+    seroni.workflow.Flow { name: name.clone(), initial: states[0].name.clone(), states: states.clone() }
+}
+priv fn call_state(to: str, attempts: i64, error_to: str) -> seroni.workflow.State {
+    let s = state(if to == "ship" { "charge" } else { "call" }, .External, [to.clone()])
+    s.attempts = attempts
+    s.error_to = error_to.clone()
+    s
+}
+
+priv fn flows() -> Vec<seroni.workflow.Flow> {
+    let done = state("done", .Tx, [])
+    let refund = state("refund", .Tx, [])
+    let end = state("b", .Tx, [])
+    let staged = flow("p-tx", [state("a", .Tx, ["b"]), end.clone()])
+    staged.stages = [seroni.workflow.Stage { key: "prep", label: "Preparing" }, seroni.workflow.Stage { key: "done", label: "Done" }]
+    staged.states[0].stage = "prep"
+    staged.states[1].stage = "done"
+    let deadline = flow("p-deadline", [state("a", .Tx, ["b"]), end.clone()])
+    deadline.timeout_ms = 3600000
+    let endless = flow("p-loop", [state("a", .Tx, ["b"]), state("b", .Tx, ["a"])])
+    endless.max_transitions = 3
+    let w = state("w", .Wait, [])
+    let timed = w.clone()
+    timed.timeout_to = "late"
+    let flaky_wait = w.clone()
+    flaky_wait.attempts = 2
+    let a = state("a", .Tx, ["w"])
+    let twice = state("a", .Tx, ["done"])
+    twice.attempts = 2
+    let ship = state("ship", .Tx, ["done"])
+    let slow = call_state("done", 1, "")
+    slow.timeout_ms = 100
+    let ask = state("ask", .Wait, ["hold"])
+    ask.terminal = true
+    let hold = state("hold", .Wait, ["ask"])
+    [
+        staged, flow("p-ext-once", [call_state("done", 3, ""), done.clone()]),
+        flow("p-exhausted", [call_state("done", 2, ""), done.clone()]), flow("p-exhausted-target", [call_state("done", 2, "refund"), done.clone(), refund.clone()]),
+        flow("p-fatal", [call_state("done", 3, ""), done.clone()]), flow("p-fatal-target", [call_state("done", 3, "refund"), done.clone(), refund.clone()]),
+        flow("p-sleep", [state("a", .Tx, ["b"]), end]), deadline, flow("p-wait", [a.clone(), timed, state("late", .Tx, [])]), endless,
+        flow("f-tx-flaky", [state("a", .Tx, ["done"]), done.clone()]), flow("f-tx-sql-error", [twice.clone(), done.clone()]), flow("swallows", [twice, done.clone()]),
+        flow("f-wait", [a.clone(), w.clone()]), flow("f-signal-flaky", [a.clone(), flaky_wait.clone()]), flow("f-signal-panic", [a.clone(), flaky_wait]),
+        flow("f-wait-panic", [a, w.clone()]), flow("f-step-timeout", [slow, done.clone()]), flow("occupier", [w]),
+        flow("f-late-failure", [call_state("ship", 3, "refund"), ship.clone(), done.clone(), refund.clone()]),
+        flow("f-late-success", [call_state("ship", 3, "refund"), ship.clone(), done.clone(), refund.clone()]),
+        flow("f-late-failure-active", [call_state("ship", 3, "refund"), ship, done, refund]),
+        flow("t-release", [ask.clone(), hold.clone()]), flow("t-keep", [ask, hold]),
+    ]
+}
+
+priv fn set() -> seroni.workflow.Workflows {
+    seroni.workflow.Workflows { application: "orders", target_url: "https://orders.example.com/fc/dispatch/workflows", flows: flows() }
+}
+
+// ---- the use case that starts, resumes and cancels ----
+
+priv struct Act { step: seroni.data.ModuleStep }
+impl seroni.data.Command for Act {
+    fn name(_c: Self) -> str { "act" }
+    fn validate(_c: Self) fails { seroni.Error } {}
+    fn authorize(_c: Self, _cx: seroni.Context) fails { seroni.Error } {}
+    fn load(_c: Self, _cx: seroni.Context) -> Vec<seroni.data.Statement> { [] }
+    fn audit_data(_c: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<()> for Act {
+    fn loaded(_c: Self, _rows: [Vec<seroni.data.Row>]) -> () fails { seroni.Error } {}
+    fn authorize_loaded(_c: Self, _cx: seroni.Context, _r: ()) fails { seroni.Error } {}
+    fn execute(c: Self, _cx: seroni.Context, _r: ()) -> seroni.data.Decision fails { seroni.Error } {
+        .Commit(seroni.data.Plan.new(seroni.data.Event.new("orders:test:wf:acted", "x", Nothing {})).step(c.step.clone()))
+    }
+}
+priv fn act(pool: sql.pg.Pool, step: seroni.data.ModuleStep)
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.Ids } fails { seroni.Error } {
+    let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+    defer sql.pg.Pool.release(pool, move lease)
+    let cx = seroni.Context { client: "acme", correlation: "corr-1", principal: .Some("usr_1") }
+    provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None, seroni.metrics.Metrics.None, seroni.workflow.Steps(set()) } {
+        let _ = seroni.data.run<(), Act>(mut lease.conn, cx, Act { step: step.clone() }, seroni.data.ConflictPolicy.fail_fast())?
+    }
+}
+
+// ---- the platform ----
+
+priv struct Job { id: str, client: str, due: i64, wake: seroni.workflow.Wake, correlation: str, seen: str }
+priv const JOBS: str = "SELECT id, client_id, COALESCE((extract(epoch FROM (payload::text::jsonb->>'scheduledFor')::timestamptz) * 1000)::bigint, 0), payload::text::jsonb->>'payload', COALESCE(payload::text::jsonb->>'correlationId', ''), payload::text FROM outbox_messages WHERE type = 'DISPATCH_JOB' ORDER BY id"
+
+priv fn ask(pool: sql.pg.Pool, s: seroni.data.Statement) -> Vec<seroni.data.Row>
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+    defer sql.pg.Pool.release(pool, move lease)
+    seroni.data.query(mut lease.conn, s) catch { e => fail seroni.internal("SQL", "$e") }
+}
+priv fn jobs(pool: sql.pg.Pool) -> Vec<Job> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let out: Vec<Job> = []
+    for r in ask(pool, seroni.data.Statement.new(JOBS))? {
+        out.push(try {
+            Job { id: r.text(0)?, client: r.text(1)?, due: r.i64(2)?, correlation: r.text(4)?, seen: r.text(5)?,
+                wake: seroni.workflow.Wake.read(r.text(3)?) ?? seroni.workflow.Wake { run: "unreadable" } }
+        } catch { e => fail seroni.data.bad_column(e) })
+    }
+    out
+}
+
+/// What the platform remembers of the jobs: done, or not before a moment.
+priv struct Desk { done: Vec<str> = [], held: Vec<(str, i64)> = [], answers: Vec<str> = [] }
+priv fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }
+
+priv fn deliver_one(pool: sql.pg.Pool, mut desk: Desk, j: Job, bare: bool) needs {
+    seroni.workflow.States, seroni.workflow.Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
+} fails { seroni.Error } {
+    let cx = seroni.Context { client: j.client.clone(), correlation: if bare { "bare" } else { j.correlation.clone() }, principal: .Some("svc_workflowtest"), kind: "SERVICE" }
+    if !bare { cx.execution = .Some(j.id.clone()) }
+    let answer = seroni.workflow.deliver(set(), pool, cx, j.wake)?
+    if bare { desk.answers.push("retryInMs=${answer.retry_ms}") }
+    if answer.retry_ms == 0 { desk.done.push(j.id.clone()) } else { desk.held.push((j.id.clone(), wall_ms() + answer.retry_ms)) }
+}
+
+/// Delivers what is due until nothing is.
+priv fn run_due(pool: sql.pg.Pool, mut desk: Desk) needs {
+    seroni.workflow.States, seroni.workflow.Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
+} fails { seroni.Error } {
+    loop {
+        let any = false
+        for j in jobs(pool)? {
+            let from = j.due
+            for (id, at) in desk.held { if id == j.id { from = std.num.max(from, at) } }
+            if desk.done.contains(j.id) || from > wall_ms() { continue }
+            any = true
+            deliver_one(pool, mut desk, j, false)?
+        }
+        if !any { return }
+    }
+}
+
+// ---- the record ----
+
+priv const RECORD_SQL: str = r#"
+CREATE TABLE wf_effects (run_id text NOT NULL, label text NOT NULL, n serial);
+CREATE FUNCTION offs(ms bigint) RETURNS text LANGUAGE sql AS $f$ SELECT '+' || trim_scale(ms / 1000.0) || 's' $f$;
+CREATE FUNCTION mask(s text, run text, t0 bigint) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE m text;
+BEGIN
+  s := replace(s, run, 'RUN');
+  LOOP
+    m := substring(s from '\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z');
+    EXIT WHEN m IS NULL;
+    s := replace(s, m, offs((extract(epoch from m::timestamptz) * 1000)::bigint - t0));
+  END LOOP;
+  m := substring(s from ':dl:(\d+)$');
+  IF m IS NOT NULL THEN s := replace(s, ':dl:' || m, ':dl:' || offs(m::bigint * 1000 - t0)); END IF;
+  RETURN s;
+END $f$;
+CREATE FUNCTION rowmask(r jsonb, run text, t0 bigint, columns text[]) RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT jsonb_object_agg(c, CASE WHEN jsonb_typeof(r->c) = 'null' THEN 'null'::jsonb
+    WHEN c LIKE '%\_at' THEN to_jsonb(offs((extract(epoch from (r->>c)::timestamptz) * 1000)::bigint - t0))
+    ELSE to_jsonb(mask(r->>c, run, t0)) END) FROM unnest(columns) c $f$;
+CREATE FUNCTION record(run text, t0 bigint) RETURNS jsonb LANGUAGE sql AS $f$
+  WITH o AS (SELECT id, type, message_group g, payload::text::jsonb p FROM outbox_messages WHERE payload::text LIKE '%' || run || '%')
+  SELECT jsonb_build_object(
+    'run', (SELECT rowmask(to_jsonb(r) || jsonb_build_object('output', r.output::text, 'data', r.data::text), run, t0, ARRAY['workflow','state','current_state','stage','transitions',
+      'state_attempts','dispatch_seq','started_at','finished_at','wake_at','deadline_at','progress_pushed_at','cancel_requested_at','cancel_reason',
+      'error_code','error_step','error_message','output','data']) FROM fw_workflow_runs r WHERE r.id = run),
+    'transitions', COALESCE((SELECT jsonb_agg(rowmask(to_jsonb(t), run, t0, ARRAY['seq','state_name','state_kind','outcome','next_state','signal_token','attempts',
+      'error_code','error_message','detail','actor_id','started_at','finished_at','duration_ms']) ORDER BY t.seq) FROM fw_workflow_transitions t WHERE t.run_id = run), '[]'),
+    'wakeJobs', COALESCE((SELECT jsonb_agg(jsonb_build_object('idempotencyKey', mask(p->>'idempotencyKey', run, t0), 'scheduledFor', mask(p->>'scheduledFor', run, t0),
+      'code', p->'code', 'payload', mask(p->>'payload', run, t0)::jsonb, 'messageGroup', g) ORDER BY id) FROM o WHERE type = 'DISPATCH_JOB'), '[]'),
+    'pushes', COALESCE((SELECT jsonb_agg((mask(p::text, run, t0)::jsonb - 'pushId') || jsonb_build_object('messageGroup', mask(g, run, t0)) ORDER BY id) FROM o WHERE type = 'PUSH'), '[]'),
+    'events', COALESCE((SELECT jsonb_agg((mask(p::text, run, t0)::jsonb - 'correlationId' - 'causationId' - 'deduplicationId') || jsonb_build_object(
+      'data', mask(p->>'data', run, t0)::jsonb, 'rowMessageGroup', mask(g, run, t0),
+      'contextData', (SELECT jsonb_agg(CASE WHEN c->>'key' = 'executionId' THEN c || '{"value":"(generated)"}' ELSE c END ORDER BY i) FROM jsonb_array_elements(p->'contextData') WITH ORDINALITY x(c, i))
+      ) ORDER BY id) FROM o WHERE type = 'EVENT'), '[]'),
+    'effects', COALESCE((SELECT jsonb_agg(label ORDER BY n) FROM wf_effects WHERE run_id = run), '[]')) $f$;
+"#
+priv const COMPARE: str = r"SELECT k, (got->k)::text, (want->k)::text FROM (SELECT record($1, $2::bigint) || $3::jsonb AS got, $4::jsonb AS want) v, jsonb_object_keys(got || want) k
+    WHERE (got->k) IS DISTINCT FROM (want->k) AND NOT (k = 'effects' AND NOT want ? k)"
+
+priv fn duration_ms(text: str) -> i64 {
+    let n = std.num.parse_i64(text[..text.len() - 1]) ?? 0
+    if text.ends_with("h") { n * 3600000 } else { n * 1000 }
+}
+
+/// A database of its own, with what every service has and the functions above.
+priv fn fresh(name: str) -> sql.pg.Pool
+    needs { std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+    let config = pg.Config.from_url(url) catch { e => fail seroni.internal("URL", "$e") }
+    {
+        let first = pg.connect(config) catch { e => fail seroni.internal("SQL", "$e") }
+        defer pg.Conn.close(move first)
+        let _ = first.simple_query("SET client_min_messages = warning") catch { e => fail seroni.internal("SQL", "$e") }
+        let _ = first.simple_query("DROP DATABASE IF EXISTS $name WITH (FORCE)") catch { e => fail seroni.internal("SQL", "$e") }
+        let _ = first.simple_query("CREATE DATABASE $name") catch { e => fail seroni.internal("SQL", "$e") }
+    }
+    config.database = name.clone()
+    let many = sql.pg.PoolConfig.from_pg(config)
+    many.max_size = 3
+    let pool = sql.pg.Pool.open(many) catch { e => fail seroni.internal("POOL", "$e") }
+    errdefer { sql.pg.Pool.close(move pool) }
+    {
+        let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+        defer sql.pg.Pool.release(pool, move lease)
+        let all = seroni.data.outbox_migrations()
+        for m in seroni.workflow.migrations() { all.push(m.clone()) }
+        let _ = seroni.data.migrate(mut lease.conn, all) catch { e => fail seroni.internal("MIGRATE", "$e") }
+        let _ = lease.conn.simple_query(RECORD_SQL) catch { e => fail seroni.internal("SQL", "$e") }
+        assert_prepared(mut lease.conn)?
+    }
+    pool
+}
+/// The four tables get five partitions each, and a second call has nothing to do.
+priv fn assert_prepared(mut db: pg.Conn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let first = seroni.workflow.prepare(mut db)?
+    let second = seroni.workflow.prepare(mut db)?
+    if first.len() != 20 || !second.is_empty() { fail seroni.internal("PARTITIONS", "$first $second") }
+}
+priv const EMPTY: str = "TRUNCATE outbox_messages, fw_workflow_runs, fw_workflow_transitions, fw_workflow_resumes, fw_workflow_attributes, fw_workflow_unique_keys, fw_workflow_waits, wf_effects"
+
+priv const T0: i64 = 1793606400000000000
+
+@derive(std.Json)
+priv struct Resumption { resume: Option<str> = .None, data: Option<Vote> = .None, outcome: Option<str> = .None, deliver: Option<bool> = .None, advance: Option<str> = .None }
+
+/// Applies one step of a vector run.
+priv fn play(pool: sql.pg.Pool, mut desk: Desk, run: str, step: str) needs {
+    seroni.workflow.States, seroni.workflow.Journal, seroni.metrics.Metrics, seroni.http.Hands, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
+    std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
+} fails { seroni.Error } {
+    if step == "run" { return run_due(pool, mut desk)? }
+    if step.starts_with("advance:") { return seroni.http.Hands.turn(duration_ms(step[8..])) }
+    if step == "resume" { return act(pool, seroni.workflow.resume("approval:k1", Approved { approved: true }))? }
+    if step == "cancel" { return act(pool, seroni.workflow.cancel(run, "no longer needed"))? }
+    if step == "ghost" {
+        let _ = ask(pool, seroni.data.Statement.new(r"UPDATE fw_workflow_runs SET workflow = 'ghost' WHERE id = $1").bind(run))?
+        return
+    }
+    if step == "deliver" {
+        for j in jobs(pool)? { if !desk.done.contains(j.id) { return deliver_one(pool, mut desk, j, true)? } }
+    }
+    if step == "redeliver" {
+        let last: Option<Job> = .None
+        for j in jobs(pool)? { if desk.done.contains(j.id) { last = .Some(Job { id: j.id.clone(), client: j.client.clone(), due: 0, wake: j.wake.clone(), correlation: "", seen: "" }) } }
+        if last is .Some(j) { return deliver_one(pool, mut desk, j, true)? }
+    }
+    if step == "occupy" {
+        let other = seroni.workflow.new_run()
+        act(pool, seroni.workflow.start("occupier", other, Nothing {}, N { n: 0 }).step())?
+        for j in jobs(pool)? { if j.wake.run == other { deliver_one(pool, mut desk, j, false)? } }
+        return
+    }
+    fail seroni.internal("STEP", "the step $step cannot be done")
+}
+
+/// Everything in which the runs of a vector differ from what it says.
+priv fn differences(file: str, database: str) -> (Vec<str>, u64) needs {
+    seroni.http.Hands, seroni.Ids, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
+} fails { seroni.Error } {
+    let text = std.sys.Fs.read_text("../conformance/workflows/$file") catch { _ => fail seroni.internal("FILE", file) }
+    let pool = fresh(database)?
+    defer sql.pg.Pool.close(move pool)
+    let out: Vec<str> = []
+    let count: u64 = 0
+    for r in ask(pool, seroni.data.Statement.new(r"SELECT key, value->>'kind', (value->'steps')::text, (value->'expect')::text FROM jsonb_each($1::jsonb->'runs') ORDER BY key").bind(text))? {
+        count += 1
+        let (name, kind, steps, want) = try { (r.text(0)?, r.text(1)?, r.text(2)?, r.text(3)?) } catch { e => fail seroni.data.bad_column(e) }
+        let _ = ask(pool, seroni.data.Statement.new(EMPTY))?
+        let book = std.sync.Shared.new_mutex<Book>(Book {})
+        defer std.sync.Shared.release_mutex(move book)
+        let desk = Desk {}
+        let run = seroni.workflow.new_run()
+        let t0 = wall_ms()
+        act(pool, seroni.workflow.start(kind, run, Nothing {}, N { n: 0 }).step())?
+        provide { Said(book.share()), seroni.metrics.Metrics.None } {
+            provide { Kinds(book.share(), set(), pool) } {
+                for step in std.json.decode<Vec<str>>(steps) catch { _ => fail seroni.internal("STEPS", steps) } {
+                    play(pool, mut desk, run, step) catch { e => out.push("$name $step: ${e.code} ${e.message} ${e.cause}") }
+                }
+            }
+        }
+        let (keys, lines) = std.sync.Shared.with_mutex(book, { b => (b.keys.clone(), b.lines.clone()) })
+        let masked = [k.replace(run, "RUN") for k in keys]
+        let failures: Vec<str> = []
+        let own = "{\"dispositions\":${std.json.encode(desk.answers)},\"externalKeys\":${std.json.encode(masked)},\"failures\":${std.json.encode(failures)}}"
+        let before = out.len()
+        for d in ask(pool, seroni.data.Statement.new(COMPARE).bind(run).bind(t0).bind(own).bind(want))? {
+            out.push("$name ${d.text(0) ?? ""}\n  got  ${d.text(1) ?? "nothing"}\n  want ${d.text(2) ?? "nothing"}")
+        }
+        if out.len() > before { out.push("$name said $lines") }
+    }
+    (out, count)
+}
+
+test "ledger.json: fourteen runs leave exactly the record that every language leaves" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } { provide { seroni.Ids.Live } {
+        let (wrong, count) = differences("ledger.json", "wf_ledger")?
+        for w in wrong { std.sys.Stdio.eprintln(w) }
+        assert wrong.len() == 0
+        assert count == 14
+    } } }
+}
+
+test "failures.json: failed attempts, late outcomes, time-outs and repeated deliveries" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } { provide { seroni.Ids.Live } {
+        let (wrong, count) = differences("failures.json", "wf_failures")?
+        for w in wrong { std.sys.Stdio.eprintln(w) }
+        assert wrong.len() == 0
+        assert count == 11
+    } } }
+}
+
+@derive(std.Json)
+priv struct TokenWant { status: str, state: Option<str> = .None, got: Vec<i64> }
+@derive(std.Json)
+priv struct TokenCase { name: str, kind: str, claim: Vec<str> = [], steps: Vec<Resumption>, expect: TokenWant }
+@derive(std.Json)
+priv struct TokenVector { cases: Vec<TokenCase> }
+
+test "tokens.json: how long a run holds a token, and what a signal does meanwhile" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } { provide { seroni.Ids.Live } {
+        let vector = std.json.decode<TokenVector>(std.sys.Fs.read_text("../conformance/workflows/tokens.json")?)?
+        let pool = fresh("wf_tokens")?
+        defer sql.pg.Pool.close(move pool)
+        let wrong: Vec<str> = []
+        for c in vector.cases {
+            let _ = ask(pool, seroni.data.Statement.new(EMPTY))?
+            let book = std.sync.Shared.new_mutex<Book>(Book {})
+            defer std.sync.Shared.release_mutex(move book)
+            let desk = Desk {}
+            let run = seroni.workflow.new_run()
+            let start = seroni.workflow.start(c.kind, run, Nothing {}, Got { got: [] })
+            for t in c.claim { start.claims.push(t.clone()) }
+            act(pool, start.step())?
+            provide { Said(book.share()), seroni.metrics.Metrics.None } { provide { Kinds(book.share(), set(), pool) } {
+                for s in c.steps {
+                    if s.advance is .Some(d) { seroni.http.Hands.turn(duration_ms(d)) }
+                    if s.deliver is .Some(_) { run_due(pool, mut desk)? }
+                    if s.resume is .Some(token) {
+                        // `go-on` has no data; its handler does not look.
+                        let v = match s.data { .Some(vote) => vote.v, .None => 0 }
+                        let sent = try act(pool, seroni.workflow.resume_required(token, Vote { v }))
+                        let outcome = match sent { .Ok(_) => "stored", .Err(e) => if e.code == seroni.workflow.WAIT_NOT_FOUND { "not_found" } else { "${e.code} ${e.cause}" } }
+                        if s.outcome != .Some(outcome.clone()) { wrong.push("${c.name}: $token $v was $outcome") }
+                    }
+                }
+            } }
+            let r = ask(pool, seroni.data.Statement.new(r"SELECT state, current_state, replace((data->'got')::text, ' ', '') FROM fw_workflow_runs WHERE id = $1").bind(run))?[0]
+            if r.text(0)? != c.expect.status || r.text(2)? != std.json.encode(c.expect.got) || (c.expect.state is .Some(at) && at != r.text(1)?) {
+                wrong.push("${c.name}: ${r.text(0)?} at ${r.text(1)?} with ${r.text(2)?}")
+            }
+        }
+        for w in wrong { std.sys.Stdio.eprintln(w) }
+        assert wrong.len() == 0
+        assert vector.cases.len() == 7
+    } } }
+}

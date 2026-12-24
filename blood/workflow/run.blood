@@ -1,0 +1,107 @@
+/// The rows of the workflows' tables, as the other languages write them (workflows contract, section 3).
+namespace seroni.workflow
+
+@derive(Eq, Show)
+priv struct Run {
+    id: str, client: str, flow: str, version: i64,
+    state: str, current: str, stage: str,
+    started_by: Option<str>, correlation: str,
+    seq: i64, transitions: i64, attempts: i64,
+    wake: Option<std.time.Timestamp>, created: std.time.Timestamp, updated: std.time.Timestamp,
+    started: Option<std.time.Timestamp>, finished: Option<std.time.Timestamp>, deadline: Option<std.time.Timestamp>,
+    cancelled: bool, cancel_by: Option<str>,
+    purge: bool, purged: Option<std.time.Timestamp>, pushed: Option<std.time.Timestamp>,
+    input: Option<str>, data: Option<str>, output: Option<str>,
+    code: Option<str>, step: Option<str>, message: Option<str>,
+}
+
+priv fn is_ended(state: str) -> bool { state == "COMPLETED" || state == "FAILED" || state == "CANCELLED" }
+
+priv const LOCK_RUN: str = r"SELECT pg_try_advisory_xact_lock(hashtext('fw_workflow_run'), hashtext($1))"
+priv const READ_RUN: str = r"SELECT id, client_id, workflow, version, state, current_state, COALESCE(stage, ''), started_by, correlation_id,
+    dispatch_seq, transitions, state_attempts,
+    (extract(epoch FROM wake_at) * 1000000)::bigint, (extract(epoch FROM created_at) * 1000000)::bigint, (extract(epoch FROM updated_at) * 1000000)::bigint,
+    (extract(epoch FROM started_at) * 1000000)::bigint, (extract(epoch FROM finished_at) * 1000000)::bigint, (extract(epoch FROM deadline_at) * 1000000)::bigint,
+    cancel_requested_at IS NOT NULL, cancel_requested_by,
+    purge_when_finished, (extract(epoch FROM purged_at) * 1000000)::bigint, (extract(epoch FROM progress_pushed_at) * 1000000)::bigint,
+    input, data, output, error_code, error_step, error_message
+    FROM fw_workflow_runs WHERE id = $1 AND client_id = $2"
+/// A start, a signal and a cancel raise `dispatch_seq` too, without the run's lock: it is only ever added to.
+priv const SAVE_RUN: str = r"UPDATE fw_workflow_runs
+    SET state = $3, current_state = $4, stage = $5, dispatch_seq = dispatch_seq + $6::int, transitions = $7, state_attempts = $8, wake_at = $9,
+        updated_at = $10, started_at = $11, finished_at = $12, purged_at = $13, input = $14, data = $15, output = $16,
+        error_code = $17, error_step = $18, error_message = $19
+    WHERE id = $1 AND client_id = $2 RETURNING dispatch_seq"
+priv const ADD_TRANSITION: str = r"INSERT INTO fw_workflow_transitions (
+        run_id, seq, client_id, state_name, state_kind, outcome, next_state, signal_token,
+        attempts, error_code, error_message, actor_id, started_at, finished_at, duration_ms
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"
+
+/// To PostgreSQL's precision, so that a moment read back is the one written.
+priv fn now() -> std.time.Timestamp needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    std.time.Timestamp { ns: t.ns - t.ns % 1000 }
+}
+priv fn later_by(t: std.time.Timestamp, ms: i64) -> std.time.Timestamp { std.time.Timestamp { ns: t.ns + ms * 1000000 } }
+priv fn ms_between(from: std.time.Timestamp, to: std.time.Timestamp) -> i64 { (to.ns - from.ns) / 1000000 }
+priv fn text_at(t: Option<std.time.Timestamp>) -> Option<str> { match t { .Some(at) => .Some(seroni.instant_text(at)), .None => .None } }
+priv fn some_text(s: str) -> Option<str> { if s.is_empty() { .None } else { .Some(s.clone()) } }
+
+priv fn broken(e: pg.Error) -> seroni.Error { seroni.internal("WORKFLOW", "$e") }
+priv fn rows(mut tx: pg.Conn, s: seroni.data.Statement) -> Vec<seroni.data.Row> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    seroni.data.query(mut tx, s) catch { e => fail broken(e) }
+}
+priv fn change(mut tx: pg.Conn, s: seroni.data.Statement) -> i64 needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    seroni.data.exec(mut tx, s) catch { e => fail broken(e) }
+}
+priv fn sql(text: str) -> seroni.data.Statement { seroni.data.Statement.new(text) }
+
+priv fn at_of(r: seroni.data.Row, column: u64) -> Option<std.time.Timestamp> fails { seroni.data.BadColumn } {
+    let text = match r.opt_text(column)? { .Some(t) => t, .None => return .None }
+    let us = std.num.parse_i64(text) ?? fail seroni.data.BadColumn { column, wanted: "a moment" }
+    .Some(std.time.Timestamp { ns: us * 1000 })
+}
+
+priv fn read_run(mut tx: pg.Conn, id: str, client: str) -> Option<Run> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    let found = rows(mut tx, sql(READ_RUN).bind(id).bind(client))?
+    if found.is_empty() { return .None }
+    .Some(run_of(found[0]) catch { e => fail seroni.data.bad_column(e) })
+}
+
+priv fn run_of(r: seroni.data.Row) -> Run fails { seroni.data.BadColumn } {
+    let missing = seroni.data.BadColumn { column: 13, wanted: "a moment" }
+    Run {
+        id: r.text(0)?, client: r.text(1)?, flow: r.text(2)?, version: r.i64(3)?, state: r.text(4)?, current: r.text(5)?, stage: r.text(6)?,
+        started_by: r.opt_text(7)?, correlation: r.text(8)?, seq: r.i64(9)?, transitions: r.i64(10)?, attempts: r.i64(11)?,
+        wake: at_of(r, 12)?, created: at_of(r, 13)? ?? fail missing.clone(), updated: at_of(r, 14)? ?? fail missing.clone(),
+        started: at_of(r, 15)?, finished: at_of(r, 16)?, deadline: at_of(r, 17)?,
+        cancelled: r.bool(18)?, cancel_by: r.opt_text(19)?, purge: r.bool(20)?, purged: at_of(r, 21)?, pushed: at_of(r, 22)?,
+        input: r.opt_text(23)?, data: r.opt_text(24)?, output: r.opt_text(25)?, code: r.opt_text(26)?, step: r.opt_text(27)?, message: r.opt_text(28)?,
+    }
+}
+
+/// Writes the run back. `more` is what is added to its number of wake-ups, which is read back.
+priv fn save(mut run: Run, mut tx: pg.Conn, more: i64, at: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    run.updated = at
+    let s = sql(SAVE_RUN).bind(run.id).bind(run.client).bind(run.state).bind(run.current).bind_opt(some_text(run.stage)).bind(more)
+        .bind(run.transitions).bind(run.attempts).bind_opt(text_at(run.wake)).bind(seroni.instant_text(at)).bind_opt(text_at(run.started))
+        .bind_opt(text_at(run.finished)).bind_opt(text_at(run.purged)).bind_opt(run.input).bind_opt(run.data).bind_opt(run.output)
+        .bind_opt(run.code).bind_opt(run.step).bind_opt(run.message)
+    let saved = rows(mut tx, s)?
+    if saved.is_empty() { fail seroni.internal("WORKFLOW", "the run ${run.id} is gone") }
+    run.seq = saved[0].i64(0) catch { e => fail seroni.data.bad_column(e) }
+}
+
+/// One line of a run's ledger.
+priv struct Line {
+    state: str, kind: str, outcome: str, attempts: i64 = 1, started: std.time.Timestamp, finished: std.time.Timestamp,
+    next: Option<str> = .None, token: Option<str> = .None, code: Option<str> = .None, message: Option<str> = .None, actor: Option<str> = .None,
+}
+
+/// Adds the line and counts it.
+priv fn note(mut run: Run, mut tx: pg.Conn, l: Line) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    run.transitions += 1
+    let _ = change(mut tx, sql(ADD_TRANSITION).bind(run.id).bind(run.transitions).bind(run.client).bind(l.state).bind(l.kind).bind(l.outcome)
+        .bind_opt(l.next).bind_opt(l.token).bind(l.attempts).bind_opt(l.code).bind_opt(l.message).bind_opt(l.actor)
+        .bind(seroni.instant_text(l.started)).bind(seroni.instant_text(l.finished)).bind(ms_between(l.started, l.finished)))?
+}

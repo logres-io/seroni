@@ -16,17 +16,18 @@ priv fn settings() -> Vec<seroni.config.Declared> {
         seroni.config.Declared { module: "logres", setting: seroni.config.text("logres.client-id", "The OAuth client of the service's own account.").must() },
         seroni.config.Declared { module: "logres", setting: seroni.config.secret("logres.client-secret", "Its secret.").must() },
         seroni.config.Declared { module: "logres", setting: seroni.config.secret("logres.receivers.signing-secret", "What the platform signs its deliveries with.").must() },
-        seroni.config.Declared { module: "logres", setting: seroni.config.text("logres.subscription-target-base-url", "Where the platform reaches this service.") },
+        seroni.config.Declared { module: "logres", setting: seroni.config.text("logres.subscription-target-base-url", "Where the platform reaches this service.").must() },
     ]
     for d in seroni.http.settings.cors() { all.push(d.clone()) }
     for d in seroni.http.settings.metrics() { all.push(d.clone()) }
     for d in seroni.logres.settings.push() { all.push(d.clone()) }
+    for d in seroni.logres.settings.workflows() { all.push(d.clone()) }
     for d in seroni.mail.senders.settings() { all.push(d.clone()) }
     all
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.data.Modules.None, seroni.http.RequestLog.Stderr } {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.http.RequestLog.Stderr } {
         let all = seroni.auth.routes()
         for r in routes() { all.push(r.clone()) }
         let args = std.os.args()
@@ -50,7 +51,7 @@ priv fn not_started(why: str) -> NotStarted { NotStarted { why: why.clone() } }
 /// Runs the service, or `sync [--dry-run]`. The exit code.
 priv fn start(args: [str]) -> u8 needs {
     std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Signals,
-    std.sys.Stdio, std.tasks.Tasks, seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.http.RequestLog
+    std.sys.Stdio, std.tasks.Tasks, seroni.Ids, seroni.data.Phases, seroni.http.RequestLog
 } fails { NotStarted } {
     let values = seroni.config.read(".", Map.new(), settings(), seroni.config.Rules {}) catch { p => fail not_started(std.text.join([x.text() for x in p.list], "\n  ")) }
     for w in values.warnings { seroni.http.RequestLog.line("warning $w") }
@@ -75,9 +76,10 @@ priv fn start(args: [str]) -> u8 needs {
     }
     let problems = sign_in.problems(local)
     for p in receivers.problems([PARCEL_SENT]) { problems.push(p.clone()) }
-    let reach = seroni.logres.Reach { jobs: true }
-    if (try values.text("logres.subscription-target-base-url")) is .Ok(b) { reach.base = .Some(b.clone()) }
-    // A service without the address runs all the same; only `sync` needs it.
+    let base = values.text("logres.subscription-target-base-url") catch { e => fail not_started("$e") }
+    let reach = seroni.logres.Reach { jobs: true, base: .Some(base.clone()) }
+    let (chasing, repairs) = seroni.logres.settings.workflows_of(values, "orders", seroni.logres.workflows.target(base, receivers), flows()) catch { e => fail not_started("$e") }
+    for p in chasing.problems() { problems.push(p.clone()) }
     if args.len() > 0 { for p in definitions().problems("orders", reach) { problems.push(p.clone()) } }
     if seroni.logres.settings.push_warning(values) is .Some(w) { seroni.http.RequestLog.line("warning $w") }
     let push = try seroni.logres.settings.topics_of(values, "orders", topics())
@@ -110,22 +112,22 @@ priv fn start(args: [str]) -> u8 needs {
 
     let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url.reveal()) catch { _ => fail not_started("database.instances.main.url is not a PostgreSQL URL") })
     let times = seroni.logres.JobTimes {}
-    // A request holds one connection at a time; a job may need a second one to keep its lock.
-    config.max_size = workers + 2 * times.workers
+    // A request holds one connection at a time; a job may need a second one to keep its lock. The last is the repair's.
+    config.max_size = workers + 2 * times.workers + 1
     config.idle_ttl_ns = 60000000000
     config.test_on_checkout = true
     let pool = sql.pg.Pool.open(config) catch { e => fail not_started("$e") }
     defer sql.pg.Pool.close(move pool)
     migrate_all(pool)?
 
-    provide { http.DnsLookup, seroni.mail.senders.Smtp(mail_set.server), seroni.mail.senders.Mail(mail_set.way, [CONFIRMATION]), seroni.http.CrossOrigin.Allow(cors), seroni.http.Limiters.Memory(100000), seroni.metrics.Metrics.Memory(families(), metrics_set.max_series) } {
+    provide { http.DnsLookup, seroni.workflow.Steps(chasing), Chasing, seroni.logres.workflows.Logged, seroni.mail.senders.Smtp(mail_set.server), seroni.mail.senders.Mail(mail_set.way, [CONFIRMATION]), seroni.http.CrossOrigin.Allow(cors), seroni.http.Limiters.Memory(100000), seroni.metrics.Metrics.Memory(families(), metrics_set.max_series) } {
         provide { http.ClientFetch(client) } {
             provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), seroni.auth.database.FieldReplay(pool), seroni.auth.FieldPermissions.ByMode(field_grants()), Parcels(pool), Jobs(pool), seroni.locks.database.Store(pool), seroni.logres.JobQueue.Memory(100) } {
                 provide { seroni.auth.Keys.Remote, seroni.logres.ServiceAccount.Remote(own_id, own_secret) } {
                     provide { OrdersApi(pool, issuer.clone()), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
-                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()) } {
-                            seroni.logres.serve_with_jobs(seroni.http.Listen { port, workers, public }, times) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
+                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()) } {
+                            seroni.logres.workflows.serve(seroni.http.Listen { port, workers, public }, times, chasing, pool, repairs) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
                         }
                     }
                 }
@@ -140,6 +142,7 @@ priv fn families() -> Vec<seroni.metrics.Family> {
     let all = seroni.http.metrics()
     for f in seroni.data.metrics() { all.push(f.clone()) }
     for f in seroni.mail.metrics() { all.push(f.clone()) }
+    for f in seroni.workflow.metrics() { all.push(f.clone()) }
     all.push(seroni.metrics.counter("orders_pieces_total", "Pieces ordered.", []))
     all
 }
@@ -171,7 +174,10 @@ priv fn migrate_all(pool: sql.pg.Pool) needs {
     for m in seroni.locks.database.migrations() { all.push(m.clone()) }
     for m in seroni.logres.migrations() { all.push(m.clone()) }
     for m in seroni.idempotency.database.migrations() { all.push(m.clone()) }
+    for m in seroni.workflow.migrations() { all.push(m.clone()) }
     for m in migrations() { all.push(m.clone()) }
     let count = seroni.data.migrate(mut lease.conn, all) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
     seroni.http.RequestLog.line("migrations applied=$count")
+    // Without the partitions of this week no run can start. The repair makes those of later weeks.
+    let _ = seroni.workflow.prepare(mut lease.conn) catch { e => fail not_started("the workflow partitions: ${e.cause}") }
 }

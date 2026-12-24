@@ -1,0 +1,48 @@
+/// The wake-ups of workflows, as the platform delivers them (workflows contract, section 7).
+namespace seroni.logres.workflows
+
+priv const ROUTE: str = "logres.dispatch/workflows"
+
+/// Where the platform reaches the workflows: the `target_url` of `seroni.workflow.Workflows`.
+pub fn target(base: str, receivers: seroni.logres.Receivers) -> str { "${base.strip_suffix("/") ?? base.clone()}${receivers.prefix}/dispatch/workflows" }
+
+/// Adds `POST {prefix}/dispatch/workflows` to the service's own routes. The platform's signature lets a call in.
+pub layer WithWorkflows(receivers: seroni.logres.Receivers, w: seroni.workflow.Workflows, pool: sql.pg.Pool): seroni.http.Api needs {
+    seroni.http.Api, seroni.workflow.States, seroni.workflow.Journal, seroni.logres.ServiceAccount, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.Ids,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = own_routes()
+        if !w.flows.is_empty() { all.push(seroni.http.post(ROUTE, "${receivers.prefix}/dispatch/workflows", .Public)) }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != ROUTE { return own_handle(call)? }
+        provide { Wakes(w, pool) } { seroni.logres.dispatch(receivers, "workflows", call.head, call.body, call.correlation, .Some(call.trace.clone()))? }
+    }
+}
+priv fn own_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn own_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }
+
+priv layer Wakes(w: seroni.workflow.Workflows, pool: sql.pg.Pool): seroni.logres.Handlers needs {
+    seroni.workflow.States, seroni.workflow.Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random,
+    std.sys.TlsRoots, std.tasks.Tasks
+} {
+    fn patterns() -> Vec<str> { ["${w.application}:workflow:*"] }
+    fn receive(cx: seroni.Context, d: seroni.logres.Delivery) -> seroni.logres.Outcome fails { seroni.Error, seroni.logres.Reject } {
+        let wake = seroni.workflow.Wake.read(d.data ?? "")
+        let answer = seroni.workflow.deliver(w, pool, cx, wake ?? fail seroni.logres.reject("this is no wake-up of a workflow"))?
+        if answer.retry_ms > 0 { .Later { ms: answer.retry_ms } } else { .Done }
+    }
+}
+
+/// Writes the engine's lines to the service's log.
+pub layer Logged: seroni.workflow.Journal needs { seroni.http.RequestLog } { fn line(text: str) { seroni.http.RequestLog.line(text) } }
+
+/// The diagrams of the workflows, for `Definitions.processes`.
+pub fn processes(w: seroni.workflow.Workflows) -> Vec<seroni.logres.ProcessDef> {
+    [seroni.logres.ProcessDef {
+        code: "${w.application}:workflow:${f.name}", name: f.name.clone(), description: if f.description.is_empty() { .None } else { .Some(f.description.clone()) },
+        diagram_type: .Some("mermaid"), body: .Some(f.mermaid()),
+    } for f in w.flows]
+}

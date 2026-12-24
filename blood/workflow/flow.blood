@@ -1,0 +1,145 @@
+/// A workflow as data: its states and where each may go. Start-up checks the graph and the diagram is drawn from
+/// it (workflows contract, sections 4 and 5).
+namespace seroni.workflow
+
+@derive(Copy, Eq, Show)
+pub enum StateKind {
+    /// Decides and writes in one transaction with the step to the next state.
+    Tx,
+    /// Calls another service, with no transaction open and no connection held.
+    External,
+    /// Waits for a signal, or for a time.
+    Wait,
+}
+pub fn StateKind.text(k: StateKind) -> str { match k { .Tx => "TX", .External => "EXTERNAL", .Wait => "WAIT" } }
+
+@derive(Eq, Show)
+pub struct State {
+    /// `[a-z][a-z0-9-]{0,62}`
+    pub name: str,
+    pub kind: StateKind = .Tx,
+    /// The states its handler may name. Another one ends the run as `UNDECLARED_TRANSITION`.
+    pub to: Vec<str> = [],
+    /// Its handler may complete or fail the run.
+    pub terminal: bool = false,
+    /// Where a wait may go when its time is up.
+    pub timeout_to: str = "",
+    /// Where the run goes when the state failed for good. Without it the run fails.
+    pub error_to: str = "",
+    /// For people, in the diagram.
+    pub label: str = "",
+    /// The key of one of the workflow's stages.
+    pub stage: str = "",
+    /// How many attempts in all.
+    pub attempts: i64 = 3,
+    /// The pause after each failed attempt; the last one repeats.
+    pub backoff_ms: Vec<i64> = [10000, 60000, 300000],
+    /// How long one attempt of an external state may take.
+    pub timeout_ms: i64 = 30000,
+}
+
+/// A milestone that people see. Several states may share one.
+@derive(Eq, Show)
+pub struct Stage { pub key: str, pub label: str }
+
+@derive(Eq, Show)
+pub struct Flow {
+    /// `[a-z][a-z0-9-]{0,62}`
+    pub name: str,
+    pub initial: str,
+    pub states: Vec<State>,
+    pub description: str = "",
+    pub version: i64 = 1,
+    /// How many runs one client may have under way.
+    pub max_active: i64 = 100,
+    pub max_transitions: i64 = 256,
+    /// How long a run may take in all; 0 is without limit.
+    pub timeout_ms: i64 = 0,
+    /// Forget the input, the data, the output and the signals when a run ends.
+    pub purge: bool = false,
+    pub stages: Vec<Stage> = [],
+}
+
+pub const YEAR_MS: i64 = 31536000000
+
+pub fn Flow.state(f: Flow, name: str) -> Option<State> {
+    for s in f.states { if s.name == name { return .Some(s.clone()) } }
+    .None
+}
+
+pub fn State.pause_ms(s: State, attempt: i64) -> i64 {
+    if s.backoff_ms.is_empty() { return 10000 }
+    s.backoff_ms[std.num.min(std.num.max(attempt - 1, 0).to_u64(), s.backoff_ms.len() - 1)]
+}
+
+/// Everything wrong with a workflow, for the start-up report.
+pub fn Flow.problems(f: Flow) -> Vec<str> {
+    let out: Vec<str> = []
+    let named = "workflow \"${f.name}\""
+    if !is_name(f.name) { out.push("workflow name \"${f.name}\" must match [a-z][a-z0-9-]{0,62}") }
+    if f.version < 1 { out.push("$named: version must be >= 1") }
+    if f.max_active < 1 || f.max_active > 10000 { out.push("$named: max_active must be 1..10000") }
+    if f.max_transitions < 1 || f.max_transitions > 10000 { out.push("$named: max_transitions must be 1..10000") }
+    if f.timeout_ms < 0 || f.timeout_ms > YEAR_MS { out.push("$named: timeout_ms must be 0..$YEAR_MS (365 days)") }
+    if f.state(f.initial) is .None { out.push("$named: initial state \"${f.initial}\" is not defined") }
+    let keys: Vec<str> = []
+    for s in f.stages {
+        if !is_name(s.key) { out.push("$named: stage key \"${s.key}\" must match [a-z][a-z0-9-]{0,62}") }
+        if keys.contains(s.key) { out.push("$named: duplicate stage key \"${s.key}\"") }
+        keys.push(s.key.clone())
+    }
+    let seen: Vec<str> = []
+    for s in f.states {
+        let at = "$named state \"${s.name}\""
+        if !is_name(s.name) { out.push("$at: the name must match [a-z][a-z0-9-]{0,62}") }
+        if seen.contains(s.name) { out.push("$at: declared twice") }
+        seen.push(s.name.clone())
+        if s.attempts < 1 || s.attempts > 20 { out.push("$at: attempts must be 1..20") }
+        for b in s.backoff_ms { if b < 0 { out.push("$at: a pause must not be negative") } }
+        if s.timeout_ms < 1 || s.timeout_ms > MAX_STEP_MS { out.push("$at: timeout_ms must be 1..$MAX_STEP_MS (5 minutes)") }
+        if !s.stage.is_empty() && !keys.is_empty() && !keys.contains(s.stage) { out.push("$at: stage \"${s.stage}\" is not declared") }
+        let next = targets(s)
+        if next.is_empty() && !s.terminal { out.push("$at: name the states it goes to, or make it terminal") }
+        for t in next { if f.state(t) is .None { out.push("$at: goes to \"$t\", which is not defined") } }
+    }
+    let reached: Vec<str> = [f.initial.clone()]
+    let i: u64 = 0
+    while i < reached.len() {
+        if f.state(reached[i]) is .Some(s) { for t in targets(s) { if !reached.contains(t) { reached.push(t.clone()) } } }
+        i += 1
+    }
+    for s in f.states { if !reached.contains(s.name) { out.push("$named state \"${s.name}\": cannot be reached from \"${f.initial}\"") } }
+    out
+}
+
+pub const MAX_STEP_MS: i64 = 300000
+
+priv fn targets(s: State) -> Vec<str> {
+    let out = s.to.clone()
+    if !s.timeout_to.is_empty() { out.push(s.timeout_to.clone()) }
+    if !s.error_to.is_empty() { out.push(s.error_to.clone()) }
+    out
+}
+
+priv fn is_name(s: str) -> bool {
+    if s.is_empty() || s.len() > 63 || s.byte(0) < 'a' || s.byte(0) > 'z' { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+
+/// The workflow as a Mermaid `stateDiagram-v2`, the same text in every language.
+pub fn Flow.mermaid(f: Flow) -> str {
+    let out = "stateDiagram-v2\n"
+    if !f.initial.is_empty() { out.push("    [*] --> ${f.initial}\n") }
+    for s in f.states { if !s.label.is_empty() { out.push("    state \"${s.label.replace("\"", "'")}\" as ${s.name}\n") } }
+    for s in f.states {
+        for t in s.to { out.push("    ${s.name} --> $t\n") }
+        if s.terminal { out.push("    ${s.name} --> [*]\n") }
+        if !s.timeout_to.is_empty() { out.push("    ${s.name} --> ${s.timeout_to} : timeout\n") }
+        if !s.error_to.is_empty() { out.push("    ${s.name} --> ${s.error_to} : on error\n") }
+    }
+    out
+}

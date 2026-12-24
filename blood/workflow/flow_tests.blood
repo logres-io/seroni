@@ -1,0 +1,75 @@
+/// The graph, the diagram and the pure parts of the partitions.
+namespace seroni.workflow
+
+@derive(std.Json)
+priv struct Bound { interval: str, by: str, table: str, instant: str, partition: str, lower: str, upper: str, prefix: Option<str> = .None, column: Option<str> = .None }
+@derive(std.Json)
+priv struct IdBound { prefix: str, instant: str, bound: str }
+@derive(std.Json)
+priv struct LockKey { schema: str, table: str, key: str }
+@derive(std.Json)
+priv struct Bounds { bounds: Vec<Bound>, idBounds: Vec<IdBound>, lockKeys: Vec<LockKey> }
+
+test "bounds.json: weekly partitions, id bounds and lock keys" {
+    provide { std.sys.Host } {
+        let v = std.json.decode<Bounds>(std.sys.Fs.read_text("../conformance/partitions/bounds.json")?)?
+        let weeks: u64 = 0
+        for b in v.bounds {
+            if b.interval != "week" || b.by != "id" { continue }
+            weeks += 1
+            let start = monday(std.time.parse_rfc3339(b.instant)?.ns / 1000000)
+            assert partition_name(b.table, start) == b.partition
+            assert id_bound(b.prefix ?? "", start) == b.lower
+            assert id_bound(b.prefix ?? "", start + WEEK_MS) == b.upper
+        }
+        assert weeks > 0
+        for b in v.idBounds { assert id_bound(b.prefix, std.time.parse_rfc3339(b.instant)?.ns / 1000000) == b.bound }
+        for k in v.lockKeys { assert "${lock_key(k.schema, k.table)}" == k.key }
+    }
+}
+
+@derive(std.Json)
+priv struct DrawnState { name: str, label: str = "", kind: str, transitions: Vec<str> = [], terminal: bool = false, timeoutTarget: str = "", errorTarget: str = "" }
+@derive(std.Json)
+priv struct Drawn { name: str, workflow: str, initial: str, states: Vec<DrawnState>, expected: str }
+@derive(std.Json)
+priv struct Drawings { cases: Vec<Drawn> }
+
+test "mermaid.json: the diagram is the other languages' text" {
+    provide { std.sys.Host } {
+        let v = std.json.decode<Drawings>(std.sys.Fs.read_text("../conformance/workflows/mermaid.json")?)?
+        assert v.cases.len() > 0
+        for c in v.cases {
+            let states: Vec<State> = []
+            for s in c.states {
+                let kind: StateKind = if s.kind == "TX" { .Tx } else if s.kind == "WAIT" { .Wait } else { .External }
+                states.push(State { name: s.name.clone(), kind, label: s.label.clone(), to: s.transitions.clone(), terminal: s.terminal, timeout_to: s.timeoutTarget.clone(), error_to: s.errorTarget.clone() })
+            }
+            let f = Flow { name: c.workflow.clone(), initial: c.initial.clone(), states }
+            assert f.problems() == []
+            assert f.mermaid() == c.expected
+        }
+    }
+}
+
+test "the migrations are the other languages' files, byte for byte" {
+    provide { std.sys.Host } {
+        for m in migrations() { assert m.sql == std.sys.Fs.read_text("../go/workflow/migrations/${m.file}")? }
+        assert migrations().len() == 1
+    }
+}
+
+test "a graph that cannot work is refused with everything that is wrong" {
+    let f = Flow { name: "Bad", initial: "a", states: [
+        State { name: "a", to: ["b", "nowhere"], attempts: 0 }, State { name: "b" }, State { name: "island", terminal: true, timeout_ms: 0 },
+    ] }
+    let all = std.text.join(f.problems(), "\n")
+    for part in ["workflow name \"Bad\"", "attempts must be 1..20", "goes to \"nowhere\"", "\"b\": name the states", "\"island\": cannot be reached", "timeout_ms must be"] { assert all.contains(part) }
+    let w = Workflows { application: "orders", target_url: "https://x.example.com", flows: [f], max_hop_ms: 1, pool_id: .Some("p"), pool_code: .Some("") }
+    assert std.text.join(w.problems(), "\n").contains("max-sleep-hop")
+}
+
+test "the pause after a failed attempt, and the last one again" {
+    let s = State { name: "a", backoff_ms: [1, 2] }
+    assert [s.pause_ms(1), s.pause_ms(2), s.pause_ms(9)] == [1, 2, 2]
+}

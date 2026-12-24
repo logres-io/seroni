@@ -11,6 +11,8 @@ priv fn definitions() -> seroni.logres.Definitions {
             seroni.logres.EventTypeDef { code: "orders:sales:order:placed", name: "Order placed" },
             seroni.logres.EventTypeDef { code: "orders:sales:order:cancelled", name: "Order cancelled" },
             seroni.logres.EventTypeDef { code: "orders:sales:order:shipped", name: "Order shipped" },
+            seroni.logres.EventTypeDef { code: "orders:sales:order:late", name: "Order late" },
+            seroni.logres.EventTypeDef { code: seroni.workflow.ended_type("orders"), name: "Workflow run ended" },
         ],
         mail_types: [seroni.logres.MailTypeDef { code: CONFIRMATION, name: "Order confirmation", description: .Some("Says that an order was placed.") }],
         connections: [seroni.logres.ConnectionDef { code: "self", name: "Orders service" }],
@@ -18,6 +20,7 @@ priv fn definitions() -> seroni.logres.Definitions {
             code: "parcel-sent", name: "Parcel sent", target: "/fc/dispatch", event_types: [PARCEL_SENT], connection_code: .Some("self"),
         }],
         scheduled_jobs: [seroni.logres.ScheduledJobDef { code: SUMMARY, name: "Orders summary", crons: ["0 0 3 * * *"], tracks_completion: true }],
+        processes: seroni.logres.workflows.processes(seroni.workflow.Workflows { application: "orders", target_url: "", flows: flows() }),
     }
 }
 
@@ -25,4 +28,4 @@ priv fn definitions() -> seroni.logres.Definitions {
 const CONFIRMATION: str = "orders:sales:order:confirmation"
 
 /// Who may listen to which topic.
-priv fn topics() -> Vec<seroni.logres.TopicRule> { [seroni.logres.topic("orders:order:{id}").with_permission(READ)] }
+priv fn topics() -> Vec<seroni.logres.TopicRule> { [seroni.logres.topic("orders:order:{id}").with_permission(READ), seroni.logres.topic(seroni.workflow.topic_pattern("orders")).with_permission(READ)] }

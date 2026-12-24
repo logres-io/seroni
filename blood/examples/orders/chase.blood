@@ -1,0 +1,48 @@
+/// Follows an order until its parcel is sent, and says so when that takes too long.
+namespace orders
+
+pub const CHASE: str = "chase-parcel"
+priv const TWO_DAYS_MS: i64 = 172800000
+
+@derive(std.Json)
+priv struct Chase { orderId: str }
+/// What ends the wait: `SHIPPED` or `CANCELLED`.
+@derive(std.Json)
+priv struct ParcelNews { status: str }
+@derive(std.Json)
+priv struct OrderLate { orderId: str }
+
+priv fn flows() -> Vec<seroni.workflow.Flow> {
+    [seroni.workflow.Flow {
+        name: CHASE, description: "Waits for an order's parcel and reports a late one.", initial: "await-parcel", max_active: 10000,
+        states: [
+            seroni.workflow.State { name: "await-parcel", kind: .Wait, label: "Waiting for the parcel", terminal: true, timeout_to: "report-late" },
+            seroni.workflow.State { name: "report-late", label: "Report the late order", terminal: true },
+        ],
+    }]
+}
+
+/// The run that follows a new order. It owns its token from the start, so no news is missed.
+priv fn chase(run: str, order: str) -> seroni.data.ModuleStep {
+    seroni.workflow.start(CHASE, run, Chase { orderId: order.clone() }, Chase { orderId: order.clone() })
+        .claim("parcel:$order").attribute("order_id", order).step()
+}
+priv fn parcel_news(order: str, status: str) -> seroni.data.ModuleStep { seroni.workflow.resume("parcel:$order", ParcelNews { status: status.clone() }) }
+
+pub layer Chasing: seroni.workflow.States {
+    fn wait(s: seroni.workflow.Step) -> seroni.workflow.Wait fails { seroni.workflow.Failed, seroni.Error } {
+        let chased = s.json<Chase>()?
+        seroni.workflow.wait_for("parcel:${chased.orderId}").within(TWO_DAYS_MS, "report-late")
+    }
+    fn signalled(mut _tx: pg.Conn, _cx: seroni.Context, s: seroni.workflow.Step, signal: seroni.workflow.Signal) -> seroni.workflow.Next fails { seroni.workflow.Failed, seroni.Error } {
+        seroni.workflow.complete(signal.json<ParcelNews>()?, s.json<Chase>()?)
+    }
+    fn decide(mut _tx: pg.Conn, _cx: seroni.Context, s: seroni.workflow.Step) -> seroni.workflow.Next fails { seroni.workflow.Failed, seroni.Error } {
+        let chased = s.json<Chase>()?
+        let late = seroni.data.Event.new("orders:sales:order:late", chased.orderId, OrderLate { orderId: chased.orderId.clone() })
+        seroni.workflow.complete(ParcelNews { status: "LATE" }, chased).emit(late)
+    }
+    fn call(_cx: seroni.Context, s: seroni.workflow.Step) -> seroni.workflow.Next fails { seroni.workflow.Failed, seroni.Error } {
+        fail seroni.workflow.fatal("NO_SUCH_STATE", "${s.state} calls nobody")
+    }
+}

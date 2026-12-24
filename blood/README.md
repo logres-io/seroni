@@ -18,7 +18,9 @@ writes, because the port is not released.
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
 | `redis` (`seroni.redis`) | rate limits and locks that replicas share, in Redis or Valkey |
 | `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account; topics and tickets for push |
-| `logres-settings` (`seroni.logres.settings`) | the `push.*` settings |
+| `logres-settings` (`seroni.logres.settings`) | the `push.*` and `workflow.*` settings |
+| `workflow` (`seroni.workflow`) | durable workflows in PostgreSQL: the states, their diagram, the engine, the repair |
+| `logres-workflows` (`seroni.logres.workflows`) | the route that the platform's wake-ups come to, and the repair beside the server |
 | `metrics` (`seroni.metrics`) | counters, gauges and timers, in the text that Prometheus reads |
 | `mail` (`seroni.mail`) | messages, and what is checked before one is sent |
 | `mail-senders` (`seroni.mail.senders`) | the platform, SMTP or printing as the way out, and the `mail.*` settings |
@@ -33,7 +35,8 @@ blood build orders.main -o ./orders-service
 ```
 
 The example needs `DATABASE_INSTANCES_MAIN_URL`, `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `AUTH_PUBLIC_BASE_URL` and
-`AUTH_COOKIE_KEYS`, `PUSH_TICKET_KEY`, in `.env.local` or the environment, and `AUTH_CLIENT_SECRET` for a confidential client.
+`AUTH_COOKIE_KEYS`, `PUSH_TICKET_KEY`, `LOGRES_CLIENT_ID`, `LOGRES_CLIENT_SECRET`, `LOGRES_RECEIVERS_SIGNING_SECRET` and
+`LOGRES_SUBSCRIPTION_TARGET_BASE_URL`, in `.env.local` or the environment, and `AUTH_CLIENT_SECRET` for a confidential client.
 
 ```sh
 ./orders-service openapi --out openapi.json    # needs no settings and no database
@@ -155,6 +158,34 @@ comma, and run `sync`.
 A plan may carry dispatch jobs: `.dispatch(DispatchJob.new(code, target, payload))`. `scheduled_for` delays one,
 `expires_at` lets it lapse, and a pool or a connection is named by its id or by its code, not by both.
 
+## Workflows
+
+A workflow is a set of states that a run goes through, for minutes or for months. Its rows are in the service's own
+PostgreSQL, the same tables as in the other languages, and the platform's dispatch jobs move it on. So a restart loses
+nothing. `examples/orders/chase.blood` waits two days for an order's parcel and reports a late one.
+
+`Flow` is the graph as data: `Tx` states decide and write in one transaction with the step to the next state, `External`
+ones call another service with no transaction open, and `Wait` ones wait for a signal or a time. A layer of
+`seroni.workflow.States` says what they do. `Workflows.problems` finds a state that nobody reaches or that leads
+nowhere before the service starts, and `Flow.mermaid` draws it; `sync` sends that diagram.
+
+A use case starts, signals and cancels runs with `.step(..)` on its plan, in its own transaction:
+
+```blood
+plan.step(seroni.workflow.start("chase-parcel", cmd.run, input, data).claim("parcel:${cmd.id}").step())
+plan.step(seroni.workflow.resume("parcel:${cmd.id}", news))
+```
+
+- Make the run's id (`seroni.workflow.new_run()`) before the use case, as with a record's.
+- `claim` gives the run its token from the start. Without it, a signal that comes before the run waits is dropped.
+- A state may run more than once. In a `Tx` state a failed attempt leaves nothing behind. In an `External` one, send
+  `step.key()` along, so that the other service can tell a repeated call.
+- `once_for(key)` allows one active run for that key; `max_active` (100) limits the runs of a client.
+
+To set it up: `seroni.workflow.migrations()`, then `prepare` for the partitions; provide `seroni.workflow.Steps`, your
+`States` and `seroni.logres.workflows.Logged`; add `WithWorkflows`; and serve with `seroni.logres.workflows.serve`, which
+looks every 5 minutes for runs whose wake-up was lost. The settings are the `workflow.*` ones of the other languages.
+
 ## Mail
 
 A plan may carry mails: `Plan.new(event).mail(seroni.mail.Message { kind: CONFIRMATION, to: [..], subject: .., text: .. })`.
@@ -185,8 +216,8 @@ seroni.metrics.counter("orders_pieces_total", "Pieces ordered.", [])      // in 
 seroni.metrics.Metrics.count("orders_pieces_total", [], 3)
 ```
 
-`seroni.http.metrics()`, `seroni.data.metrics()` and `seroni.mail.metrics()` are Seroni's own: requests, refusals of
-the limiter, runs of use cases, mails. The names and labels are those of the other languages, so one dashboard serves
+`seroni.http.metrics()`, `seroni.data.metrics()`, `seroni.mail.metrics()` and `seroni.workflow.metrics()` are Seroni's own:
+requests, refusals of the limiter, runs of use cases, mails, workflows. The names and labels are those of the other languages, so one dashboard serves
 all. `seroni.metrics.problems` checks the ones you add. Recording never fails: what names no metric, has the wrong labels
 or is over `app.metrics.max-series` is dropped, and counted in `fw_metrics_dropped_series_total`.
 
@@ -223,7 +254,7 @@ a row's trace on yet, so a delivery begins a new one until it does; until then t
 |---|---|---|
 | `tsid/tsid.json` | the decode cases | |
 | `config/config.json`, `config/dotenv.json` | every case | |
-| `migrations/outbox.json`, `outbox/outbox.json`, `outbox/outbox-push.json` | every case | |
+| `migrations/outbox.json`, `outbox/outbox.json`, `outbox/outbox-push.json`, `outbox/outbox-timers.json` | every case | |
 | `push/topics.json`, `push/mint.json` | every case | |
 | `mail/messages.json` | 57 of 58 cases | the zero instant as an expiry: Blood has an `Option` |
 | `mail/smtp.json` | every case, byte for byte | |
@@ -242,6 +273,9 @@ a row's trace on yet, so a delivery begins a new one until it does; until then t
 | `receivers/context.json` | every case | |
 | `receivers/scheduled-jobs.json` | 63 of 64 cases | a handler that returns nothing: Blood has none |
 | `flowcatalyst/sync-bodies.json`, `job-targets.json` | every case | |
+| `workflows/ledger.json`, `workflows/tokens.json`, `workflows/mermaid.json` | every run and case | |
+| `workflows/failures.json` | all 11 runs | where another language's handler panics, this one fails |
+| `partitions/bounds.json` | the weeks by id, the id bounds and the lock keys | the port makes no others |
 | `openapi/fixture.json`, `openapi/auth.json` | byte for byte, the fixture also with groups | |
 | `auth/mldsa-token.json` | RS256 as written | ML-DSA-65 tokens are refused with `alg` |
 
@@ -263,10 +297,18 @@ a row's trace on yet, so a delivery begins a new one until it does; until then t
   `statement_timeout`. The platform gives up after 30 s and sends the job again.
 - **A scheduled job must stop by itself.** When its time is up that is reported at once, but the job runs on, and
   keeps its lock, until it returns. A long one asks `std.tasks.scope_cancelled()` now and then.
+- **A workflow's handler must not trap, and must stop by itself.** A trap ends the process; the platform then sends the
+  wake-up again, so a state that always traps does so at every delivery. An external state that goes on after its
+  `timeout_ms` is recorded as failed only when it returns, and a delivery's worker waits for it: ask
+  `std.tasks.scope_cancelled()`.
+- **Old partitions of the workflows are not dropped.** `prepare` and the repair make those of this week and the next four.
+  Detach and drop old ones yourself, once no run in them is active.
+- **Of workflows, these are not built:** the admin pages, signed webhook links for signals, the progress display, and
+  spans. Pages can listen to `seroni.workflow.topic_pattern`, which gets a push at every change.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
 - **A push holds 16384 bytes of data at most.** `push.max-data-bytes` is ignored, with a warning.
 - **A use case that joins a transaction cannot send mail directly.** With `smtp` or `custom` it is refused with
   `MAIL_IN_JOINED_RUN`, and `send_mail` in a transaction with `MAIL_IN_TRANSACTION`: the runner cannot see that commit. The
   other languages wait for it. With `platform` both work.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- Not built: metrics of the database pool and of Redis, pages that listen to pushes (`<fc-push>`), push at start-up `sync`, the outcomes of mails (delivered, bounced), workflows, spans and their export, warnings about legacy setting names.
+- Not built: MCP tools for AI agents (`mcp`), metrics of the database pool and of Redis, pages that listen to pushes (`<fc-push>`), push at start-up `sync`, the outcomes of mails (delivered, bounced), spans and their export, warnings about legacy setting names.

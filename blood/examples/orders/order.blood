@@ -30,8 +30,9 @@ pub fn list(client: str, limit: i64) -> seroni.data.Statement {
     seroni.data.Statement.new("SELECT id, version, customer, quantity, status FROM orders WHERE client_id = $$1 ORDER BY id DESC LIMIT $$2").bind(client).bind(std.num.max(1i64, std.num.min(limit, 100i64)))
 }
 
-/// The caller makes the id, so that running the command again cannot make a second order.
-pub struct PlaceOrder { pub id: str, pub customer: str, pub quantity: i64, pub email: Option<str> = .None }
+/// The caller makes the ids, of the order and of the run that follows it, so that running the command again cannot
+/// make a second order.
+pub struct PlaceOrder { pub id: str, pub run: str, pub customer: str, pub quantity: i64, pub email: Option<str> = .None }
 
 impl seroni.data.Command for PlaceOrder {
     fn name(cmd: Self) -> str { "place-order" }
@@ -54,6 +55,7 @@ impl seroni.data.UseCase<()> for PlaceOrder {
         let plan = seroni.data.Plan.new(placed).insert("Order", cmd.id, cx.client,
             seroni.data.Statement.new("INSERT INTO orders (id, client_id, version, customer, quantity, status) VALUES ($$1, $$2, 1, $$3, $$4, 'PLACED')")
                 .bind(cmd.id).bind(cx.client).bind(cmd.customer).bind(cmd.quantity))
+            .step(chase(cmd.run, cmd.id))
         if cmd.email is .Some(e) { plan.mails.push(confirmation(cmd, e)) }
         .Commit(plan)
     }
@@ -97,7 +99,7 @@ impl seroni.data.UseCase<Order> for CancelOrder {
         let cancelled = seroni.data.Event.new("orders:sales:order:cancelled", cmd.id, OrderCancelled { orderId: cmd.id.clone(), reason: cmd.reason.clone() })
         .Commit(seroni.data.Plan.new(cancelled).update("Order", cmd.id, cx.client,
             seroni.data.Statement.new("UPDATE orders SET version = version + 1, status = 'CANCELLED' WHERE id = $$1 AND client_id = $$2 AND version = $$3")
-                .bind(cmd.id).bind(cx.client).bind(record.version)).push(changed(cmd.id, record.version + 1)))
+                .bind(cmd.id).bind(cx.client).bind(record.version)).push(changed(cmd.id, record.version + 1)).step(parcel_news(cmd.id, "CANCELLED")))
     }
 }
 
@@ -124,7 +126,7 @@ impl seroni.data.UseCase<Order> for ShipOrder {
         let shipped = seroni.data.Event.new("orders:sales:order:shipped", cmd.id, OrderShipped { orderId: cmd.id.clone() })
         .Commit(seroni.data.Plan.new(shipped).update("Order", cmd.id, cx.client,
             seroni.data.Statement.new("UPDATE orders SET version = version + 1, status = 'SHIPPED' WHERE id = $$1 AND client_id = $$2 AND version = $$3")
-                .bind(cmd.id).bind(cx.client).bind(record.version)).push(changed(cmd.id, record.version + 1)))
+                .bind(cmd.id).bind(cx.client).bind(record.version)).push(changed(cmd.id, record.version + 1)).step(parcel_news(cmd.id, "SHIPPED")))
     }
 }
 
