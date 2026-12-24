@@ -56,11 +56,7 @@ pub layer Frame.Bare: Frame {
 /// The page, or only its content when the request came from an open one. `content` is written with
 /// `http.HtmlBuf`, which escapes texts, or with the components of `seroni.kit`.
 pub fn Site.answer(s: Site, call: seroni.http.Call, title: str, content: http.SafeHtml) -> http.Response needs { Frame } fails { seroni.Error } {
-    let m = http.HtmlBuf.new()
-    m.raw("<div id=\"fw-page\">")
-    m.safe(content)
-    m.raw("</div>")
-    let page = m.finish()
+    let page = content_of(content)
     if from_open_page(call.head) { return patch(move page) }
     let whole = Frame.dress(call, page)?
     let b = http.HtmlBuf.new()
@@ -88,11 +84,43 @@ pub fn signal(call: seroni.http.Call, name: str) -> Option<str> {
 
 /// Replaces the element with the same id in an open page. What did not change stays as it is.
 pub fn patch(move html: http.SafeHtml) -> http.Response {
-    let text = "event: datastar-patch-elements\n"
+    let c = Changes.new()
+    c.replace(html)
+    c.answer()
+}
+
+/// Several changes to an open page, in their order. Datastar reads them only from an answer with the status 200, so what is
+/// wrong with a form is a change too.
+pub struct Changes { priv wire: str = "" }
+pub fn Changes.new() -> Changes { Changes {} }
+/// Each outermost element takes the place of the one with its id.
+pub fn Changes.replace(mut c: Changes, move html: http.SafeHtml) { c.event("", html) }
+/// The content of the page, as `Site.answer` gives it.
+pub fn Changes.content(mut c: Changes, move html: http.SafeHtml) { c.event("", content_of(html)) }
+/// What is inside the element with this id.
+pub fn Changes.inside(mut c: Changes, id: str, move html: http.SafeHtml) fails { seroni.Error } { c.event(at(id, "inner")?, html) }
+/// After what is inside it.
+pub fn Changes.append(mut c: Changes, id: str, move html: http.SafeHtml) fails { seroni.Error } { c.event(at(id, "append")?, html) }
+pub fn Changes.answer(move c: Changes) -> http.Response {
+    http.Response.text(200, c.wire).with_content_type("text/event-stream").with_header("Cache-Control", "no-store")
+}
+priv fn at(id: str, mode: str) -> str fails { seroni.Error } {
+    if !is("[A-Za-z][A-Za-z0-9_-]*", id) { fail wrong("the id of an element", id) }
+    "data: selector #$id\ndata: mode $mode\n"
+}
+priv fn Changes.event(mut c: Changes, where: str, move html: http.SafeHtml) {
+    c.wire.push("event: datastar-patch-elements\n")
+    c.wire.push(where)
     let whole = html.into_str()
-    for line in std.text.replace(std.text.replace(whole, "\r\n", "\n"), "\r", "\n").split("\n") { text.push("data: elements $line\n") }
-    text.push("\n")
-    http.Response.text(200, text).with_content_type("text/event-stream").with_header("Cache-Control", "no-store")
+    for line in std.text.replace(std.text.replace(whole, "\r\n", "\n"), "\r", "\n").split("\n") { c.wire.push("data: elements $line\n") }
+    c.wire.push("\n")
+}
+priv fn content_of(html: http.SafeHtml) -> http.SafeHtml {
+    let m = http.HtmlBuf.new()
+    m.raw("<div id=\"fw-page\">")
+    m.safe(html)
+    m.raw("</div>")
+    m.finish()
 }
 
 /// Serves the scripts of the pages. Everybody may read them.

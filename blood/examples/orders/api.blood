@@ -41,6 +41,10 @@ pub fn routes() -> Vec<seroni.http.Route> {
         seroni.http.get("orderPage", "/orders/{id}/page", .Permission(READ)),
         // The button on that page. A page's form needs no script.
         seroni.http.post("cancelOnPage", "/orders/{id}/page/cancel", .Permission(CANCEL)).forms(),
+        // The list for people, and the dialog to place an order.
+        seroni.http.get("desk", "/desk/orders", .Permission(READ)),
+        seroni.http.get("newOnDesk", "/desk/orders/new", .Permission(PLACE)),
+        seroni.http.post("placeOnDesk", "/desk/orders/new", .Permission(PLACE)).forms(),
         order.get("getOrder", "").describe("Read an order").answers(200, seroni.http.model<OrderView>()),
         orders.post("placeOrder", "", .Permission(PLACE)).describe("Place an order")
             .takes(seroni.http.model<NewOrder>()).answers(201, seroni.http.model<OrderView>())
@@ -90,6 +94,41 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, w
                 let _ = seroni.data.run<Order, CancelOrder>(mut lease.conn, cx, CancelOrder { id: id.clone(), reason: "cancelled on the page" }, retry)?
                 http.Response.empty(303).with_header("Location", "/orders/$id/page")
             }
+            "desk" => site.answer(call, "Orders", desk_html(site, newest(mut lease.conn, cx)?, cx.may(PLACE), .None)?)?
+            "newOnDesk" => {
+                let dialog = new_order(Typed {}, .None)
+                if seroni.pages.from_open_page(call.head) {
+                    let c = seroni.pages.Changes.new()
+                    seroni.kit.show(mut c, dialog)?
+                    c.answer()
+                } else { site.answer(call, "New order", desk_html(site, newest(mut lease.conn, cx)?, true, .Some(dialog))?)? }
+            }
+            "placeOnDesk" => {
+                let typed = typed_of(call.form()?)
+                let id = seroni.new_id("ord")
+                let done: Result<(), seroni.Error> = try {
+                    let cmd = typed.order(id)?
+                    let _ = seroni.data.run<(), PlaceOrder>(mut lease.conn, cx, cmd, seroni.data.ConflictPolicy.fail_fast())?
+                }
+                let open = seroni.pages.from_open_page(call.head)
+                match done {
+                    .Ok(_) => {
+                        if !open { return http.Response.empty(303).with_header("Location", "/desk/orders?said=placed") }
+                        let c = seroni.pages.Changes.new()
+                        seroni.kit.close(mut c, NEW_ORDER)?
+                        seroni.kit.say(mut c, seroni.kit.Message { summary: "Order placed.", detail: "It is for ${typed.customer}." })?
+                        c.content(desk_html(site, newest(mut lease.conn, cx)?, true, .None)?)
+                        c.answer()
+                    }
+                    .Err(e) => {
+                        if e.kind == .Internal { fail e.clone() }
+                        if open { return wrong_order(typed, e)? }
+                        let page = site.answer(call, "New order", desk_html(site, newest(mut lease.conn, cx)?, true, .Some(new_order(typed, .Some(e.clone()))))?)?
+                        page.status = e.kind.status()
+                        page
+                    }
+                }
+            }
             // The caller may see the order: only then a link is signed. It is short, because whoever has it can use it.
             "addPhoto" => {
                 let o = one(mut lease.conn, call.param("id")?, cx)?
@@ -127,6 +166,13 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, w
             }
         }
     }
+}
+
+priv fn newest(mut db: pg.Conn, cx: seroni.Context) -> Vec<Order> needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
+    let rows = seroni.data.query_in(mut db, cx, list(cx.client, 100)) catch { e => fail seroni.internal("DATABASE", "$e") }
+    let out: Vec<Order> = []
+    for r in rows { out.push(order_of(r) catch { e => fail seroni.data.bad_column(e) }) }
+    out
 }
 
 /// Of the order that was read, never of the request.

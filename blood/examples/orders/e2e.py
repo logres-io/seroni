@@ -392,8 +392,8 @@ try:
     check("so agents can get tokens", "so no agent gets a token" in said, False)
     check("and the address that agents get tokens for", synced[8][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
-    check("and says what came of the rules", "PUSH sent=2 created=7" in said, True)
-    check("with the topic rules and the public key only", (synced[7][1]["rules"], synced[7][1]["keys"]["keys"][0]["kid"], "d" in synced[7][1]["keys"]["keys"][0]), ([{"pattern": p, "requires": ["orders:sales:order:read"], "public": False} for p in ("orders:order:{id}", "orders:workflow:{run}")], "k9", False))
+    check("and says what came of the rules", "PUSH sent=3 created=7" in said, True)
+    check("with the topic rules and the public key only", (synced[7][1]["rules"], synced[7][1]["keys"]["keys"][0]["kid"], "d" in synced[7][1]["keys"]["keys"][0]), ([{"pattern": p, "requires": ["orders:sales:order:read"], "public": False} for p in ("orders:order:{id}", "orders:desk", "orders:workflow:{run}")], "k9", False))
     check("with this service as the target", (synced[4][1]["subscriptions"][0]["target"], synced[6][1]["jobs"][0]["targetUrl"]), (APP + "/fc/dispatch", APP + "/fc/scheduled-jobs"))
     check("the mail types with them", synced[2][1]["mailTypes"], [{"code": "orders:sales:order:confirmation", "name": "Order confirmation", "description": "Says that an order was placed.", "repeatWindowSeconds": 600}])
     synced.clear()
@@ -643,6 +643,19 @@ try:
     check("and only they can", on_page(reader).status, 403)
     done = on_page(other)
     check("the page cancels, and leads back", (done.status, done.headers["Location"], 'id="cancel-order"' in delivery(buyer), "&quot;CANCELLED&quot;" in delivery(buyer)), (303, f"/orders/{buyer}/page", False, True))
+    def desk(path="", bearer=other, **form):
+        r = raw("POST" if form else "GET", "/desk/orders" + path, urlencode(form) if form else None, Authorization=bearer, **({"Content_Type": "application/x-www-form-urlencoded"} if form else {}))
+        return r.status, r.headers.get("Location"), r.text
+    seen = desk()[2]
+    check("the list of orders has a button for who may place one", (f'href="/orders/{buyer}/page"' in seen, 'href="/desk/orders/new"' in seen, 'href="/desk/orders/new"' in desk(bearer=reader)[2], desk("/new", reader)[0]), (True, True, False, 403))
+    check("without a script the dialog is a page", ('id="new-order"' in desk("/new")[2], 'data-topics="orders:desk"' in desk("/new")[2], 'data-topics="orders:desk"' in seen), (True, False, True))
+    check("and an order leads back to the list", desk("/new", customer="By <hand>", quantity="3", email="")[:2], (303, "/desk/orders?said=placed"))
+    back = desk("?said=placed")[2]
+    check("which says so, and escapes", ("By &lt;hand&gt;" in back, "By <hand>" in back, back.count("Order placed."), desk("?said=<b>x")[2].count("<b>x")), (True, False, 1, 0))
+    bad = desk("/new", customer="Eve", quantity="many")
+    check("a mistake keeps what was typed", (bad[0], 'value="Eve"' in bad[2], 'id="quantity-err" role="alert"' in bad[2], "must be a whole number" in bad[2]), (400, True, True, True))
+    check("an open page gets it as changes", (lambda r: (r.status, r.headers["Content-Type"].split(";")[0], r.text.count("event: "), 'id="fw-page"' in r.text))(raw("POST", "/desk/orders/new", "customer=&quantity=1", Authorization=other, Content_Type="application/x-www-form-urlencoded", Datastar_Request="true")), (200, "text/event-stream", 2, False))
+    check("a list tells its readers of a new order", rows("SELECT count(*) > 0 FROM outbox_messages WHERE type = 'PUSH' AND message_group = 'orders:desk'"), "t")
     check("and when it is over", 'data-state="completed"' in delivery(by_courier), True)
     trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
     joined = raw("POST", "/orders", json.dumps({"customer": "Traced", "quantity": 1}), Authorization=other, Content_Type="application/json", traceparent=f"00-{trace}-{span}-01", tracestate="vendor=a")

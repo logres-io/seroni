@@ -2,8 +2,8 @@
 namespace seroni.kit.kit_test
 
 /// The components of the kit that this port does not have yet.
-priv const NOT_YET: [str; 44] = [
-    "autocomplete", "autocomplete-options", "bar-chart", "calendar", "code-chips", "code-editor", "command-palette", "context-menu", "context-region", "date-input", "date-range", "diagram", "dirty-form", "file-upload", "flash-banner", "flash-message", "flash-stack", "form-dialog", "legacy-button", "line-chart", "local-money", "local-number", "local-quantity", "long-run", "long-run-push", "markdown", "multi-select", "number-input", "paginator", "password-input", "permission-denied-dialog", "pick-list", "push-listener", "radio-group", "row-actions", "search-select", "secret-ref-input", "sparkline", "table-toolbar", "table-toolbar-state", "tag-input", "time-input", "toggle-group", "tree",
+priv const NOT_YET: [str; 26] = [
+    "bar-chart", "calendar", "code-chips", "code-editor", "command-palette", "context-menu", "context-region", "date-range", "diagram", "legacy-button", "line-chart", "local-money", "local-number", "local-quantity", "long-run", "long-run-push", "markdown", "paginator", "permission-denied-dialog", "pick-list", "push-listener", "row-actions", "sparkline", "table-toolbar", "table-toolbar-state", "tree",
 ]
 
 /// The props of a fixture. It notes the names that were asked for, so a prop that nobody knows is found.
@@ -128,6 +128,19 @@ priv fn raw_of(mut p: Props, name: str) -> str fails { std.json.Bad } {
 priv fn drawer_of(mut p: Props) -> seroni.kit.Drawer fails { std.json.Bad, Strange } {
     let size: seroni.kit.DrawerSize = match p.str("size")? { "" => .Default, "wide" => .Wide, x => fail Strange { word: x.clone() } }
     seroni.kit.Drawer { id: p.str("id")?, signal: p.str("signal")?, label: p.str("label")?, size, title: p.str("title")?, subtitle: p.str("subtitle")?, title_signal: p.str("titleSignal")?, subtitle_signal: p.str("subtitleSignal")?, body_id: p.str("bodyId")? }
+}
+
+priv fn words_of(mut p: Props, name: str) -> Vec<str> fails { std.json.Bad } {
+    p.seen.push(name.clone())
+    let out: Vec<str> = []
+    if std.json.Cursor.new(p.src).get_field(name)? is .Some(all) {
+        let c = all.clone()
+        while c.next_elem()? is .Some(x) { out.push(x.as_str()?) }
+    }
+    out
+}
+priv fn date_of(mut p: Props) -> seroni.kit.DateInput fails { std.json.Bad } {
+    seroni.kit.DateInput { id: p.str("id")?, name: p.str("name")?, value: p.str("value")?, min: p.str("min")?, max: p.str("max")?, step: p.str("step")?, required: p.on("required")?, disabled: p.on("disabled")?, invalid: p.on("invalid")?, described_by: p.str("describedBy")?, class: p.str("class")?, attrs: p.attrs()? }
 }
 
 priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { std.json.Bad, Strange, seroni.Error } {
@@ -277,6 +290,48 @@ priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { s
             }
             h.pages(seroni.kit.Pages { items, current: p.count("current")?, previous: p.str("prevHref")?, next: p.str("nextHref")?, filled: p.on("primaryCurrent")?, link_attrs: p.attrs("linkAttrs")? })
         }
+        "radio-group" => {
+            let options: Vec<seroni.kit.Radio> = []
+            for o in p.list("options")? {
+                let one = o.clone()
+                options.push(seroni.kit.Radio { id: one.str("id")?, value: one.str("value")?, label: one.str("label")?, disabled: one.on("disabled")? })
+            }
+            h.radio_group(seroni.kit.RadioGroup { name: p.str("name")?, label: p.str("label")?, labelled_by: p.str("labelledBy")?, value: p.str("value")?, options, class: p.str("class")? })
+        }
+        "toggle-group" => {
+            let size: seroni.kit.ToggleSize = match p.str("size")? { "" => .Md, "sm" => .Sm, "lg" => .Lg, x => fail Strange { word: x.clone() } }
+            h.toggle_group(seroni.kit.ToggleGroup { name: p.str("name")?, single: p.str("kind")? == "exclusive", size, choices: choices_of(mut p)?, selected: words_of(mut p, "selected")?, attrs: p.attrs()?, input_attrs: p.attrs("inputAttrs")? })
+        }
+        "date-input" => h.date_input(date_of(mut p)?)
+        "time-input" => h.time_input(date_of(mut p)?)
+        "number-input" => h.number_input(seroni.kit.NumberInput { id: p.str("id")?, name: p.str("name")?, value: p.str("value")?, min: p.str("min")?, max: p.str("max")?, step: p.str("step")?, placeholder: p.str("placeholder")?, required: p.on("required")?, disabled: p.on("disabled")?, invalid: p.on("invalid")?, described_by: p.str("describedBy")?, class: p.str("class")?, attrs: p.attrs()? })
+        "tag-input" => h.tag_input(seroni.kit.TagInput { id: p.str("id")?, name: p.str("name")?, values: words_of(mut p, "values")?, placeholder: p.str("placeholder")?, max: p.count("max")?, max_length: p.count("maxLength")?, disabled: p.on("disabled")?, invalid: p.on("invalid")?, described_by: p.str("describedBy")?, class: p.str("class")?, attrs: p.attrs()? })
+        "file-upload" => h.file_upload(seroni.kit.FileUpload { id: p.str("id")?, name: p.str("name")?, title: p.str("title")?, hint: p.str("hint")?, accept: p.str("accept")?, multiple: p.on("multiple")?, required: p.on("required")?, disabled: p.on("disabled")?, invalid: p.on("invalid")?, described_by: p.str("describedBy")?, max_bytes: p.count("maxBytes")?, class: p.str("class")?, attrs: p.attrs()? })
+        "password-input" => h.password_input(seroni.kit.PasswordInput { id: p.str("id")?, name: p.str("name")?, signal: p.str("signal")?, placeholder: p.str("placeholder")?, required: p.on("required")?, invalid: p.on("invalid")?, described_by: p.str("describedBy")?, current: p.str("autocomplete")? == "current-password", meter: p.on("meter")? })
+        "secret-ref-input" => h.secret_ref_input(seroni.kit.SecretRefInput { id: p.str("id")?, name: p.str("name")?, value: p.str("value")?, required: p.on("required")?, invalid: p.on("invalid")?, described_by: p.str("describedBy")?, class: p.str("class")? })
+        "autocomplete" => h.autocomplete(seroni.kit.Autocomplete { id: p.str("id")?, name: p.str("name")?, value: p.str("value")?, placeholder: p.str("placeholder")?, source: p.str("source")?, choices: choices_of(mut p)?, disabled: p.on("disabled")?, invalid: p.on("invalid")?, described_by: p.str("describedBy")? })
+        "autocomplete-options" => h.suggestions(p.str("id")?, choices_of(mut p)?)
+        "multi-select" => {
+            let _ = p.on("search")?
+            h.multi_select(seroni.kit.MultiSelect { id: p.str("id")?, name: p.str("name")?, label: p.str("label")?, choices: choices_of(mut p)?, selected: words_of(mut p, "selected")?, placeholder: p.str("placeholder")?, many: p.str("manyLabel", "{0} selected")?, chips: p.on("chips")?, signal: p.str("signal")?, empty_text: p.str("emptyText", "No options")?, open: p.on("open")?, option_attrs: p.attrs("optionAttrs")?, described_by: p.str("describedBy")?, class: p.str("class")? })
+        }
+        "search-select" => {
+            let choices = choices_of(mut p)?
+            let to = p.str("href")?
+            let links = [std.text.replace(to, "{value}", c.value) for c in choices]
+            h.search_select(seroni.kit.SearchSelect { id: p.str("id")?, label: p.str("label")?, choices, links, selected: p.str("selected")?, name: p.str("name")?, required: p.on("required")?, disabled: p.on("disabled")?, invalid: p.on("invalid")?, described_by: p.str("describedBy")?, placeholder: p.str("placeholder")?, signal: p.str("signal")?, empty_text: p.str("emptyText", "No options")?, embedded: p.on("embedded")?, option_attrs: p.attrs("optionAttrs")?, class: p.str("class")? })
+        }
+        "flash-banner" => h.banner(p.str("message")?, p.str("kind")? == "error", false, p.on("autoDismiss")?)
+        "flash-message" => {
+            let mood: seroni.kit.Mood = match p.str("kind")? { "success" => .Success, "info" => .Info, "warn" => .Warn, "error" => .Error, x => fail Strange { word: x.clone() } }
+            h.message(seroni.kit.Message { mood, summary: p.str("summary")?, detail: p.str("detail")?, stays: p.on("persistent")? })
+        }
+        "flash-stack" => h.messages(p.str("id")?, inner)
+        "form-dialog" => {
+            let width: seroni.kit.DialogWidth = match p.str("width")? { "" => .Default, "wide" => .Wide, x => fail Strange { word: x.clone() } }
+            h.form_dialog(seroni.kit.FormDialog { id: p.str("id")?, title: p.str("title")?, description: p.str("description")?, width, action: p.str("action")?, submit: p.str("submitLabel")?, signal: p.str("signal")?, require_change: p.on("requireChange")?, open: p.on("open")?, error: p.str("error")?, hidden: hidden_of(mut p, "hidden")? }, inner)
+        }
+        "dirty-form" => h.dirty_form(seroni.kit.DirtyForm { id: p.str("id")?, signal: p.str("signal")?, save: p.str("saveLabel", "Save")?, discard: p.str("discardLabel", "Discard")?, attrs: p.attrs()?, class: p.str("class")? }, inner)
         _ => return .None
     }
     if p.unknown()? is .Some(x) { fail Strange { word: x } }
@@ -316,7 +371,7 @@ test "the shared fixtures" {
         for m in missing { if !late.contains(m) { wrong.push("$m is not in NOT_YET") } }
         for m in NOT_YET { if !missing.contains(m) { wrong.push("$m is in NOT_YET, but is there") } }
         assert std.text.join(wrong, "\n") == ""
-        assert count >= 130
+        assert count >= 190
     }
 }
 
@@ -363,8 +418,7 @@ priv fn normal(src: str) -> Vec<str> {
                     value = plain(src[b..i].clone())
                 }
             }
-            // The other languages do not write it yet (`Html.stays_open`).
-            if name == "data-preserve-attr" { continue }
+            if only_here(name, value) { continue }
             if name == "style" && value.ends_with(";") { value = value[..value.len() - 1].trim() }
             all.push("$name=\"$value\"")
         }
@@ -376,6 +430,11 @@ priv fn normal(src: str) -> Vec<str> {
         if out.len() >= 2 && tag == "/use" && out[out.len() - 2] == "</use >" { let _ = try out.pop() }
     }
     out
+}
+/// What the other languages do not write yet: it keeps a page right when it is fetched again or its form is put back.
+priv fn only_here(name: str, value: str) -> bool {
+    name == "data-preserve-attr" || name == "data-ignore-morph" || name == "data-on:datastar-prop-change" || name == "data-on:reset__window" || name == "data-values"
+        || (name == "data-text" && value.starts_with("((d, ")) || (name == "data-init" && value.starts_with("const want = "))
 }
 priv fn space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' }
 priv fn plain(s: str) -> str {
@@ -457,7 +516,7 @@ test "the style sheet and the icons" {
         assert ask("/fw-ui/other.css")?.status == 404
         // A component names no icon that is not there.
         let gone: Vec<str> = []
-        for f in ["show", "form", "table", "shell"] {
+        for f in ["show", "form", "table", "shell", "overlay", "details", "fields", "choose", "notice"] {
             let src = std.sys.Fs.read_text("kit/$f.blood")?
             let parts = src.split("h.icon(\"")
             for i in 1..parts.len() {
@@ -509,7 +568,7 @@ test "a page in its shell, by the browser's cookies" {
     provide { std.sys.Host } {
         let plain = page_at("/roles/7")?
         assert plain.contains("<html lang=\"en\" data-signals:theme=\"&#39;system&#39;\" data-signals:dark=\"false\"")
-        assert plain.contains("<main class=\"p-[24px]\"><div id=\"fw-page\">the content</div></main>") && plain.contains("&lt;Ada&gt;") && !plain.contains("<Ada>")
+        assert plain.contains("<div id=\"fw-page\">the content</div><div id=\"fw-dialogs\" ") && plain.contains("&lt;Ada&gt;") && !plain.contains("<Ada>")
         // The section with the current page is open, whatever was stored.
         assert opened(plain) == "identity-access" && current(plain) == ["Roles"]
         assert opened(page_at("/roles/7", "fc_nav=post")?) == "identity-access"
@@ -570,4 +629,76 @@ test "what an expression names is a name" {
     let t = seroni.kit.Html.new()
     t.tabs(seroni.kit.Tabs { signal: "tab" }, [seroni.kit.Tab { value: "a'b", label: "A", content: seroni.kit.nothing() }])
     assert (try t.finish()) is .Err(_)
+}
+
+test "messages and dialogs are beside what is fetched again" {
+    provide { std.sys.Host } {
+        let page = page_at("/users/7")?
+        let content = page.split("<div id=\"fw-page\">")
+        assert content.len() == 2 && content[0].contains("id=\"flash-stack\"") && content[1].starts_with("the content</div><div id=\"fw-dialogs\"")
+        assert page.split("</main>").len() == 2 && page.split("</main>")[0].contains("id=\"fw-dialogs\"")
+    }
+}
+
+test "changes to an open page" {
+    let c = seroni.pages.Changes.new()
+    seroni.kit.show(mut c, seroni.kit.text("a <b>\nc"))?
+    c.content(seroni.kit.text("the content").finish()?)
+    seroni.kit.close(mut c, "new-order")?
+    seroni.kit.say(mut c, seroni.kit.Message { summary: "Placed <1>" })?
+    let events = std.text.from_utf8_lossy(c.answer().body.as_bytes()).split("event: datastar-patch-elements\n")
+    assert events.len() == 5
+    assert events[1] == "data: selector #fw-dialogs\ndata: mode inner\ndata: elements a &lt;b&gt;\ndata: elements c\n\n"
+    assert events[2] == "data: elements <div id=\"fw-page\">the content</div>\n\n"
+    assert events[3].starts_with("data: selector #fw-dialogs\ndata: mode append\n") && events[3].contains("getElementById(&#39;new-order&#39;)?.close(); el.remove()")
+    assert events[4].starts_with("data: selector #flash-stack\ndata: mode append\n") && events[4].contains("Placed &lt;1&gt;")
+    let d = seroni.pages.Changes.new()
+    for id in ["", "a b", "a'); x('", "a\ndata: x", "1"] {
+        assert (try seroni.kit.focus(mut d, id)) is .Err(_)
+        assert (try d.append(id, seroni.kit.text("x").finish()?)) is .Err(_)
+    }
+}
+
+test "the tags of a form" {
+    assert seroni.kit.tag_values(["cold", " cold , wet,,", "", "x"]) == ["cold", "wet", "x"]
+}
+
+test "what a list says is said again when its page was fetched" {
+    let options = seroni.kit.choices(["a", "b", "c"])
+    let h = seroni.kit.Html.new()
+    h.multi_select(seroni.kit.MultiSelect { id: "m", name: "m", label: "M", choices: options.clone(), selected: ["c", "a", "gone"] })
+    let several = h.finish()?.into_str()
+    assert several.contains(">a, c</span>") && several.contains("data-text=\"((d, c) =&gt;") && several.contains("data-preserve-attr=\"open\"")
+    for (name, links, good) in [("m", 0u64, true), ("", 3u64, true), ("", 0u64, false), ("", 2u64, false)] {
+        let one = seroni.kit.Html.new()
+        one.search_select(seroni.kit.SearchSelect { id: "m", name: name.clone(), label: "M", signal: "mSearch", choices: options.clone(), selected: "b", links: ["/$i" for i in 0..links] })
+        match try one.finish() {
+            .Ok(x) => { assert good && x.as_str().contains("data-text=") == !name.is_empty() }
+            .Err(_) => { assert !good }
+        }
+    }
+}
+
+test "what a field refuses" {
+    let taken: Vec<str> = []
+    for bad in ["a-b", "", "x; alert(1)"] {
+        let h = seroni.kit.Html.new()
+        h.password_input(seroni.kit.PasswordInput { id: "p", signal: bad.clone() })
+        if (try h.finish()) is .Ok(_) { taken.push("password $bad") }
+        let f = seroni.kit.Html.new()
+        f.form_dialog(seroni.kit.FormDialog { id: "f", title: "F", action: "/", submit: "Go", signal: bad.clone() }, seroni.kit.nothing())
+        if (try f.finish()) is .Ok(_) { taken.push("form $bad") }
+        let d = seroni.kit.Html.new()
+        d.dirty_form(seroni.kit.DirtyForm { id: "f", signal: bad.clone() }, seroni.kit.nothing())
+        if (try d.finish()) is .Ok(_) { taken.push("dirty $bad") }
+    }
+    for bad in ["//evil.example.com", "/a?b=c", "/a'+alert(1)+'", "a"] {
+        let h = seroni.kit.Html.new()
+        h.autocomplete(seroni.kit.Autocomplete { id: "a", source: bad.clone() })
+        if (try h.finish()) is .Ok(_) { taken.push(bad.clone()) }
+    }
+    let t = seroni.kit.Html.new()
+    t.tag_input(seroni.kit.TagInput { id: "t", name: "" })
+    if (try t.finish()) is .Ok(_) { taken.push("tags") }
+    assert taken == []
 }

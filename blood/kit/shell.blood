@@ -63,8 +63,11 @@ priv fn first_letter(word: str) -> str {
 }
 
 /// The page in its shell, or without one, and the attributes of `<html>` for the theme. Use it in a layer of
-/// `seroni.pages.Frame`.
-pub fn dress(call: seroni.http.Call, shell: Option<Shell>, main: http.SafeHtml) -> seroni.pages.Dressed fails { seroni.Error } {
+/// `seroni.pages.Frame`. `said` are messages of the page, for a form that was answered with a redirect to it: choose them by
+/// a word in the address, and never show what the address says.
+///
+/// The messages, and the dialogs that the server sends, are beside the content, so a page that is fetched again keeps them.
+pub fn dress(call: seroni.http.Call, shell: Option<Shell>, main: http.SafeHtml, move said: Html = nothing()) -> seroni.pages.Dressed fails { seroni.Error } {
     let theme: Theme = match call.head.cookie("fc_theme") ?? "" { "light" => .Light, "dark" => .Dark, _ => .System }
     let dark = theme == .Dark || (theme == .System && call.head.cookie("fc_scheme") == .Some("dark"))
     let collapsed = shell is .Some(_) && call.head.cookie("fc_sidebar") == .Some("collapsed")
@@ -75,11 +78,15 @@ pub fn dress(call: seroni.http.Call, shell: Option<Shell>, main: http.SafeHtml) 
     a.attr("data-signals:dark", if dark { "true" } else { "false" })
     a.attr("data-class:dark", r"$dark")
     a.attr("data-init", WATCH_THEME)
+    let content = Html.new()
+    content.messages(MESSAGES, said)
+    content.safe(main)
+    content.dialogs()
     let h = Html.new()
     match shell {
         .None => {
             h.raw("<main class=\"p-[24px]\">")
-            h.safe(main)
+            h.add(content)
             h.raw("</main>")
         }
         .Some(s) => {
@@ -93,9 +100,7 @@ pub fn dress(call: seroni.http.Call, shell: Option<Shell>, main: http.SafeHtml) 
             let at = std.text.parse_u64(call.head.cookie("fc_nav_scroll") ?? "") catch { _ => 0 }
             own.nav_scroll = if at > 100000 { 0 } else { at }
             own.nav = marked(own.nav, call.head.path)
-            let inner = Html.new()
-            inner.safe(main)
-            h.shell(own, inner)
+            h.shell(own, content)
         }
     }
     seroni.pages.Dressed { attrs: a.finish()?, body: h.finish()? }

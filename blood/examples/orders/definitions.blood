@@ -35,4 +35,4 @@ priv fn role(name: str, shown: str, about: str) -> seroni.logres.RoleDef {
 const CONFIRMATION: str = "orders:sales:order:confirmation"
 
 /// Who may listen to which topic.
-priv fn topics() -> Vec<seroni.logres.TopicRule> { [seroni.logres.topic("orders:order:{id}").with_permission(READ), seroni.logres.topic(seroni.workflow.topic_pattern("orders")).with_permission(READ)] }
+priv fn topics() -> Vec<seroni.logres.TopicRule> { [seroni.logres.topic("orders:order:{id}").with_permission(READ), seroni.logres.topic(DESK_TOPIC).with_permission(READ), seroni.logres.topic(seroni.workflow.topic_pattern("orders")).with_permission(READ)] }

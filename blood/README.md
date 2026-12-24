@@ -301,9 +301,9 @@ site.answer(call, "Orders", h.finish()?)
 - Classes work only when they are in `kit.css`, which has what the components and the pages of the other languages use. Put
   others in a style sheet of your own.
 
-There are 58 of the 102 kinds of fixture: the shell, buttons, forms, tables, notices, cards, steps, dialogs, sheets, drawers,
-menus, tabs, timelines and what a list or a detail page needs. `NOT_YET` in `kit/kit_tests.blood` lists the others, among them the
-fields for dates, numbers and files, search in a select, charts and the messages after an action.
+There are 76 of the 102 kinds of fixture: the shell, buttons, forms with a field for every kind of value, tables, notices, cards,
+steps, dialogs, sheets, drawers, menus, tabs, timelines and what a list or a detail page needs. `NOT_YET` in
+`kit/kit_tests.blood` lists the others, among them charts, the toolbar and the pages of a table, a calendar and the editors.
 
 A question before something is done is a `confirm`, and a button opens it:
 
@@ -313,9 +313,34 @@ h.confirm(seroni.kit.Confirm { id: "cancel-order", action: "/orders/${o.id}/page
 ```
 
 The route that it posts to has `.forms()`. A dialog, a menu and an unfolded part stay open when a push makes the page fetch
-itself again: they have `data-preserve-attr`, which the other languages do not write yet. `tab_list` writes the selected tab
+itself again: they have `data-preserve-attr`. The other languages do not write it yet, nor the attributes that `only_here` in the tests names. `tab_list` writes the selected tab
 to the address: give it `selected` from `seroni.pages.signal(call, "orderTab") ?? call.query("tab")`, so that neither a reload nor a
 push changes it.
+
+A form in a dialog that the server sends is a `form_dialog`. `examples/orders/desk.blood` has one, for a new order:
+
+```blood
+// A link that works without a script too: then the same address is a page with the dialog open.
+h.button(seroni.kit.Button { href: "/desk/orders/new", attrs: seroni.kit.fetches() }, seroni.kit.text("New order"))
+// Its answer to an open page (`seroni.pages.from_open_page(call.head)`).
+let c = seroni.pages.Changes.new()
+seroni.kit.show(mut c, dialog)?
+c.answer()
+```
+
+- `Changes` are several changes in one answer: `content(..)` for the page, `replace(..)` for elements by their id, and
+  `seroni.kit.say`, `show`, `close` and `focus`. An order that was placed closes the dialog, says so, and shows the new list.
+- Datastar reads only an answer with the status 200. So answer a mistake with 200 and `Changes`: the fields again, each with
+  an id of its own, `form_error`, and `focus` on the first that is wrong. Without a script answer the whole page with the real status.
+- The dialog asks before it throws away what somebody typed. A `dirty_form` is the same for a form in a page: Save works once
+  something changed, and Discard puts it back.
+- `dress` puts the messages (`MESSAGES`) and the dialogs that the server sends (`DIALOGS`) beside the content, so no push touches
+  them. After a redirect give `dress` the message: choose it by a word in the address, and never show the address's own text.
+- `messages` also says when a request of the page is refused, fails or gets no answer. You write nothing for that.
+
+What somebody typed, chose or added in a form of the page itself is kept too when a push makes it fetch itself, unless
+the server has another value by then. Read several choices with `form.all(name)`, and tags with `tag_values(form.all(name))`.
+The checks of a field in the browser are only for the reader: check all of it again.
 
 ### What is around a page
 
@@ -601,8 +626,8 @@ A test provides `seroni.trace.Spans.None`.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- **Of pages, these are not built:** 44 of the kit's 102 components, a theme of the application or of
-  a client, the redirect of an open page whose session ended, flash messages, translations, streams that the service holds
+- **Of pages, these are not built:** 26 of the kit's 102 components, a theme of the application or of
+  a client, the redirect of an open page whose session ended, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores:** the routes behind the
   links of a store in memory or in a folder hold the whole body, so a value or a part has 64 MiB at most there unless the store

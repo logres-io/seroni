@@ -125,6 +125,11 @@ Use one for work that waits for people, for other services or for days. For one 
   props, and `logres-workflows/admin_pages.blood` for whole pages. `finish()?` fails when something refused was put in. Add `WithKit`,
   `seroni.kit.STYLE` to `Site.styles`, and a layer of `seroni.pages.Frame` (`around.blood`) that calls `seroni.kit.dress`. Use only classes that are in `kit.css`, and icons that are in the sprite.
 - Ask before something that cannot be undone: `h.confirm(..)`, and a button with `attrs: seroni.kit.opens(id)`. Its route has `.forms()` and answers 303.
+- For a form in a dialog follow `examples/orders/desk.blood`: a link with `seroni.kit.fetches()`, `form_dialog(.. open: true)`, and `seroni.pages.Changes` as the
+  answer when `seroni.pages.from_open_page(call.head)`. A mistake is 200 with changes there, and a page with its status without a script; success is `close`,
+  `say` and `content`, or a 303. Every field has an id in its `attrs`. Test both ways. A message after a redirect is chosen by a word in the address, never its text.
+- Use the field of the kind: `number_input`, `date_input`, `time_input`, `radio_group`, `multi_select`, `search_select`, `tag_input`, `file_upload`, `password_input`,
+  `autocomplete`. A signal is one name per page. The browser's checks are not the server's: check again.
 - A page of your own is `site.answer(call, title, content)`; without the kit `content` is from `http.HtmlBuf`: `elem` and `text` escape,
   so never put a value in `raw`. To keep it up to date add `b.safe(site.listener(id, path, topics, ticket_path)?)`; the
   topics need a rule, or the ticket is refused and the page only asks every 15 seconds.

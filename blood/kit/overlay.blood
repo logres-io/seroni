@@ -51,7 +51,7 @@ pub fn is_signal(name: str) -> bool {
     true
 }
 /// The signal in an expression. It refuses the page when the name is none.
-priv fn Html.signal(mut h: Html, name: str) -> str {
+fn Html.signal(mut h: Html, name: str) -> str {
     if !is_signal(name) { h.refuse("a signal '$name'") }
     "$$$name"
 }
@@ -67,14 +67,14 @@ priv fn kebab(name: str) -> str {
     out
 }
 /// An id with something in front of it.
-priv fn Html.id_after(mut h: Html, name: str, before: str, id: str) {
+fn Html.id_after(mut h: Html, name: str, before: str, id: str) {
     if !is_id(id) { h.refuse("an id '$id'") }
     h.attr(name, "$before$id")
 }
 /// A live page is fetched again while somebody reads it. Without this the new page takes `open` off a dialog, which then is
 /// not seen but still keeps every click from the page.
-priv fn Html.stays_open(mut h: Html) { h.attr("data-preserve-attr", "open") }
-priv fn Html.div(mut h: Html, class: str) {
+fn Html.stays_open(mut h: Html) { h.attr("data-preserve-attr", "open") }
+fn Html.div(mut h: Html, class: str) {
     h.tag("div")
     h.attr("class", class)
     h.body()
@@ -199,7 +199,7 @@ pub fn Html.alert_dialog(mut h: Html, p: AlertDialog) {
     if !p.action.is_empty() { h.raw("</form>") }
     h.raw("</div></dialog>")
 }
-priv fn Html.hidden(mut h: Html, all: Vec<Hidden>) {
+fn Html.hidden(mut h: Html, all: Vec<Hidden>) {
     for f in all {
         h.raw("<input type=\"hidden\"")
         h.attr("name", f.name)

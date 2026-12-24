@@ -1,0 +1,220 @@
+/// Messages after an action, and forms that know what changed in them.
+namespace seroni.kit
+
+@derive(Copy, Eq, Show)
+pub enum Mood { Success, Info, Warn, Error }
+
+/// A line at the top of the content, about what was just done.
+pub fn Html.banner(mut h: Html, message: str, failed: bool = false, alert: bool = false, goes: bool = false) {
+    h.raw(if alert { "<div role=\"alert\"" } else { "<div role=\"status\"" })
+    h.raw(if failed { " class=\"fc-banner fc-banner-error mb-4\"" } else { " class=\"fc-banner fc-banner-success mb-4\"" })
+    if goes { h.attr("data-init__delay.5s", "el.remove()") }
+    h.body()
+    h.text(message)
+    h.raw("</div>")
+}
+
+/// A message for the reader. Success goes away after 3 seconds and Info after 5. The others wait to be read.
+pub struct Message {
+    pub mood: Mood = .Success,
+    pub summary: str,
+    pub detail: str = "",
+    /// It stays until it is closed, whatever it says.
+    pub stays: bool = false,
+    pub attrs: Vec<(str, str)> = [],
+}
+pub fn Html.message(mut h: Html, p: Message) {
+    let (look, icon) = match p.mood { .Success => ("success", "circle-check"), .Info => ("info", "info"), .Warn => ("warn", "triangle-alert"), .Error => ("error", "circle-x") }
+    h.raw("<div class=\"fc-flash fc-flash-$look\"")
+    if p.mood == .Warn || p.mood == .Error { h.raw(" role=\"alert\"") } else if !p.stays { h.attr(if p.mood == .Info { "data-init__delay.5s" } else { "data-init__delay.3s" }, "el.remove()") }
+    h.attrs(p.attrs)
+    h.body()
+    h.icon(icon, "fc-flash-icon")
+    h.raw("<div class=\"fc-flash-body\"><span class=\"fc-flash-summary\">")
+    h.text(p.summary)
+    h.raw("</span>")
+    if !p.detail.is_empty() {
+        h.raw("<span class=\"fc-flash-detail\">")
+        h.text(p.detail)
+        h.raw("</span>")
+    }
+    h.raw("</div><button type=\"button\" class=\"fc-flash-dismiss\" aria-label=\"Dismiss notification\" data-on:click=\"el.parentElement.remove()\">")
+    h.icon("x", "size-[0.9rem]")
+    h.raw("</button></div>")
+}
+
+/// Where the messages are. It also says when a request of the page failed: refused, broken or not answered. `dress` puts one
+/// on every page, with the id `MESSAGES`.
+pub fn Html.messages(mut h: Html, id: str, move content: Html) {
+    h.raw("<div")
+    h.id("id", id)
+    h.raw(" class=\"fc-flash-stack\" aria-live=\"polite\"")
+    h.attr("data-on:datastar-fetch", "const t = evt.detail.type, s = evt.detail.argsRaw.status; const k = t === 'retrying' || t === 'retries-failed' ? 'offline' : t === 'error' && s !== '401' ? (s === '403' ? 'refused' : 'failed') : ''; k && !el.querySelector(':scope > [data-flash-fallback=' + k + ']') && el.append(el.querySelector(':scope > template[data-flash-template=' + k + ']').content.cloneNode(true))")
+    h.body()
+    for (key, mood, summary, detail) in [
+        ("refused", Mood.Error, "The request was refused.", "Reload the page and try again."),
+        ("failed", Mood.Error, "Something went wrong.", "The request failed. Try again, or reload the page."),
+        ("offline", Mood.Warn, "The server could not be reached.", "Check your connection and try again. A change you just made may not have been saved."),
+    ] {
+        h.raw("<template data-flash-template=\"$key\">")
+        h.message(Message { mood, summary: summary.clone(), detail: detail.clone(), attrs: [("data-flash-fallback", key.clone())] })
+        h.raw("</template>")
+    }
+    h.add(content)
+    h.raw("</div>")
+}
+pub const MESSAGES: str = "flash-stack"
+/// Where a dialog goes that the server sends to an open page. A push does not touch it, so what is typed in it stays.
+pub const DIALOGS: str = "fw-dialogs"
+/// A dialog that is closed is taken away. The next one is then new, and opens.
+fn Html.dialogs(mut h: Html) {
+    h.raw("<div")
+    h.attr("id", DIALOGS)
+    h.attr("data-on:close__capture", "evt.target.parentElement === el && evt.target.remove()")
+    h.raw("></div>")
+}
+
+/// Shows a message in an open page.
+pub fn say(mut c: seroni.pages.Changes, m: Message) fails { seroni.Error } {
+    let h = Html.new()
+    h.message(m)
+    c.append(MESSAGES, h.finish()?)?
+}
+/// Opens a dialog that the page did not have. Its props say `open`.
+pub fn show(mut c: seroni.pages.Changes, move dialog: Html) fails { seroni.Error } { c.inside(DIALOGS, dialog.finish()?)? }
+/// Closes a dialog. The button that opened it gets the focus again.
+pub fn close(mut c: seroni.pages.Changes, id: str) fails { seroni.Error } { once(mut c, id, "close")? }
+/// Puts the cursor into a field, such as the first one that is wrong.
+pub fn focus(mut c: seroni.pages.Changes, id: str) fails { seroni.Error } { once(mut c, id, "focus")? }
+priv fn once(mut c: seroni.pages.Changes, id: str, act: str) fails { seroni.Error } {
+    if !is_id(id) { fail seroni.internal("BAD_PAGE", "a page has an id '$id'") }
+    let h = Html.new()
+    h.raw("<div hidden")
+    h.attr("data-init", "document.getElementById('$id')?.$act(); el.remove()")
+    h.raw("></div>")
+    c.append(DIALOGS, h.finish()?)?
+}
+/// The `attrs` of a link that brings changes to the open page. In a new tab, or without a script, it is a page of its own.
+pub fn fetches() -> Vec<(str, str)> { [("data-on:click__prevent", "@get(el.href)")] }
+
+priv const SNAPSHOT: str = "new URLSearchParams(new FormData(el)).toString()"
+
+pub struct FormDialog {
+    /// Its form is `{id}-form`, and the place of its error `{id}-error`.
+    pub id: str,
+    pub title: str,
+    pub description: str = "",
+    pub width: DialogWidth = .Default,
+    /// Where it posts to. The route has `.forms()`.
+    pub action: str,
+    pub submit: str,
+    /// It keeps `{signal}Dirty` and `{signal}Busy`.
+    pub signal: str,
+    /// Nothing can be sent before something changed: for a form that edits.
+    pub require_change: bool = false,
+    /// It is open when it comes: one that `show` sends, or a page of its own.
+    pub open: bool = false,
+    /// What is wrong with the whole.
+    pub error: str = "",
+    pub hidden: Vec<Hidden> = [],
+}
+/// A form in a dialog. It asks before it throws away what somebody typed. An answer to it is 200 with `Changes`, also when
+/// something is wrong. Give each field an id, `("id", "name-field")` in its `attrs`: then an answer can replace them.
+pub fn Html.form_dialog(mut h: Html, p: FormDialog, move fields: Html) {
+    let s = h.signal(p.signal)
+    if !is_id(p.id) { h.refuse("an id '${p.id}'") }
+    let leave = "${s}Dirty ? document.getElementById('${p.id}-discard').showModal() : document.getElementById('${p.id}').close()"
+    let attrs: Vec<(str, str)> = [
+        ("data-on:click", "evt.target === el && ($leave)"),
+        ("data-on:cancel", "${s}Dirty && (evt.preventDefault(), document.getElementById('${p.id}-discard').showModal())"),
+    ]
+    if p.open {
+        attrs.push(("open", ""))
+        // `close` would say that it was closed.
+        attrs.push(("data-init", "el.removeAttribute('open'); el.showModal()"))
+    }
+    let form = Html.new()
+    form.raw("<form")
+    form.attr("id", "${p.id}-form")
+    form.raw(" method=\"post\"")
+    form.link("action", p.action)
+    form.raw(" class=\"flex flex-col gap-4\"")
+    form.keeps_snapshot()
+    form.attr("data-signals", "{${p.signal}Dirty: false, ${p.signal}Busy: false}")
+    form.attr("data-indicator", "${p.signal}Busy")
+    form.attr("data-init", "el.dataset.snapshot = $SNAPSHOT")
+    form.attr("data-on:input", "${s}Dirty = $SNAPSHOT !== el.dataset.snapshot")
+    form.attr("data-on:submit", "@post(el.action, {contentType: 'form', retryMaxCount: 0})")
+    form.attr("data-attr:aria-busy", "${s}Busy ? 'true' : 'false'")
+    form.body()
+    form.form_error(p.id, p.error)
+    form.hidden(p.hidden)
+    form.add(fields)
+    form.raw("</form><dialog")
+    form.stays_open()
+    form.attr("id", "${p.id}-discard")
+    form.raw(" role=\"alertdialog\" class=\"fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]\"")
+    form.attr("aria-labelledby", "${p.id}-discard-title")
+    form.attr("aria-describedby", "${p.id}-discard-desc")
+    form.attr("data-on:click", LIGHT_DISMISS)
+    form.raw("><div class=\"fc-dialog-header\"><span")
+    form.attr("id", "${p.id}-discard-title")
+    form.raw(">Discard Changes</span></div><div class=\"fc-dialog-body flex items-start gap-3 text-subtle-foreground\">")
+    form.icon("triangle-alert", "size-6 mt-0.5 shrink-0 text-red-600")
+    form.raw("<p")
+    form.attr("id", "${p.id}-discard-desc")
+    form.raw(">You have unsaved changes. Discard them?</p></div><div class=\"fc-dialog-footer\"><button type=\"button\" class=\"fc-btn fc-btn-text\" autofocus")
+    form.attr("data-on:click", CLOSE_DIALOG)
+    form.raw(">Keep Editing</button><button type=\"button\" class=\"fc-btn fc-btn-danger\"")
+    form.attr("data-on:click", "el.closest('dialog').close(); document.getElementById('${p.id}').close()")
+    form.raw(">Discard</button></div></dialog>")
+
+    let foot = Html.new()
+    foot.button(Button { look: .Ghost, attrs: [("data-attr:disabled", "${s}Busy"), ("data-on:click", leave)] }, text("Cancel"))
+    foot.button(Button { submit: true, disabled: p.require_change, attrs: [("form", "${p.id}-form"), ("data-attr:disabled", if p.require_change { "${s}Busy || !${s}Dirty" } else { "${s}Busy" })] }, text(p.submit))
+    h.dialog(Dialog { id: p.id.clone(), title: p.title.clone(), description: p.description.clone(), width: p.width, persistent: true, attrs }, form, foot)
+}
+/// What is wrong with the whole form of a dialog, or an empty place for it. An answer sends it with the fields.
+pub fn Html.form_error(mut h: Html, dialog: str, message: str) {
+    h.raw("<div")
+    h.id_after("id", "", "$dialog-error")
+    h.body()
+    if !message.is_empty() { h.alert_with(Alert { look: .Destructive, role: .Alert, icon: "circle-x", title: message.clone() }, nothing()) }
+    h.raw("</div>")
+}
+/// What the form began with. A page that is fetched again does not have it.
+priv fn Html.keeps_snapshot(mut h: Html) { h.attr("data-preserve-attr", "data-snapshot") }
+
+pub struct DirtyForm {
+    pub id: str,
+    pub signal: str,
+    pub save: str = "Save",
+    pub discard: str = "Discard",
+    /// `method` and `action`, or what sends it.
+    pub attrs: Vec<(str, str)> = [],
+    pub class: str = "",
+}
+/// A form in a page. It can be saved when something changed, and then also be put back.
+pub fn Html.dirty_form(mut h: Html, p: DirtyForm, move fields: Html) {
+    let s = h.signal(p.signal)
+    h.raw("<form")
+    h.id("id", p.id)
+    h.attr("class", classes("flex flex-col gap-3", p.class))
+    h.keeps_snapshot()
+    h.attr("data-signals:${if is_signal(p.signal) { kebab(p.signal) } else { "x" }}", "false")
+    h.attr("data-init", "el.dataset.snapshot = $SNAPSHOT")
+    h.attr("data-on:input", "$s = $SNAPSHOT !== el.dataset.snapshot")
+    h.attr("data-on:reset", "setTimeout(() => $s = false)")
+    h.attr("data-on:submit", "void 0")
+    h.attrs(p.attrs)
+    h.body()
+    h.add(fields)
+    h.raw("<div class=\"flex gap-2\">")
+    h.button(Button { submit: true, disabled: true, attrs: [("data-attr:disabled", "!$s")] }, text(p.save))
+    h.raw("<button type=\"reset\"")
+    h.attr("class", button_classes(.Ghost, .Md))
+    h.attr("data-show", s)
+    h.raw(" style=\"display: none\">")
+    h.text(p.discard)
+    h.raw("</button></div></form>")
+}

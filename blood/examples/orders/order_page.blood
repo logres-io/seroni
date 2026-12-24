@@ -11,7 +11,7 @@ priv fn order_html(site: seroni.pages.Site, o: Order, may_cancel: bool, tab: str
         h.confirm(seroni.kit.Confirm { id: "cancel-order", action: "/orders/${o.id}/page/cancel", title: "Cancel this order?", message: "The parcel will not be sent. This cannot be undone.", confirm: "Cancel the order", tone: .Danger })
     }
     h.raw("<p role=\"status\">")
-    h.badge(seroni.kit.Badge { look: match o.status { "SHIPPED" => .Success, "CANCELLED" => .Secondary, _ => .Info } }, seroni.kit.text(o.status))
+    h.badge(seroni.kit.Badge { look: look_of(o.status) }, seroni.kit.text(o.status))
     h.raw("</p>")
     let topics: Vec<str> = ["orders:order:${o.id}"]
     let delivery = seroni.kit.Html.new()
@@ -29,3 +29,4 @@ priv fn order_html(site: seroni.pages.Site, o: Order, may_cancel: bool, tab: str
     h.raw("</div>")
     h.finish()?
 }
+fn look_of(status: str) -> seroni.kit.BadgeLook { match status { "SHIPPED" => .Success, "CANCELLED" => .Secondary, _ => .Info } }

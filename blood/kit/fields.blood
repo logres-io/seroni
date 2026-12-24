@@ -1,0 +1,429 @@
+/// Fields for one kind of value: a choice, a number, a date, a file, labels, a password.
+namespace seroni.kit
+
+priv const INPUT: str = "h-9 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-sm transition-colors outline-none placeholder:text-muted-foreground file:mr-3 file:h-full file:border-0 file:bg-transparent file:text-sm file:font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 aria-invalid:border-destructive aria-invalid:focus-visible:ring-destructive focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50"
+
+/// The end of a field's tag.
+priv fn Html.asked(mut h: Html, required: bool, disabled: bool, invalid: bool, described_by: str, attrs: Vec<(str, str)>) {
+    h.flag("required", required)
+    h.flag("disabled", disabled)
+    if invalid { h.attr("aria-invalid", "true") }
+    h.some("aria-describedby", described_by)
+    h.attrs(attrs)
+    h.body()
+}
+
+/// Runs after the form of the element was put back to what it began with. The browser does that for its own fields only.
+fn Html.after_reset(mut h: Html, run: str) { h.attr("data-on:reset__window", "evt.target.contains(el) && setTimeout(() => { $run })") }
+
+/// One of a `RadioGroup`. The id ties it to its label.
+pub struct Radio { pub id: str, pub value: str, pub label: str, pub disabled: bool = false }
+pub struct RadioGroup {
+    pub name: str,
+    /// What the choice is about, for screen readers. Or name the element that says it, in `labelled_by`.
+    pub label: str = "",
+    pub labelled_by: str = "",
+    pub value: str = "",
+    pub options: Vec<Radio>,
+    pub class: str = "",
+}
+pub fn Html.radio_group(mut h: Html, p: RadioGroup) {
+    h.raw("<div role=\"radiogroup\"")
+    h.some("aria-label", p.label)
+    if !p.labelled_by.is_empty() { h.id("aria-labelledby", p.labelled_by) }
+    h.attr("class", classes("grid gap-3", p.class))
+    h.body()
+    for o in p.options {
+        h.raw("<div class=\"flex items-center gap-2\"><span class=\"peer relative inline-flex shrink-0 has-[:disabled]:opacity-50\"><input type=\"radio\" class=\"peer size-4 shrink-0 appearance-none rounded-full border border-input bg-background transition-colors outline-none checked:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none\"")
+        h.attr("id", o.id)
+        h.attr("name", p.name)
+        h.attr("value", o.value)
+        h.flag("checked", !p.value.is_empty() && o.value == p.value)
+        h.flag("disabled", o.disabled)
+        h.raw("><span class=\"pointer-events-none absolute inset-0 m-auto size-2 rounded-full bg-primary opacity-0 transition-opacity peer-checked:opacity-100\"></span></span>")
+        h.label(o.id, text(o.label))
+        h.raw("</div>")
+    }
+    h.raw("</div>")
+}
+
+@derive(Copy, Eq, Show)
+pub enum ToggleSize { Md, Sm, Lg }
+/// Choices beside each other, as buttons that stay pressed.
+pub struct ToggleGroup {
+    pub name: str,
+    /// One at a time. Else each is on or off by itself.
+    pub single: bool = false,
+    pub size: ToggleSize = .Md,
+    pub choices: Vec<Choice>,
+    pub selected: Vec<str> = [],
+    pub attrs: Vec<(str, str)> = [],
+    pub input_attrs: Vec<(str, str)> = [],
+}
+pub fn Html.toggle_group(mut h: Html, p: ToggleGroup) {
+    h.raw("<div class=\"inline-flex w-fit items-center gap-1 rounded-lg border border-border p-1\"")
+    h.attrs(p.attrs)
+    h.body()
+    let size = match p.size { .Sm => "h-8 gap-1.5 rounded-md px-2", .Md => "h-9 gap-2 rounded-lg px-3", .Lg => "h-10 gap-2 rounded-lg px-4" }
+    for c in p.choices {
+        h.raw("<label")
+        h.attr("class", classes("inline-flex shrink-0 cursor-pointer items-center justify-center border border-transparent text-sm font-medium whitespace-nowrap transition-colors select-none text-muted-foreground hover:bg-foreground/5 hover:text-foreground has-[:checked]:bg-foreground/10 has-[:checked]:text-foreground has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background has-[:disabled]:pointer-events-none has-[:disabled]:opacity-50", size))
+        h.raw(if p.single { "><input type=\"radio\"" } else { "><input type=\"checkbox\"" })
+        h.attr("name", p.name)
+        h.attr("value", c.value)
+        h.raw(" class=\"sr-only\"")
+        h.flag("checked", p.selected.contains(c.value))
+        h.attrs(p.input_attrs)
+        h.body()
+        h.text(c.label)
+        h.raw("</label>")
+    }
+    h.raw("</div>")
+}
+
+/// The browser's own field for a date, `2026-12-24`, or a time, `09:30`. What is sent is not checked yet.
+pub struct DateInput {
+    pub id: str = "",
+    pub name: str = "",
+    pub value: str = "",
+    pub min: str = "",
+    pub max: str = "",
+    /// Of a time: seconds between the values, "1" to ask for seconds too. Of a date: days.
+    pub step: str = "",
+    pub required: bool = false,
+    pub disabled: bool = false,
+    pub invalid: bool = false,
+    pub described_by: str = "",
+    pub class: str = "",
+    pub attrs: Vec<(str, str)> = [],
+}
+pub fn Html.date_input(mut h: Html, p: DateInput) { h.own_input("date", p) }
+pub fn Html.time_input(mut h: Html, p: DateInput) { h.own_input("time", p) }
+priv fn Html.own_input(mut h: Html, kind: str, p: DateInput) {
+    h.tag("input")
+    h.attr("type", kind)
+    h.attr("class", classes(INPUT, p.class))
+    h.some("id", p.id)
+    h.some("name", p.name)
+    h.some("value", p.value)
+    h.some("min", p.min)
+    h.some("max", p.max)
+    h.some("step", p.step)
+    h.asked(p.required, p.disabled, p.invalid, p.described_by, p.attrs)
+}
+
+/// A number with a button on either side. Its values are texts, so `2.50` stays that.
+pub struct NumberInput {
+    pub id: str,
+    pub name: str = "",
+    pub value: str = "",
+    pub min: str = "",
+    pub max: str = "",
+    /// "0.5", for example. Without it, whole numbers.
+    pub step: str = "",
+    pub placeholder: str = "",
+    pub required: bool = false,
+    pub disabled: bool = false,
+    pub invalid: bool = false,
+    pub described_by: str = "",
+    pub class: str = "",
+    pub attrs: Vec<(str, str)> = [],
+}
+pub fn Html.number_input(mut h: Html, p: NumberInput) {
+    h.div(classes("fc-number", p.class))
+    h.step_button("Decrease", "stepDown", "minus", p.disabled)
+    h.raw("<input type=\"number\"")
+    h.attr("class", classes(INPUT, "fc-number-input"))
+    h.id("id", p.id)
+    h.some("name", p.name)
+    h.some("value", p.value)
+    h.some("min", p.min)
+    h.some("max", p.max)
+    h.some("step", p.step)
+    h.some("placeholder", p.placeholder)
+    h.asked(p.required, p.disabled, p.invalid, p.described_by, p.attrs)
+    h.step_button("Increase", "stepUp", "plus", p.disabled)
+    h.raw("</div>")
+}
+priv fn Html.step_button(mut h: Html, label: str, act: str, icon: str, disabled: bool) {
+    h.raw("<button type=\"button\" class=\"fc-number-step\" tabindex=\"-1\"")
+    h.attr("aria-label", label)
+    h.flag("disabled", disabled)
+    h.attr("data-on:click", "const i = el.parentElement.querySelector('input'); i.$act(); i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}))")
+    h.body()
+    h.icon(icon, "size-4")
+    h.raw("</button>")
+}
+
+/// Texts of the reader's own, under one name. Read them with `tag_values(form.all(name))`.
+pub struct TagInput {
+    pub id: str,
+    pub name: str,
+    pub values: Vec<str> = [],
+    pub placeholder: str = "",
+    /// The most that the page adds, 0 for no limit. The server must check it.
+    pub max: u64 = 0,
+    pub max_length: u64 = 0,
+    pub disabled: bool = false,
+    pub invalid: bool = false,
+    pub described_by: str = "",
+    pub class: str = "",
+    pub attrs: Vec<(str, str)> = [],
+}
+/// What was sent: also what was typed and not made a tag. Split at commas, trimmed, each once.
+pub fn tag_values(sent: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in sent { for part in s.split(",") {
+        let one = part.trim()
+        if !one.is_empty() && !out.contains(one) { out.push(one) }
+    } }
+    out
+}
+pub fn Html.tag_input(mut h: Html, p: TagInput) {
+    if p.name.is_empty() { h.refuse("a tag input without a name") }
+    h.raw("<div")
+    h.id("id", p.id)
+    h.attr("class", classes("fc-tags", p.class))
+    if p.max > 0 { h.attr("data-max", "${p.max}") }
+    h.attr("data-on:click", TAG_CLICK)
+    h.attr("data-on:keydown", TAG_KEY)
+    h.attr("data-on:change", TAG_ADD)
+    // A page that is fetched again keeps the reader's tags, as it keeps what they typed. When the server has other ones, the
+    // mark at the end differs, and Datastar runs it again.
+    let own = std.json.encode(p.values)
+    h.attr("data-values", own)
+    h.attr("data-init", "$TAG_BACK; '${std.enc.hex_32(std.crypto.sha256(own))[..12]}'")
+    h.after_reset(TAG_BACK)
+    h.raw("><ul")
+    h.attr("id", "${p.id}-list")
+    h.raw(" class=\"fc-tags-list\" data-ignore-morph>")
+    for v in p.values { h.one_tag(p.name, v, true, p.disabled) }
+    h.raw("</ul><input type=\"text\"")
+    h.attr("id", "${p.id}-entry")
+    h.raw(" class=\"fc-tags-entry\"")
+    h.attr("name", p.name)
+    h.some("placeholder", p.placeholder)
+    h.raw(" autocomplete=\"off\"")
+    if p.max_length > 0 { h.attr("maxlength", "${p.max_length}") }
+    h.asked(false, p.disabled, p.invalid, p.described_by, p.attrs)
+    h.raw("<ul hidden class=\"fc-tags-proto\">")
+    h.one_tag(p.name, "", false, true)
+    h.raw("</ul></div>")
+}
+/// The one that is not `real` is what the page copies for a new tag.
+priv fn Html.one_tag(mut h: Html, name: str, value: str, real: bool, disabled: bool) {
+    h.raw("<li class=\"fc-tags-item\"><span>")
+    h.text(value)
+    h.raw("</span><input type=\"hidden\"")
+    h.attr("name", name)
+    if real { h.attr("value", value) }
+    h.flag("disabled", disabled)
+    h.raw("><button type=\"button\" class=\"fc-tags-remove\"")
+    if real {
+        h.attr("aria-label", "Remove $value")
+        h.flag("disabled", disabled)
+    }
+    h.body()
+    h.icon("x", "size-3")
+    h.raw("</button></li>")
+}
+priv const TAG_BACK: str = "const want = JSON.parse(el.dataset.values), list = el.querySelector('.fc-tags-list'); if (JSON.stringify([...list.querySelectorAll('input')].map(i => i.value)) !== JSON.stringify(want)) { const max = el.dataset.max; delete el.dataset.max; list.replaceChildren(); const t = el.querySelector('.fc-tags-entry'); t.value = want.join(','); t.dispatchEvent(new Event('change', {bubbles: true})); if (max) { el.dataset.max = max } }"
+priv const TAG_CLICK: str = "const b = evt.target.closest('.fc-tags-remove'); if (b) { b.closest('.fc-tags-item').remove(); el.dispatchEvent(new Event('input', {bubbles: true})) }; el.querySelector('.fc-tags-entry').focus()"
+priv const TAG_KEY: str = "const t = evt.target; if (!evt.isComposing && t.matches('.fc-tags-entry')) { if (evt.key === ',' || (evt.key === 'Enter' && t.value.trim())) { evt.preventDefault(); t.dispatchEvent(new Event('change', {bubbles: true})) } else if (evt.key === 'Backspace' && !t.value) { const last = el.querySelector('.fc-tags-list > :last-child'); if (last) { last.remove(); el.dispatchEvent(new Event('input', {bubbles: true})) } } }"
+priv const TAG_ADD: str = "const t = evt.target; if (t.matches('.fc-tags-entry')) { const list = el.querySelector('.fc-tags-list'); t.value.split(',').map(v => v.trim()).filter(Boolean).forEach(v => { if ([...list.querySelectorAll('input')].some(i => i.value === v) || (el.dataset.max && list.children.length >= Number(el.dataset.max))) { return } const item = el.querySelector('.fc-tags-proto > li').cloneNode(true); item.querySelector('span').textContent = v; const i = item.querySelector('input'); i.disabled = false; i.value = v; item.querySelector('button').setAttribute('aria-label', 'Remove ' + v); list.append(item) }); t.value = ''; el.dispatchEvent(new Event('input', {bubbles: true})) }"
+
+/// A place to drop a file, around the browser's own field. Its form has `enctype="multipart/form-data"`, and the server
+/// checks the size and the kind again.
+pub struct FileUpload {
+    pub id: str,
+    pub name: str = "",
+    pub title: str = "",
+    /// What is taken, in words: "PDF, up to 10 MB".
+    pub hint: str = "",
+    pub accept: str = "",
+    pub multiple: bool = false,
+    pub required: bool = false,
+    pub disabled: bool = false,
+    pub invalid: bool = false,
+    pub described_by: str = "",
+    /// The page refuses a larger file before it is sent.
+    pub max_bytes: u64 = 0,
+    pub class: str = "",
+    pub attrs: Vec<(str, str)> = [],
+}
+pub fn Html.file_upload(mut h: Html, p: FileUpload) {
+    h.raw("<div")
+    h.attr("class", classes("fc-upload", p.class))
+    h.attr("data-on:dragover__prevent", "el.classList.add('fc-upload-over')")
+    h.attr("data-on:dragleave", "el.contains(evt.relatedTarget) || el.classList.remove('fc-upload-over')")
+    h.attr("data-on:drop__prevent", UPLOAD_DROP)
+    h.body()
+    h.icon("upload", "fc-upload-icon")
+    h.raw("<p class=\"fc-upload-title\">")
+    h.text(if !p.title.is_empty() { p.title.clone() } else if p.multiple { "Drop files here, or choose them" } else { "Drop a file here, or choose one" })
+    h.raw("</p>")
+    if !p.hint.is_empty() {
+        h.raw("<p")
+        h.attr("id", "${p.id}-hint")
+        h.raw(" class=\"fc-upload-hint\">")
+        h.text(p.hint)
+        h.raw("</p>")
+    }
+    h.raw("<input type=\"file\"")
+    h.id("id", p.id)
+    h.some("name", p.name)
+    h.raw(" class=\"fc-upload-input\"")
+    h.some("accept", p.accept)
+    h.flag("multiple", p.multiple)
+    if p.max_bytes > 0 {
+        h.attr("data-max-bytes", "${p.max_bytes}")
+        h.attr("data-too-large", "A chosen file is larger than the limit.")
+        h.attr("data-on:change", "const big = [...el.files].some(f => f.size > Number(el.dataset.maxBytes)); el.setCustomValidity(big ? el.dataset.tooLarge : ''); big && el.reportValidity()")
+        h.after_reset("el.setCustomValidity('')")
+    }
+    h.asked(p.required, p.disabled, p.invalid, if p.hint.is_empty() { p.described_by.clone() } else { classes("${p.id}-hint", p.described_by) }, p.attrs)
+    h.raw("</div>")
+}
+priv const UPLOAD_DROP: str = "el.classList.remove('fc-upload-over'); const i = el.querySelector('.fc-upload-input'); const f = evt.dataTransfer.files; if (!i.disabled && f.length) { if (i.multiple) { i.files = f } else { const d = new DataTransfer(); d.items.add(f[0]); i.files = d.files }; i.dispatchEvent(new Event('change', {bubbles: true})) }"
+
+pub struct PasswordInput {
+    pub id: str,
+    pub name: str = "",
+    /// It keeps `{signal}Show` and `{signal}Score`.
+    pub signal: str,
+    pub placeholder: str = "",
+    pub required: bool = false,
+    pub disabled: bool = false,
+    pub invalid: bool = false,
+    pub described_by: str = "",
+    /// Somebody signs in with it. Else it is a new one, and password managers offer one.
+    pub current: bool = false,
+    /// Says how strong it is. That is advice: the server's rules decide.
+    pub meter: bool = false,
+    pub class: str = "",
+}
+/// A password that can be shown.
+pub fn Html.password_input(mut h: Html, p: PasswordInput) {
+    let s = h.signal(p.signal)
+    h.raw("<div")
+    h.attr("class", classes("fc-password", p.class))
+    h.attr("data-signals", "{${p.signal}Show: false, ${p.signal}Score: 0}")
+    if p.meter { h.after_reset("${s}Score = 0") }
+    h.raw("><div class=\"relative\"><input type=\"password\"")
+    h.attr("class", classes(INPUT, "pr-10"))
+    h.id("id", p.id)
+    h.some("name", p.name)
+    h.attr("autocomplete", if p.current { "current-password" } else { "new-password" })
+    h.some("placeholder", p.placeholder)
+    h.attr("data-attr:type", "${s}Show ? 'text' : 'password'")
+    if p.meter { h.attr("data-on:input", "const v = el.value; ${s}Score = !v ? 0 : v.length < 8 ? 1 : Math.min(4, 1 + (v.length >= 12) + (v.length >= 16) + (/[a-z]/.test(v) && /[A-Z]/.test(v)) + /\\d/.test(v) + /[^A-Za-z0-9]/.test(v))") }
+    h.asked(p.required, p.disabled, p.invalid, if p.meter { classes("${p.id}-strength", p.described_by) } else { p.described_by.clone() }, [])
+    h.raw("<button type=\"button\" class=\"fc-password-toggle\" aria-label=\"Show password\"")
+    h.id("aria-controls", p.id)
+    h.flag("disabled", p.disabled)
+    h.attr("data-attr:aria-label", "${s}Show ? 'Hide password' : 'Show password'")
+    h.attr("data-on:click", "${s}Show = !${s}Show")
+    h.raw("><span")
+    h.attr("data-show", "!${s}Show")
+    h.body()
+    h.icon("eye", "size-4")
+    h.raw("</span><span")
+    h.attr("data-show", "${s}Show")
+    h.raw(" style=\"display: none\">")
+    h.icon("eye-off", "size-4")
+    h.raw("</span></button></div>")
+    if p.meter {
+        h.raw("<div class=\"fc-password-meter\" aria-hidden=\"true\" data-score=\"0\"")
+        h.attr("data-attr:data-score", "String(${s}Score)")
+        h.raw("><span></span><span></span><span></span><span></span></div><p")
+        h.attr("id", "${p.id}-strength")
+        h.raw(" class=\"fc-password-strength\" aria-live=\"polite\"")
+        h.attr("data-text", "['', 'Weak', 'Fair', 'Good', 'Strong'][${s}Score]")
+        h.raw("></p><p class=\"fc-password-help\">The meter is advice only; the password policy is checked when you save.</p>")
+    }
+    h.raw("</div>")
+}
+
+/// Asks for the name of a secret in the secret store, never for the secret.
+pub struct SecretRefInput {
+    pub id: str,
+    pub name: str = "",
+    pub value: str = "",
+    pub placeholder: str = "my-secret-name",
+    pub required: bool = false,
+    pub disabled: bool = false,
+    pub invalid: bool = false,
+    pub described_by: str = "",
+    pub class: str = "",
+}
+pub fn Html.secret_ref_input(mut h: Html, p: SecretRefInput) {
+    h.div(classes("flex flex-col gap-2", p.class))
+    h.raw("<input type=\"text\"")
+    h.attr("class", classes(INPUT, "font-mono"))
+    h.id("id", p.id)
+    h.some("name", p.name)
+    h.some("value", p.value)
+    h.attr("placeholder", p.placeholder)
+    h.raw(" pattern=\"([a-z0-9]+(-[a-z0-9]+)*:)?[a-z0-9]+(-[a-z0-9]+)*\" title=\"Lowercase letters, digits and single hyphens, with an optional store: prefix\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"")
+    h.asked(p.required, p.disabled, p.invalid, classes("${p.id}-help", p.described_by), [])
+    h.raw("<p")
+    h.attr("id", "${p.id}-help")
+    h.raw(" class=\"text-sm leading-relaxed text-muted-foreground [&_a]:underline [&_a]:underline-offset-4\">The name of a secret held in the secret store, such as <code>billing-api-key</code> or <code>vault:billing-api-key</code>. This is a reference, not the secret value: never type or paste the value here.</p></div>")
+}
+
+/// A text with suggestions, which the server searches while somebody types.
+pub struct Autocomplete {
+    pub id: str,
+    pub name: str = "",
+    pub value: str = "",
+    pub placeholder: str = "",
+    /// A path of this service. It is asked for `?list={id}-options&q={typed}`, and answers with `suggestions`.
+    pub source: str = "",
+    /// The suggestions that are there from the start. `value` is what the field gets.
+    pub choices: Vec<Choice> = [],
+    pub required: bool = false,
+    pub disabled: bool = false,
+    pub invalid: bool = false,
+    pub described_by: str = "",
+    pub class: str = "",
+    pub attrs: Vec<(str, str)> = [],
+}
+pub fn Html.autocomplete(mut h: Html, p: Autocomplete) {
+    h.raw("<input type=\"text\"")
+    h.attr("class", classes(INPUT, p.class))
+    h.id("id", p.id)
+    h.some("name", p.name)
+    h.some("value", p.value)
+    h.some("placeholder", p.placeholder)
+    h.attr("list", "${p.id}-options")
+    h.raw(" autocomplete=\"off\"")
+    if !p.disabled && !p.source.is_empty() {
+        if !plain_path(p.source) { h.refuse("a source '${p.source}'") }
+        h.attr("data-on:input__debounce.300ms", "@get('${p.source}?list=${p.id}-options&q=' + encodeURIComponent(el.value))")
+    }
+    h.asked(p.required, p.disabled, p.invalid, p.described_by, p.attrs)
+    h.suggestions("${p.id}-options", p.choices)
+}
+/// The answer to a search. The id is what the request has under `list`.
+pub fn Html.suggestions(mut h: Html, id: str, choices: Vec<Choice>) {
+    h.raw("<datalist")
+    h.id("id", id)
+    h.body()
+    for c in choices {
+        h.raw("<option")
+        h.attr("value", c.value)
+        h.body()
+        h.text(c.label)
+        h.raw("</option>")
+    }
+    h.raw("</datalist>")
+}
+/// It stands in an expression, so it may hold nothing that ends a text there.
+priv fn plain_path(p: str) -> bool {
+    if !p.starts_with("/") || p.starts_with("//") { return false }
+    for i in 0..p.len() {
+        let b = p.byte(i)
+        if !(letter(b) || digit(b) || b == '/' || b == '-' || b == '_' || b == '.' || b == '~') { return false }
+    }
+    true
+}

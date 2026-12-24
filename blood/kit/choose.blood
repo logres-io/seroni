@@ -1,0 +1,245 @@
+/// Choices from a list that unfolds: several, or one with a search box.
+namespace seroni.kit
+
+/// Several choices under one name: `form.all(name)`.
+pub struct MultiSelect {
+    pub id: str,
+    pub name: str,
+    pub label: str,
+    pub choices: Vec<Choice>,
+    pub selected: Vec<str> = [],
+    /// Shown while nothing is chosen.
+    pub placeholder: str = "",
+    /// So many labels are written out. For more, `many` with the number in place of `{0}`.
+    pub max_labels: u64 = 2,
+    pub many: str = "{0} selected",
+    /// Shows what is chosen below it, with a button to take each away.
+    pub chips: bool = false,
+    /// The signal of the search box. Without it there is none.
+    pub signal: str = "",
+    pub empty_text: str = "No options",
+    pub open: bool = false,
+    pub option_attrs: Vec<(str, str)> = [],
+    pub described_by: str = "",
+    pub class: str = "",
+}
+pub fn Html.multi_select(mut h: Html, p: MultiSelect) {
+    let on = [c.label.clone() for c in p.choices if p.selected.contains(c.value)]
+    h.raw("<div")
+    h.id("id", "${p.id}-field")
+    h.attr("class", classes("fc-form-field", p.class))
+    h.raw("><span")
+    h.attr("id", "${p.id}-label")
+    h.raw(" class=\"fc-field-label\">")
+    h.text(p.label)
+    h.raw("</span><details class=\"fc-multiselect\"")
+    h.stays_open()
+    h.flag("open", p.open)
+    h.attr("data-placeholder", p.placeholder)
+    h.attr("data-max-labels", "${p.max_labels}")
+    h.attr("data-many-label", p.many)
+    h.attr("data-on:change", if p.chips { "$MULTI_SAY$MULTI_CHIPS" } else { MULTI_SAY.clone() })
+    let shown = if p.chips { "$MULTI_SAY$MULTI_CHIPS" } else { MULTI_SAY.clone() }
+    // The ticks that a page has when it was fetched again count, not the chips that the server had.
+    if p.chips { h.attr("data-on:datastar-prop-change", "setTimeout(() => { $shown })") }
+    h.after_reset(shown)
+    let say = if on.is_empty() { p.placeholder.clone() } else if on.len() <= p.max_labels { std.text.join(on, ", ") } else { std.text.replace(p.many, "{0}", "${on.len()}") }
+    h.choice_trigger(p.id, say, MULTI_NOW, false, false, "")
+    h.raw("<div class=\"fc-multiselect-panel\"")
+    if !p.signal.is_empty() { h.search_box(p.signal, p.label) } else { h.body() }
+    h.raw("<div")
+    h.attr("id", "${p.id}-options")
+    h.raw(" class=\"fc-multiselect-options\" role=\"group\"")
+    h.attr("aria-labelledby", "${p.id}-label")
+    h.some("aria-describedby", p.described_by)
+    h.body()
+    if p.choices.is_empty() { h.no_choices(p.empty_text) }
+    for c in p.choices {
+        h.raw("<label class=\"fc-multiselect-option\"")
+        if !p.signal.is_empty() { h.found_by(p.signal, c) }
+        h.raw("><input type=\"checkbox\"")
+        h.attr("name", p.name)
+        h.attr("value", c.value)
+        h.flag("checked", p.selected.contains(c.value))
+        h.attrs(p.option_attrs)
+        h.raw("><span>")
+        h.text(c.label)
+        h.raw("</span></label>")
+    }
+    h.raw("</div></div></details>")
+    if p.chips {
+        h.raw("<div")
+        h.attr("id", "${p.id}-chips")
+        h.raw(" class=\"fc-multiselect-chips\" data-ignore-morph")
+        h.attr("data-on:click", CHIP_AWAY)
+        h.body()
+        for c in p.choices {
+            if !p.selected.contains(c.value) { continue }
+            h.raw("<span class=\"fc-multiselect-chip\"")
+            h.attr("data-value", c.value)
+            h.raw("><span>")
+            h.text(c.label)
+            h.raw("</span><button type=\"button\" class=\"fc-multiselect-chip-remove\"")
+            h.attr("aria-label", "Remove ${c.label}")
+            h.raw(">×</button></span>")
+        }
+        h.raw("</div>")
+    }
+    h.raw("</div>")
+}
+priv const MULTI_SAY: str = "const c = [...el.querySelectorAll('.fc-multiselect-option input:checked')].map(i => i.nextElementSibling.textContent); el.querySelector('.fc-multiselect-summary').textContent = c.length === 0 ? el.dataset.placeholder : c.length <= +el.dataset.maxLabels ? c.join(', ') : el.dataset.manyLabel.replace('{0}', c.length)"
+priv const MULTI_CHIPS: str = "; const ch = el.closest('.fc-form-field').querySelector('.fc-multiselect-chips'); ch.replaceChildren(...[...el.querySelectorAll('.fc-multiselect-option input:checked')].map(i => { const s = document.createElement('span'); s.className = 'fc-multiselect-chip'; s.dataset.value = i.value; const t = document.createElement('span'); t.textContent = i.nextElementSibling.textContent; const b = document.createElement('button'); b.type = 'button'; b.className = 'fc-multiselect-chip-remove'; b.setAttribute('aria-label', 'Remove ' + t.textContent); b.textContent = '×'; s.append(t, b); return s }))"
+priv const CHIP_AWAY: str = "const b = evt.target.closest('button'); if (b) { const d = el.closest('.fc-form-field').querySelector('details'); const i = [...d.querySelectorAll('input')].find(i => i.value === b.parentElement.dataset.value); i.checked = false; i.dispatchEvent(new Event('change', {bubbles: true})) }"
+// A live page is fetched again while somebody chooses. The ticks stay, and Datastar runs a `data-text` again when its text was
+// changed: so the text says what is ticked, not what the server had.
+priv const MULTI_NOW: str = "((d, c) => c.length === 0 ? d.dataset.placeholder : c.length <= +d.dataset.maxLabels ? c.join(', ') : d.dataset.manyLabel.replace('{0}', c.length))(el.closest('details'), [...el.closest('details').querySelectorAll('.fc-multiselect-option input:checked')].map(i => i.nextElementSibling.textContent))"
+priv const ONE_NOW: str = "((d, r) => r && r.value ? r.nextElementSibling.textContent : d.dataset.placeholder)(el.closest('details'), el.closest('details').querySelector('.fc-multiselect-options input:checked'))"
+
+/// One choice, with a box to search the list. With a `name` it is a field of a form. Else each choice is a link.
+pub struct SearchSelect {
+    pub id: str,
+    pub label: str,
+    pub choices: Vec<Choice>,
+    pub selected: str = "",
+    /// The address of each choice, in their order.
+    pub links: Vec<str> = [],
+    pub name: str = "",
+    pub required: bool = false,
+    pub disabled: bool = false,
+    pub invalid: bool = false,
+    pub described_by: str = "",
+    /// Shown while nothing is chosen. In a form that does not require one it is also the choice of nothing.
+    pub placeholder: str = "",
+    /// The signal of the search box.
+    pub signal: str,
+    pub empty_text: str = "No options",
+    /// It stands in a `field`, which has the label.
+    pub embedded: bool = false,
+    /// Of every link, or every radio of a form.
+    pub option_attrs: Vec<(str, str)> = [],
+    pub class: str = "",
+}
+pub fn Html.search_select(mut h: Html, p: SearchSelect) {
+    let form = !p.name.is_empty()
+    if !form && p.links.len() != p.choices.len() { h.refuse("a search select '${p.id}' whose links are not as many as its choices") }
+    if !p.embedded {
+        h.raw("<div")
+        h.id("id", "${p.id}-field")
+        h.attr("class", classes("fc-form-field", p.class))
+        h.body()
+    }
+    h.raw("<span")
+    h.id("id", "${p.id}-label")
+    h.attr("class", if p.embedded { "fc-sr-only" } else { "fc-field-label" })
+    h.body()
+    h.text(p.label)
+    h.raw("</span><details")
+    h.stays_open()
+    h.attr("class", classes("fc-multiselect", if form && p.disabled { "fc-multiselect-disabled" } else { "" }, if p.embedded { p.class.clone() } else { "" }))
+    h.attr("data-on:toggle", "el.open && el.querySelector('.fc-multiselect-search').focus()")
+    if form {
+        h.attr("data-placeholder", p.placeholder)
+        h.attr("data-on:change", ONE_CHANGED)
+        h.after_reset(ONE_SAY)
+        // The browser can only point at a radio that is seen.
+        if p.required { h.attr("data-on:invalid__capture", "el.open = true") }
+    }
+    let known = false
+    let say = p.placeholder.clone()
+    for c in p.choices { if !known && c.value == p.selected { known = true; say = c.label.clone() } }
+    h.choice_trigger(p.id, say, if form { ONE_NOW } else { "" }, form && p.disabled, form && p.invalid, if form { p.described_by.clone() } else { "" })
+    h.raw("<div class=\"fc-multiselect-panel\"")
+    h.search_box(p.signal, p.label)
+    h.raw("<div")
+    h.attr("id", "${p.id}-options")
+    h.raw(if form { " class=\"fc-multiselect-options\" role=\"radiogroup\"" } else { " class=\"fc-multiselect-options\" role=\"listbox\"" })
+    h.attr("aria-labelledby", "${p.id}-label")
+    h.body()
+    if form && !p.placeholder.is_empty() && !p.required { h.one_of(p, .None, "", p.placeholder, !known) }
+    if p.choices.is_empty() { h.no_choices(p.empty_text) }
+    for i in 0..p.choices.len() {
+        let c = p.choices[i].clone()
+        if form { h.one_of(p, .Some(c.clone()), c.value, c.label, c.value == p.selected) } else {
+            h.raw("<a class=\"fc-multiselect-option\" role=\"option\"")
+            h.link("href", if i < p.links.len() { p.links[i].clone() } else { "" })
+            h.attr("aria-selected", if c.value == p.selected { "true" } else { "false" })
+            h.found_by(p.signal, c)
+            // An expression of the caller runs after the choice was shown.
+            let follows = true
+            let rest: Vec<(str, str)> = []
+            for (name, value) in p.option_attrs {
+                if name == "data-on:click__prevent" {
+                    follows = false
+                    h.attr(name, "$ONE_CHOSEN; $value")
+                } else { rest.push((name.clone(), value.clone())) }
+            }
+            if follows { h.attr("data-on:click", ONE_CHOSEN) }
+            h.attrs(rest)
+            h.body()
+            h.text(c.label)
+            h.raw("</a>")
+        }
+    }
+    if !p.choices.is_empty() {
+        let s = h.signal(p.signal)
+        h.raw("<p class=\"fc-multiselect-empty\" style=\"display: none\"")
+        h.attr("data-show", "$s.trim() && ![...el.parentElement.querySelectorAll('[data-filter-text]')].some(o => o.dataset.filterText.includes($s.trim().toLowerCase()))")
+        h.raw(">No matches</p>")
+    }
+    h.raw("</div></div></details>")
+    if !p.embedded { h.raw("</div>") }
+}
+priv const ONE_CHOSEN: str = "const d = el.closest('details'); d.querySelector('.fc-multiselect-summary').textContent = el.textContent; d.querySelectorAll('[role=option]').forEach(o => o.setAttribute('aria-selected', o === el)); d.open = false"
+priv const ONE_SAY: str = "const r = el.querySelector('.fc-multiselect-options input:checked'); el.querySelector('.fc-multiselect-summary').textContent = r && r.value ? r.nextElementSibling.textContent : el.dataset.placeholder"
+priv const ONE_CHANGED: str = "if (evt.target.matches('input[type=radio]')) { $ONE_SAY; if (!evt.target.matches(':focus-visible')) el.open = false }"
+
+priv fn Html.one_of(mut h: Html, p: SearchSelect, c: Option<Choice>, value: str, label: str, on: bool) {
+    h.raw("<label class=\"fc-multiselect-option\"")
+    if c is .Some(x) { h.found_by(p.signal, x) }
+    h.raw("><input type=\"radio\" class=\"fc-multiselect-radio\"")
+    h.attr("name", p.name)
+    h.attr("value", value)
+    h.flag("checked", on)
+    h.flag("required", p.required)
+    h.flag("disabled", p.disabled)
+    h.attrs(p.option_attrs)
+    h.raw("><span>")
+    h.text(label)
+    h.raw("</span></label>")
+}
+/// What opens the list, and says what is chosen.
+priv fn Html.choice_trigger(mut h: Html, id: str, say: str, now: str, disabled: bool, invalid: bool, described_by: str) {
+    h.raw("><summary class=\"fc-select fc-multiselect-trigger\"")
+    h.attr("aria-labelledby", "$id-label $id-summary")
+    if disabled { h.raw(" aria-disabled=\"true\" tabindex=\"-1\"") }
+    if invalid { h.attr("aria-invalid", "true") }
+    h.some("aria-describedby", described_by)
+    h.raw("><span")
+    h.attr("id", "$id-summary")
+    h.raw(" class=\"fc-multiselect-summary\"")
+    h.some("data-text", now)
+    h.body()
+    h.text(say)
+    h.raw("</span></summary>")
+}
+/// Ends the tag of the panel, and begins it with the box.
+priv fn Html.search_box(mut h: Html, signal: str, label: str) {
+    let _ = h.signal(signal)
+    let name = if is_signal(signal) { kebab(signal) } else { "x" }
+    h.attr("data-signals:$name", "''")
+    h.raw("><input type=\"search\" class=\"fc-input fc-multiselect-search\" placeholder=\"Search\"")
+    h.attr("aria-label", "Search $label")
+    h.raw(" autocomplete=\"off\"")
+    h.flag("data-bind:$name", true)
+    h.body()
+}
+priv fn Html.found_by(mut h: Html, signal: str, c: Choice) {
+    let s = h.signal(signal)
+    h.attr("data-filter-text", std.text.lower(if c.label == c.value { c.label.clone() } else { "${c.label} ${c.value}" }))
+    h.attr("data-show", "!$s.trim() || el.dataset.filterText.includes($s.trim().toLowerCase())")
+}
+priv fn Html.no_choices(mut h: Html, say: str) {
+    h.raw("<p class=\"fc-multiselect-empty\">")
+    h.text(say)
+    h.raw("</p>")
+}
