@@ -2,7 +2,9 @@ package ticketsweb
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -382,12 +384,56 @@ func TestTheSweepHoldsTheOverlapLockOfItsJobCode(t *testing.T) {
 
 // ---- the gauges --------------------------------------------------------------------------------
 
+// moveClockBetweenGaugeRuns moves the clock while no run of the gauge loop spans the change. A run that
+// does counts its lease as lost and does not release it, and PostgreSQL, which has its own time, then
+// keeps the lock for a real minute. So the test holds the loop's lock, and gives it back once the loop
+// was refused after the change: a run that read the time before the change is over by then.
+func (s *platformSite) moveClockBetweenGaugeRuns(by time.Duration) {
+	s.t.Helper()
+	lock, ok := s.built.Locks.Default()
+	if !ok {
+		s.t.Fatal("no default lock")
+	}
+	refused := func() string {
+		for line := range strings.Lines(s.metricsText()) {
+			if strings.HasPrefix(line, `fw_background_runs_total{loop="ticket-gauges",outcome="skipped"}`) {
+				return line
+			}
+		}
+		return ""
+	}
+	res, err := locks.With(s.t.Context(), lock, locks.MustServiceKey("ticket-gauges"), 2*by, 10*time.Second,
+		func(context.Context, locks.Lease) (struct{}, error) {
+			s.clock.Advance(by)
+			before := refused()
+			for deadline := time.Now().Add(10 * time.Second); refused() == before; time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					return struct{}{}, errors.New("the gauge loop did not run")
+				}
+			}
+			return struct{}{}, nil
+		})
+	if err != nil || res.Outcome != locks.Completed {
+		s.t.Fatalf("move the clock under the gauge loop's lock: %v, %v", res.Outcome, err)
+	}
+}
+
+// metricsText is what a scrape of the application answers.
+func (s *platformSite) metricsText() string {
+	s.t.Helper()
+	var b bytes.Buffer
+	if err := metrics.WritePrometheus(&b, s.run.Boot().Metrics().Snapshot()); err != nil {
+		s.t.Fatal(err)
+	}
+	return b.String()
+}
+
 func TestTheGaugesFollowTheTicketsAcrossClients(t *testing.T) {
 	t.Parallel()
 	s := startPlatformSite(t)
 	s.open(s.person("acme", "prn_ada", "requester"), "A", "URGENT")
 	s.open(s.person("globex", "prn_gus", "requester"), "B", "LOW")
-	s.clock.Advance(61 * time.Minute)
+	s.moveClockBetweenGaugeRuns(61 * time.Minute)
 	s.fire("si_g")
 	if _, err := s.platform.AwaitInstanceCalls("complete", 1, 10*time.Second); err != nil {
 		t.Fatal(err)
@@ -396,11 +442,7 @@ func TestTheGaugesFollowTheTicketsAcrossClients(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	var text string
 	for time.Now().Before(deadline) {
-		var b bytes.Buffer
-		if err := metrics.WritePrometheus(&b, s.run.Boot().Metrics().Snapshot()); err != nil {
-			t.Fatal(err)
-		}
-		text = b.String()
+		text = s.metricsText()
 		if strings.Contains(text, "tickets_active_count 2\n") && strings.Contains(text, "tickets_overdue_count 1\n") {
 			return
 		}
