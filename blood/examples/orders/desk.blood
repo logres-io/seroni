@@ -17,37 +17,85 @@ fn Typed.order(t: Typed, id: str) -> PlaceOrder needs { seroni.Ids } fails { ser
     PlaceOrder { id: id.clone(), run: seroni.workflow.new_run(), customer: t.customer.trim(), quantity, email: if email.is_empty() { .None } else { .Some(email) } }
 }
 
-fn desk_html(site: seroni.pages.Site, all: Vec<Order>, may_place: bool, move dialog: Option<seroni.kit.Html>) -> http.SafeHtml fails { seroni.Error } {
+const DESK: str = "/desk/orders"
+priv const SIZES: [u64; 3] = [10, 25, 100]
+priv const STATES: [str; 3] = ["PLACED", "SHIPPED", "CANCELLED"]
+
+/// A value that is none of the choices counts as nothing.
+fn wanted_of(call: seroni.http.Call) -> Wanted {
+    let w = Wanted { name: (call.query("q") ?? "").trim(), before: call.query("before") ?? "" }
+    for s in STATES { if call.query("status") == .Some(s.clone()) { w.status = s.clone() } }
+    for n in SIZES { if call.query_int("size") == .Some(n.to_i64()) { w.size = n.to_i64() } }
+    w
+}
+/// The address of the list with this filter, from the order `before` on.
+priv fn Wanted.address(w: Wanted, before: str) -> str {
+    seroni.pages.address(DESK, [("q", w.name.clone()), ("status", w.status.clone()), ("size", if w.size == 25 { "" } else { "${w.size}" }), ("before", before.clone())])
+}
+
+/// `all` has one more order than fits when there is a next page.
+fn desk_html(site: seroni.pages.Site, cx: seroni.Context, w: Wanted, all: Vec<Order>, move dialog: Option<seroni.kit.Html>) -> http.SafeHtml fails { seroni.Error } {
     let h = seroni.kit.Html.new()
     h.raw("<div class=\"flex flex-col gap-4\">")
     let actions = seroni.kit.Html.new()
-    if may_place { actions.button(seroni.kit.Button { href: "/desk/orders/new", icon: "plus", attrs: seroni.kit.fetches() }, seroni.kit.text("New order")) }
+    if cx.may(PLACE) { actions.button(seroni.kit.Button { href: "/desk/orders/new", icon: "plus", attrs: seroni.kit.fetches() }, seroni.kit.text("New order")) }
     h.page_header_with("Orders", "Newest first", actions)
+
+    let filters = seroni.kit.Html.new()
+    filters.filter(seroni.kit.Filter { name: "status", label: "State", placeholder: "All states", choices: seroni.kit.choices(STATES), selected: w.status.clone(), auto_submit: true })
+    let filtered = !w.name.is_empty() || !w.status.is_empty()
+    h.toolbar(seroni.kit.Toolbar {
+        id: "orders", action: DESK, search: "Search customers", query: w.name.clone(), sizes: [n for n in SIZES], size: w.size.to_u64(),
+        clear_href: if filtered { DESK } else { "" }, active: if w.status.is_empty() { 0 } else { 1 },
+        clear_attrs: seroni.kit.clears_list(), search_attrs: seroni.kit.searches(), form_attrs: seroni.kit.live_list(),
+    }, filters, seroni.kit.nothing())
+
     let rows = seroni.kit.Html.new()
-    for o in all {
-        let cells = seroni.kit.Html.new()
-        let link = seroni.kit.Html.new()
-        link.tag("a")
-        link.link("href", "/orders/${o.id}/page")
-        link.body()
-        link.text(o.customer)
-        link.end("a")
-        cells.cell(link)
-        cells.cell(seroni.kit.text("${o.quantity}"))
-        let state = seroni.kit.Html.new()
-        state.badge(seroni.kit.Badge { look: look_of(o.status) }, seroni.kit.text(o.status))
-        cells.cell(state)
-        rows.row(seroni.kit.Row {}, cells)
-    }
-    h.data_table(seroni.kit.DataTable { columns: seroni.kit.columns(["Customer", "Quantity", "State"]), empty: if all.is_empty() { .Some(seroni.kit.Empty { message: "No orders yet." }) } else { .None } }, rows)
-    // A page that came with its dialog does not fetch itself: the page at the address below has none.
-    if dialog is .None { h.safe(site.listener("desk-live", "/desk/orders", [DESK_TOPIC.clone()], "/api/push/ticket")?) }
+    let shown = std.num.min(all.len(), w.size.to_u64())
+    for i in 0..shown { rows.desk_row(all[i], cx.may(CANCEL)) }
+    h.data_table(seroni.kit.DataTable { columns: seroni.kit.columns(["Customer", "Quantity", "State", ""]), empty: if all.is_empty() { .Some(seroni.kit.Empty { message: if filtered { "No order matches." } else { "No orders yet." } }) } else { .None } }, rows)
+    h.pager(seroni.kit.Pager {
+        summary: if shown == 1 { "1 order" } else { "$shown orders" }, link_attrs: seroni.kit.stays_on_list(),
+        newest_href: if w.before.is_empty() { "" } else { w.address("") }, older_href: if all.len() > shown { w.address(all[shown - 1].id) } else { "" },
+    })
+    // A page that came with its dialog does not fetch itself: the list has no dialog.
+    if dialog is .None { h.safe(site.listener("desk-live", "", [DESK_TOPIC.clone()], "/api/push/ticket")?) }
     match move dialog {
         .Some(d) => h.add(d)
         .None => {}
     }
     h.raw("</div>")
     h.finish()?
+}
+priv fn seroni.kit.Html.desk_row(mut h: seroni.kit.Html, o: Order, may_cancel: bool) {
+    let menu: Vec<seroni.kit.Act> = [seroni.kit.Act { icon: "eye", label: "Open", href: "/orders/${o.id}/page" }]
+    if may_cancel {
+        menu.push(seroni.kit.Act { icon: "trash-2", label: "Cancel…", danger: true, href: "/desk/orders/${o.id}/cancel", attrs: seroni.kit.fetches(), refused: if o.status == "PLACED" { "" } else { "Only an order that was not sent can be cancelled." } })
+    }
+    let cells = seroni.kit.Html.new()
+    let link = seroni.kit.Html.new()
+    link.tag("a")
+    link.link("href", "/orders/${o.id}/page")
+    link.body()
+    link.text(o.customer)
+    link.end("a")
+    link.context_menu("menu-${o.id}", menu, "Actions for ${o.customer}")
+    cells.cell(link)
+    let quantity = seroni.kit.Html.new()
+    quantity.local_number("${o.quantity}")
+    cells.cell(quantity)
+    let state = seroni.kit.Html.new()
+    state.badge(seroni.kit.Badge { look: look_of(o.status) }, seroni.kit.text(o.status))
+    cells.cell(state)
+    cells.row_actions(seroni.kit.RowActions { id: "row-${o.id}", row: o.customer.clone(), menu })
+    h.row(seroni.kit.Row { attrs: seroni.kit.opens_menu("menu-${o.id}") }, cells)
+}
+
+const CANCEL_ORDER: str = "cancel-order"
+fn ask_to_cancel(o: Order) -> seroni.kit.Html {
+    let h = seroni.kit.Html.new()
+    h.confirm(seroni.kit.Confirm { id: CANCEL_ORDER, action: "/desk/orders/${o.id}/cancel", title: "Cancel this order?", message: "The parcel for ${o.customer} will not be sent. This cannot be undone.", confirm: "Cancel the order", tone: .Danger, open: true, live: true })
+    h
 }
 
 fn new_order(t: Typed, wrong: Option<seroni.Error>) -> seroni.kit.Html {

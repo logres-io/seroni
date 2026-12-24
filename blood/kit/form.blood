@@ -169,7 +169,7 @@ pub fn Html.select(mut h: Html, p: Select) {
     h.icon("chevron-down", "pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground transition-transform")
     h.raw("</span>")
 }
-priv fn Html.choice(mut h: Html, value: str, label: str, on: bool) {
+fn Html.choice(mut h: Html, value: str, label: str, on: bool) {
     h.tag("option")
     h.attr("value", value)
     h.flag("selected", on)

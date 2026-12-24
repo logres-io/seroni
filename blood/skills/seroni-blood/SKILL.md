@@ -127,12 +127,18 @@ Use one for work that waits for people, for other services or for days. For one 
 - Ask before something that cannot be undone: `h.confirm(..)`, and a button with `attrs: seroni.kit.opens(id)`. Its route has `.forms()` and answers 303.
 - For a form in a dialog follow `examples/orders/desk.blood`: a link with `seroni.kit.fetches()`, `form_dialog(.. open: true)`, and `seroni.pages.Changes` as the
   answer when `seroni.pages.from_open_page(call.head)`. A mistake is 200 with changes there, and a page with its status without a script; success is `close`,
-  `say` and `content`, or a 303. Every field has an id in its `attrs`. Test both ways. A message after a redirect is chosen by a word in the address, never its text.
+  `say` and `refetch` for a live list (`content` else), or a 303. Every field has an id in its `attrs`. Test both ways. A message after a redirect is chosen by a word in the address, never its text.
 - Use the field of the kind: `number_input`, `date_input`, `time_input`, `radio_group`, `multi_select`, `search_select`, `tag_input`, `file_upload`, `password_input`,
   `autocomplete`. A signal is one name per page. The browser's checks are not the server's: check again.
 - A page of your own is `site.answer(call, title, content)`; without the kit `content` is from `http.HtmlBuf`: `elem` and `text` escape,
   so never put a value in `raw`. To keep it up to date add `b.safe(site.listener(id, path, topics, ticket_path)?)`; the
   topics need a rule, or the ticket is refused and the page only asks every 15 seconds.
+- A list page: `toolbar` with `form_attrs: live_list()`, `data_table`, `pager` with `link_attrs: stays_on_list()`, and
+  `site.listener(id, "", topics, ..)`. Its address holds the search, the filters and the page (`seroni.pages.address`); the route
+  answers with the whole content. After a change answer with `seroni.kit.refetch(mut c)?`, never with a list that you wrote: you do
+  not know the reader's filters. Read pages of a large table with a key (`id < $4 .. LIMIT size + 1`), not with a number.
+- What can be done with a row is an `Act`, in `row_actions` and, if you like, the same in a `context_menu`. Put a `context_menu`
+  inside a cell, never straight into a row. One that is not possible now stays, with `refused: "why"`.
 - To act on a bounce, read `delivery.mail_outcome()` on the endpoint `mail-outcomes`, in a `run_once`. An outcome is `Done`
   for those that do not matter, `Unknown` too.
 - Without a use case call `seroni.data.send_mail`, and give the message an `idempotency_key` when it may run twice.

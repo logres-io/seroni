@@ -301,9 +301,10 @@ site.answer(call, "Orders", h.finish()?)
 - Classes work only when they are in `kit.css`, which has what the components and the pages of the other languages use. Put
   others in a style sheet of your own.
 
-There are 76 of the 102 kinds of fixture: the shell, buttons, forms with a field for every kind of value, tables, notices, cards,
-steps, dialogs, sheets, drawers, menus, tabs, timelines and what a list or a detail page needs. `NOT_YET` in
-`kit/kit_tests.blood` lists the others, among them charts, the toolbar and the pages of a table, a calendar and the editors.
+There are 90 of the 102 kinds of fixture: the shell, buttons, forms with a field for every kind of value, tables, notices, cards,
+steps, dialogs, sheets, drawers, menus, tabs, timelines, a search over all pages and what a list or a detail page needs.
+`NOT_YET` in `kit/kit_tests.blood` lists the others: charts, a calendar, the editors, a tree and what shows a long run.
+`push-listener` is there too, as `site.listener`.
 
 A question before something is done is a `confirm`, and a button opens it:
 
@@ -316,6 +317,34 @@ The route that it posts to has `.forms()`. A dialog, a menu and an unfolded part
 itself again: they have `data-preserve-attr`. The other languages do not write it yet, nor the attributes that `only_here` in the tests names. `tab_list` writes the selected tab
 to the address: give it `selected` from `seroni.pages.signal(call, "orderTab") ?? call.query("tab")`, so that neither a reload nor a
 push changes it.
+
+#### Lists
+
+A list has a `toolbar`, a `data_table` and a `pager` (or `numbered`, when its length is known). The address of the page says
+what it shows, so it can be reloaded and sent to somebody else:
+
+```blood
+h.toolbar(seroni.kit.Toolbar {
+    id: "orders", action: "/desk/orders", search: "Search customers", query: w.name.clone(),
+    clear_href: if filtered { "/desk/orders" } else { "" }, active: if w.status.is_empty() { 0 } else { 1 },
+    clear_attrs: seroni.kit.clears_list(), search_attrs: seroni.kit.searches(), form_attrs: seroni.kit.live_list(),
+}, filters, seroni.kit.nothing())
+h.safe(site.listener("desk-live", "", ["orders:desk"], "/api/push/ticket")?)
+```
+
+- The route answers with `site.answer`, always the whole content. The open page keeps what somebody is typing in the search box.
+- With `live_list` a search, a filter or a page changes the list without loading the page. Give the pager and the headings
+  `link_attrs: stays_on_list()`, and the fields of the filters `submits()`. Without a script all of it are plain links and a form.
+- A `listener` without a path only says that there was a push: the list then fetches the address that it is at, with its filters.
+- After a change, `seroni.kit.refetch(mut c)?` in the answer does the same. The answer does not know the reader's filters.
+- `seroni.pages.address(path, query)` writes such an address, without the empty values.
+- `row_actions` is the last cell of a row, with a menu. An action that is not possible now has `refused` with the reason. The same
+  `Act`s can be a `context_menu`, which a row opens with `attrs: seroni.kit.opens_menu(id)`. A question that the server sends
+  is a `Confirm` with `open: true, live: true`.
+
+`local_number`, `local_money` and `local_quantity` take a decimal as text. The browser writes it in the page's language.
+
+#### Forms
 
 A form in a dialog that the server sends is a `form_dialog`. `examples/orders/desk.blood` has one, for a new order:
 
@@ -626,7 +655,7 @@ A test provides `seroni.trace.Spans.None`.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- **Of pages, these are not built:** 26 of the kit's 102 components, a theme of the application or of
+- **Of pages, these are not built:** 12 of the kit's 102 components, a theme of the application or of
   a client, the redirect of an open page whose session ended, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores:** the routes behind the

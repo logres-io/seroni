@@ -2,8 +2,8 @@
 namespace seroni.kit.kit_test
 
 /// The components of the kit that this port does not have yet.
-priv const NOT_YET: [str; 26] = [
-    "bar-chart", "calendar", "code-chips", "code-editor", "command-palette", "context-menu", "context-region", "date-range", "diagram", "legacy-button", "line-chart", "local-money", "local-number", "local-quantity", "long-run", "long-run-push", "markdown", "paginator", "permission-denied-dialog", "pick-list", "push-listener", "row-actions", "sparkline", "table-toolbar", "table-toolbar-state", "tree",
+priv const NOT_YET: [str; 12] = [
+    "bar-chart", "calendar", "code-editor", "diagram", "line-chart", "long-run", "long-run-push", "markdown", "pick-list", "push-listener", "sparkline", "tree",
 ]
 
 /// The props of a fixture. It notes the names that were asked for, so a prop that nobody knows is found.
@@ -130,6 +130,24 @@ priv fn drawer_of(mut p: Props) -> seroni.kit.Drawer fails { std.json.Bad, Stran
     seroni.kit.Drawer { id: p.str("id")?, signal: p.str("signal")?, label: p.str("label")?, size, title: p.str("title")?, subtitle: p.str("subtitle")?, title_signal: p.str("titleSignal")?, subtitle_signal: p.str("subtitleSignal")?, body_id: p.str("bodyId")? }
 }
 
+priv fn acts_of(mut p: Props, name: str) -> Vec<seroni.kit.Act> fails { std.json.Bad } {
+    let out: Vec<seroni.kit.Act> = []
+    for a in p.list(name)? {
+        let one = a.clone()
+        out.push(seroni.kit.Act { icon: one.str("icon")?, label: one.str("label")?, href: one.str("href")?, attrs: one.attrs()?, danger: one.on("destructive")?, refused: one.str("disabledReason")? })
+    }
+    out
+}
+priv fn toolbar_of(mut p: Props, id: str) -> seroni.kit.Toolbar fails { std.json.Bad } {
+    let sizes: Vec<u64> = []
+    let size: u64 = 0
+    p.seen.push("size")
+    if std.json.Cursor.new(p.src).get_field("size")? is .Some(s) {
+        sizes = std.json.decode<Vec<u64>>(std.text.from_utf8_lossy(s.field("options")?.raw()?))?
+        size = s.u64_or("selected", 0)?
+    }
+    seroni.kit.Toolbar { id: p.str(id)?, action: p.str("action")?, search: p.str("searchPlaceholder")?, query: p.str("searchValue")?, sizes, size, clear_href: p.str("clearHref")?, clear_attrs: p.attrs("clearAttrs")?, active: p.count("activeFilterCount")?, hidden: hidden_of(mut p, "hidden")?, search_attrs: p.attrs("searchAttrs")?, form_attrs: p.attrs("formAttrs")? }
+}
 priv fn words_of(mut p: Props, name: str) -> Vec<str> fails { std.json.Bad } {
     p.seen.push(name.clone())
     let out: Vec<str> = []
@@ -332,6 +350,53 @@ priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { s
             h.form_dialog(seroni.kit.FormDialog { id: p.str("id")?, title: p.str("title")?, description: p.str("description")?, width, action: p.str("action")?, submit: p.str("submitLabel")?, signal: p.str("signal")?, require_change: p.on("requireChange")?, open: p.on("open")?, error: p.str("error")?, hidden: hidden_of(mut p, "hidden")? }, inner)
         }
         "dirty-form" => h.dirty_form(seroni.kit.DirtyForm { id: p.str("id")?, signal: p.str("signal")?, save: p.str("saveLabel", "Save")?, discard: p.str("discardLabel", "Discard")?, attrs: p.attrs()?, class: p.str("class")? }, inner)
+        "table-toolbar" => h.toolbar(toolbar_of(mut p, "id")?, slot(mut slots, "filters")?, slot(mut slots, "actions")?)
+        "table-toolbar-state" => {
+            let filters = p.on("filters")?
+            h.toolbar_state(toolbar_of(mut p, "formId")?, filters)
+        }
+        "paginator" => h.numbered(seroni.kit.Numbered { id: p.str("id")?, page: p.count("page")?, pages: p.count("pages")?, total: p.count("total")?, rows: p.count("rows")?, noun: p.str("noun")?, href: p.str("hrefPattern")?, form: p.str("formId")?, link_attrs: p.attrs("linkAttrs")? })
+        "row-actions" => h.row_actions(seroni.kit.RowActions { id: p.str("id")?, row: p.str("rowLabel")?, shown: acts_of(mut p, "actions")?, menu: acts_of(mut p, "menu")? })
+        "context-menu" => h.context_menu(p.str("id")?, acts_of(mut p, "items")?, p.str("label")?)
+        "context-region" => h.context_region(p.str("menu")?, inner, p.str("class")?, p.attrs()?)
+        "date-range" => h.date_range(seroni.kit.DateRange { id: p.str("id")?, label: p.str("label")?, from_name: p.str("fromName", "from")?, to_name: p.str("toName", "to")?, from: p.str("from")?, to: p.str("to")?, from_label: p.str("fromLabel", "From")?, to_label: p.str("toLabel", "To")?, attrs: p.attrs()? })
+        "local-number" => h.local_number(p.str("value")?, p.str("empty", "-")?)
+        "local-money" => {
+            p.seen.push("digits")
+            let digits: Option<u64> = if std.json.Cursor.new(p.src).get_field("digits")? is .Some(_) { .Some(p.count("digits")?) } else { .None }
+            h.local_money(p.str("amount")?, p.str("currency")?, digits)
+        }
+        "local-quantity" => h.local_quantity(p.str("value")?, p.str("unit")?)
+        "code-chips" => {
+            let attrs: Vec<Vec<(str, str)>> = []
+            for a in p.list("segmentAttrs")? {
+                let one = Props { src: "{\"attrs\":${a.src}}", seen: [] }
+                attrs.push(one.attrs()?)
+            }
+            h.code(p.str("code")?, p.str("class")?, attrs)
+        }
+        "legacy-button" => {
+            let look: seroni.kit.FlatLook = match p.str("variant")? { "" => .Primary, "primary" => .Primary, "danger-outline" => .DangerOutline, x => fail Strange { word: x.clone() } }
+            h.flat_button(seroni.kit.FlatButton { look, small: p.on("small")?, disabled: p.on("disabled")? }, inner)
+        }
+        "permission-denied-dialog" => {
+            let _ = p.str("kind")?
+            h.denied(seroni.kit.Denied { id: p.str("id")?, message: p.str("message")?, permission: p.str("requiredPermission")?, home: p.str("homeUrl")?, sign_in: p.str("loginUrl")?, open: p.on("open")? })
+        }
+        "command-palette" => {
+            let groups: Vec<seroni.kit.Commands> = []
+            for g in p.list("groups")? {
+                let one = g.clone()
+                let items: Vec<seroni.kit.Command> = []
+                for x in one.list("items")? {
+                    let i = x.clone()
+                    items.push(seroni.kit.Command { label: i.str("label")?, href: i.str("href")?, icon: i.str("icon")?, hint: i.str("hint")?, keywords: i.str("keywords")?, attrs: i.attrs()? })
+                }
+                groups.push(seroni.kit.Commands { label: one.str("label")?, items })
+            }
+            let like = seroni.kit.Palette { id: "a", signal: "a", groups: [] }
+            h.palette(seroni.kit.Palette { id: p.str("id")?, signal: p.str("signal")?, label: p.str("label", like.label)?, placeholder: p.str("placeholder", like.placeholder)?, groups, empty_text: p.str("emptyText", like.empty_text)?, shortcut: !p.on("noShortcut")?, input_attrs: p.attrs("inputAttrs")? })
+        }
         _ => return .None
     }
     if p.unknown()? is .Some(x) { fail Strange { word: x } }
@@ -371,7 +436,7 @@ test "the shared fixtures" {
         for m in missing { if !late.contains(m) { wrong.push("$m is not in NOT_YET") } }
         for m in NOT_YET { if !missing.contains(m) { wrong.push("$m is in NOT_YET, but is there") } }
         assert std.text.join(wrong, "\n") == ""
-        assert count >= 190
+        assert count >= 230
     }
 }
 
@@ -516,7 +581,7 @@ test "the style sheet and the icons" {
         assert ask("/fw-ui/other.css")?.status == 404
         // A component names no icon that is not there.
         let gone: Vec<str> = []
-        for f in ["show", "form", "table", "shell", "overlay", "details", "fields", "choose", "notice"] {
+        for f in ["show", "form", "table", "shell", "overlay", "details", "fields", "choose", "notice", "list", "amounts", "palette"] {
             let src = std.sys.Fs.read_text("kit/$f.blood")?
             let parts = src.split("h.icon(\"")
             for i in 1..parts.len() {
@@ -701,4 +766,66 @@ test "what a field refuses" {
     t.tag_input(seroni.kit.TagInput { id: "t", name: "" })
     if (try t.finish()) is .Ok(_) { taken.push("tags") }
     assert taken == []
+}
+
+test "numbers that go into an expression" {
+    let taken: Vec<str> = []
+    for bad in ["1.", ".5", "1e3", "+1", "--1", "-", "1,5", "1'2", "١", "0.123456789012345678901"] {
+        for i in 0..3 {
+            let h = seroni.kit.Html.new()
+            if i == 0 { h.local_number(bad) } else if i == 1 { h.local_money(bad, "ZAR") } else { h.local_quantity(bad, "kg") }
+            if (try h.finish()) is .Ok(_) { taken.push("$bad $i") }
+        }
+    }
+    for bad in ["zar", "ZA", "", "Z'R"] {
+        let h = seroni.kit.Html.new()
+        h.local_money("1", bad)
+        if (try h.finish()) is .Ok(_) { taken.push(bad.clone()) }
+    }
+    assert taken == []
+}
+
+test "the pages with numbers" {
+    let seen: Vec<str> = []
+    for (page, pages) in [(1u64, 1u64), (1, 9), (3, 9), (4, 9), (8, 9), (9, 9), (99, 9), (0, 0), (2, 4), (5, 5)] {
+        let h = seroni.kit.Html.new()
+        h.numbered(seroni.kit.Numbered { page, pages, total: 420, noun: "users", href: "?page={page}" })
+        let parts = h.finish()?.into_str().split("fc-page-link")
+        // Without the two arrows at each end.
+        seen.push(std.text.join(["${parts[i].split("</")[0].split(">")[1]}${if parts[i].contains("aria-current") { "*" } else { "" }}" for i in 3..parts.len() - 2], " "))
+    }
+    assert seen == ["1*", "1* 2 3 4 5", "1 2 3* 4 5", "2 3 4* 5 6", "5 6 7 8* 9", "5 6 7 8 9*", "5 6 7 8 9*", "1*", "1 2* 3 4", "1 2 3 4 5*"]
+}
+
+test "what a list refuses" {
+    let taken: Vec<str> = []
+    let why: Vec<seroni.kit.Act> = [seroni.kit.Act { icon: "pencil", label: "Edit", refused: "No." }]
+    for i in 0..7 {
+        let h = seroni.kit.Html.new()
+        match i {
+            0 => h.row_actions(seroni.kit.RowActions { shown: why.clone() })
+            1 => h.row_actions(seroni.kit.RowActions { menu: why.clone() })
+            2 => h.context_menu("a'b", why)
+            3 => h.context_region("a'b", seroni.kit.nothing())
+            4 => h.toolbar(seroni.kit.Toolbar { id: "a b", action: "/" }, seroni.kit.nothing(), seroni.kit.nothing())
+            5 => h.date_range(seroni.kit.DateRange { id: "a'b", label: "A" })
+            _ => h.denied(seroni.kit.Denied { id: "a", message: "No." })
+        }
+        if (try h.finish()) is .Ok(_) { taken.push("$i") }
+    }
+    assert taken == []
+    // What is refused has neither its address nor what it does.
+    let h = seroni.kit.Html.new()
+    h.context_menu("a", [seroni.kit.Act { icon: "trash-2", label: "Delete", href: "/gone", attrs: [("data-on:click", "gone")], refused: "No." }])
+    assert !h.finish()?.into_str().contains("gone")
+}
+
+test "a list that is fetched again keeps what the browser wrote" {
+    let h = seroni.kit.Html.new()
+    let one: Vec<seroni.kit.Act> = [seroni.kit.Act { icon: "eye", label: "Open", href: "/" }]
+    h.toolbar(seroni.kit.Toolbar { id: "a", action: "/", search: "Search" }, seroni.kit.text("x"), seroni.kit.nothing())
+    h.row_actions(seroni.kit.RowActions { id: "b", menu: one.clone() })
+    h.context_menu("c", one)
+    let shown = h.finish()?.into_str()
+    assert shown.split(" popover ").len() == 4 && shown.split("data-preserve-attr=\"style\"").len() == 4 && shown.contains("fc-toolbar-search\" data-ignore-morph>")
 }

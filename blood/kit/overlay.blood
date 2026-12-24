@@ -222,6 +222,10 @@ pub struct Confirm {
     pub tone: Tone = .Default,
     pub hidden: Vec<Hidden> = [],
     pub form_attrs: Vec<(str, str)> = [],
+    /// It is open when it comes: one that `show` sends, or a page of its own.
+    pub open: bool = false,
+    /// The page stays, and gets the answer as `Changes`.
+    pub live: bool = false,
 }
 /// Asks before it posts.
 pub fn Html.confirm(mut h: Html, p: Confirm) {
@@ -231,8 +235,10 @@ pub fn Html.confirm(mut h: Html, p: Confirm) {
     h.raw(" class=\"fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]\" closedby=\"any\"")
     h.attr("aria-labelledby", "${p.id}-title")
     h.attr("data-on:click", LIGHT_DISMISS)
+    if p.open { h.raw(" open data-init=\"el.removeAttribute('open'); el.showModal()\"") }
     h.raw("><form method=\"post\"")
     h.link("action", p.action)
+    if p.live { h.attr("data-on:submit", "@post(el.action, {contentType: 'form', retryMaxCount: 0})") }
     h.attrs(p.form_attrs)
     h.raw("><div class=\"fc-dialog-header\"><span")
     h.attr("id", "${p.id}-title")

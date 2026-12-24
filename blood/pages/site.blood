@@ -27,10 +27,11 @@ pub fn Site.policy(s: Site) -> str {
     "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'$gateway; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 }
 
-/// The element that refreshes the page at `path` when one of the topics gets a push, or nothing without a gateway.
+/// The element that refreshes the page at `path` when one of the topics gets a push, or nothing without a gateway. With an
+/// empty path it only says so on the page: a list with `seroni.kit.live_list` then fetches itself, with its filters.
 pub fn Site.listener(s: Site, id: str, path: str, topics: Vec<str>, ticket_path: str = "/ui/push/ticket") -> http.SafeHtml fails { seroni.Error } {
     match s.gateway {
-        .Some(g) => Listener { id: id.clone(), gateway: g.clone(), topics: topics.clone(), refresh: .Some(path.clone()), ticket_path: ticket_path.clone() }.html()?
+        .Some(g) => Listener { id: id.clone(), gateway: g.clone(), topics: topics.clone(), refresh: if path.is_empty() { .None } else { .Some(path.clone()) }, ticket_path: ticket_path.clone() }.html()?
         .None => http.SafeHtml.raw_trusted("")
     }
 }
@@ -80,6 +81,21 @@ pub fn signal(call: seroni.http.Call, name: str) -> Option<str> {
     let sent = call.query("datastar") ?? return .None
     let value: Option<str> = try { std.json.Cursor.new(sent).field(name)?.as_str()? }
     value
+}
+
+/// A path of this service with what follows the `?`. Empty values are left out.
+pub fn address(path: str, query: Vec<(str, str)>) -> str {
+    let out = path.clone()
+    let sep = "?"
+    for (name, value) in query {
+        if value.is_empty() { continue }
+        out.push(sep)
+        std.enc.push_percent(mut out, name, .Component)
+        out.push("=")
+        std.enc.push_percent(mut out, value, .Component)
+        sep = "&"
+    }
+    out
 }
 
 /// Replaces the element with the same id in an open page. What did not change stays as it is.

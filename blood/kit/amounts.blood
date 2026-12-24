@@ -1,0 +1,101 @@
+/// Numbers as the reader's browser writes them, and codes.
+namespace seroni.kit
+
+/// A number like `-1234.50`. All of its digits show.
+pub fn Html.local_number(mut h: Html, value: str, empty: str = "-") {
+    if value.is_empty() { return h.text(empty) }
+    let digits = h.fraction(value)
+    h.amount(value, digits_of(digits), value, "", "")
+}
+/// An amount like `12.50` in a currency like `ZAR`. Without `digits` it has as many as the currency.
+pub fn Html.local_money(mut h: Html, amount: str, currency: str, digits: Option<u64> = .None, empty: str = "-") {
+    if amount.is_empty() { return h.text(empty) }
+    let _ = h.fraction(amount)
+    let good = currency.len() == 3
+    for i in 0..currency.len() { if currency.byte(i) < 'A' || currency.byte(i) > 'Z' { good = false } }
+    if !good { h.refuse("a currency '$currency'") }
+    let more = match digits { .Some(n) => { if n > MOST { h.refuse("$n digits") }; ", ${digits_of(n)}" }, .None => "" }
+    h.amount(amount, "style: 'currency', currency: '$currency'$more", "$amount $currency", "data-currency", currency)
+}
+/// What was measured, with its unit.
+pub fn Html.local_quantity(mut h: Html, value: str, unit: str = "", empty: str = "-") {
+    if value.is_empty() { return h.text(empty) }
+    let digits = h.fraction(value)
+    h.amount(value, digits_of(digits), value, if unit.is_empty() { "" } else { "data-unit" }, unit)
+}
+priv const MOST: u64 = 20
+priv fn digits_of(n: u64) -> str { "minimumFractionDigits: $n, maximumFractionDigits: $n" }
+/// `value` was checked: it goes into an expression.
+priv fn Html.amount(mut h: Html, value: str, options: str, shown: str, named: str, name: str) {
+    h.tag("data")
+    h.attr("value", value)
+    if !named.is_empty() { h.attr(named, name) }
+    h.attr("data-init", "el.firstElementChild.textContent = new Intl.NumberFormat(document.documentElement.lang || undefined, {$options}).format('$value')")
+    h.raw("><span data-ignore-morph>")
+    h.text(shown)
+    h.raw("</span>")
+    if named == "data-unit" { h.text(" $name") }
+    h.raw("</data>")
+}
+/// How many digits are after the point. It refuses the page when this is no number.
+priv fn Html.fraction(mut h: Html, value: str) -> u64 {
+    let parts = (if value.starts_with("-") { value[1..].clone() } else { value.clone() }).split(".")
+    let good = parts.len() <= 2
+    for x in parts {
+        if x.is_empty() { good = false }
+        for i in 0..x.len() { if !digit(x.byte(i)) { good = false } }
+    }
+    let n = if parts.len() == 2 { parts[1].len() } else { 0u64 }
+    if !good || n > MOST { h.refuse("a number '$value'") }
+    n
+}
+
+/// A code like `orders:billing:invoice:created`, each part in its colour. `attrs` are those of each part, in their order.
+pub fn Html.code(mut h: Html, code: str, class: str = "", attrs: Vec<Vec<(str, str)>> = []) {
+    h.raw("<span")
+    h.attr("class", classes("fc-code", class))
+    h.body()
+    let parts = code.split(":")
+    for i in 0..parts.len() {
+        if i > 0 { h.raw("<span class=\"fc-code-sep\">:</span>") }
+        h.raw("<span class=\"fc-code-seg ${match i { 0 => "app", 1 => "subdomain", 2 => "aggregate", _ => "event" }}\"")
+        if i < attrs.len() { h.attrs(attrs[i]) }
+        h.body()
+        h.text(parts[i])
+        h.raw("</span>")
+    }
+    h.raw("</span>")
+}
+
+@derive(Copy, Eq, Show)
+pub enum FlatLook { Primary, PrimaryOutline, Secondary, Outline, Warn, WarnOutline, Danger, DangerOutline, Text, TextPrimary, Link }
+/// The button that the toolbar and the dialogs use. A page has `button`.
+pub struct FlatButton {
+    pub look: FlatLook = .Primary,
+    pub small: bool = false,
+    /// As wide as what it is in.
+    pub block: bool = false,
+    pub href: str = "",
+    pub submit: bool = false,
+    pub disabled: bool = false,
+    pub icon: str = "",
+    pub class: str = "",
+    pub attrs: Vec<(str, str)> = [],
+}
+pub fn Html.flat_button(mut h: Html, p: FlatButton, move label: Html) {
+    let look = match p.look {
+        .Primary => "primary", .PrimaryOutline => "primary-outline", .Secondary => "secondary", .Outline => "outline"
+        .Warn => "warn", .WarnOutline => "warn-outline", .Danger => "danger", .DangerOutline => "danger-outline"
+        .Text => "text", .TextPrimary => "text-primary", .Link => "link"
+    }
+    let link = !p.href.is_empty()
+    h.raw(if link { "<a" } else { "<button" })
+    if !link { h.attr("type", if p.submit { "submit" } else { "button" }) }
+    h.attr("class", classes("fc-btn fc-btn-$look", if p.small { "fc-btn-sm" } else { "" }, if p.block { "fc-btn-block" } else { "" }, p.class))
+    if link && p.disabled { h.attr("aria-disabled", "true") } else if link { h.link("href", p.href) } else { h.flag("disabled", p.disabled) }
+    h.attrs(p.attrs)
+    h.body()
+    if !p.icon.is_empty() { h.icon(p.icon, "size-[1rem]") }
+    h.add(label)
+    h.raw(if link { "</a>" } else { "</button>" })
+}

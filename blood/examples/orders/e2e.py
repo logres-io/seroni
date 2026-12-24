@@ -655,6 +655,15 @@ try:
     bad = desk("/new", customer="Eve", quantity="many")
     check("a mistake keeps what was typed", (bad[0], 'value="Eve"' in bad[2], 'id="quantity-err" role="alert"' in bad[2], "must be a whole number" in bad[2]), (400, True, True, True))
     check("an open page gets it as changes", (lambda r: (r.status, r.headers["Content-Type"].split(";")[0], r.text.count("event: "), 'id="fw-page"' in r.text))(raw("POST", "/desk/orders/new", "customer=&quantity=1", Authorization=other, Content_Type="application/x-www-form-urlencoded", Datastar_Request="true")), (200, "text/event-stream", 2, False))
+    found = desk("?q=BY+%3Chand%3E&status=PLACED")[2]
+    check("the list can be searched and filtered", (found.count("<tr"), "By &lt;hand&gt;" in found, 'value="BY &lt;hand&gt;"' in found, '<option value="PLACED" selected>' in found, '<span class="fc-badge">1</span>' in found, 'class="fc-btn fc-btn-text"' in found), (2, True, True, True, True, True))
+    check("and what is no choice is no filter", ("Clear All" in desk("?status=x&size=7&size=1000000")[2], desk("?q=%25")[2].count("No order matches.")), (False, 1))
+    ids = [o["id"] for o in json.loads(raw("GET", "/orders", Authorization=other).text)["items"]]
+    older = desk(f"?before={ids[1]}&size=10")[2]
+    check("a page starts after the last order of the one before", (f"/orders/{ids[1]}/page" in older, f"/orders/{ids[2]}/page" in older, 'href="/desk/orders?size=10"' in older), (False, True, True))
+    check("who may not cancel has no menu for it", ("/cancel" in desk(bearer=reader)[2], desk(f"/{ids[0]}/cancel", reader)[0]), (False, 403))
+    check("without a script the question is a page", (lambda t: ('id="cancel-order"' in t, f'action="/desk/orders/{ids[0]}/cancel"' in t))(desk(f"/{ids[0]}/cancel")[2]), (True, True))
+    check("and leads back to the list", (desk(f"/{ids[0]}/cancel", x="1")[:2], f'href="/desk/orders/{ids[0]}/cancel"' in desk()[2]), ((303, "/desk/orders"), False))
     check("a list tells its readers of a new order", rows("SELECT count(*) > 0 FROM outbox_messages WHERE type = 'PUSH' AND message_group = 'orders:desk'"), "t")
     check("and when it is over", 'data-state="completed"' in delivery(by_courier), True)
     trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"

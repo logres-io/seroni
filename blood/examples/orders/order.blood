@@ -30,6 +30,22 @@ pub fn list(client: str, limit: i64) -> seroni.data.Statement {
     seroni.data.Statement.new("SELECT id, version, customer, quantity, status FROM orders WHERE client_id = $$1 ORDER BY id DESC LIMIT $$2").bind(client).bind(std.num.max(1i64, std.num.min(limit, 100i64)))
 }
 
+/// What somebody looks for in the list, from the address of the page.
+pub struct Wanted {
+    /// A part of the customer's name.
+    pub name: str = "",
+    pub status: str = "",
+    pub size: i64 = 25,
+    /// The last order of the page before.
+    pub before: str = "",
+}
+/// One more than fits: then there is a next page.
+pub fn found(client: str, w: Wanted) -> seroni.data.Statement {
+    seroni.data.Statement.new(r"SELECT id, version, customer, quantity, status FROM orders WHERE client_id = $1
+        AND ($2 = '' OR strpos(lower(customer), lower($2)) > 0) AND ($3 = '' OR status = $3) AND ($4 = '' OR id < $4) ORDER BY id DESC LIMIT $5")
+        .bind(client).bind(w.name).bind(w.status).bind(w.before).bind(w.size + 1)
+}
+
 /// The caller makes the ids, of the order and of the run that follows it, so that running the command again cannot
 /// make a second order.
 pub struct PlaceOrder { pub id: str, pub run: str, pub customer: str, pub quantity: i64, pub email: Option<str> = .None }

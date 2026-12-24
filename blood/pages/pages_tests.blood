@@ -115,3 +115,8 @@ test "a page, its content for an open one, and the scripts" {
         assert seroni.pages.Site { prefix: "/", styles: ["//x"], lang: "\"" }.problems().len() == 3
     }
 }
+
+test "an address with a query" {
+    assert seroni.pages.address("/a", []) == "/a" && seroni.pages.address("/a", [("q", "")]) == "/a"
+    assert seroni.pages.address("/a", [("q", "a&b=c d+é#"), ("none", ""), ("p", "2")]) == "/a?q=a%26b%3Dc%20d%2B%C3%A9%23&p=2"
+}

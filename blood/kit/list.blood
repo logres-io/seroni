@@ -1,0 +1,379 @@
+/// What a list page has around its table: the toolbar, numbered pages, and what can be done with a row.
+///
+/// The address of the page says what the list shows. `live_list` and `stays_on_list` change it and fetch the page again
+/// without loading it, and a push (`Site.listener` without a path) fetches the same address: so nobody loses a filter.
+namespace seroni.kit
+
+/// Under what is right before it, with the right edges together.
+priv const UNDER: str = "evt.newState === 'open' && (el.style.top = (el.previousElementSibling.getBoundingClientRect().bottom + 6) + 'px'); evt.newState === 'open' && (el.style.left = Math.max(16, el.previousElementSibling.getBoundingClientRect().right - el.offsetWidth) + 'px')"
+priv const SUBMIT: str = "el.form.requestSubmit()"
+priv const LIST_SUBMIT: str = "const q = new URLSearchParams([...new FormData(el)].filter(f => f[1] !== '')).toString(); history.replaceState(null, '', el.getAttribute('action') + (q ? '?' + q : '')); @get(location.pathname + location.search)"
+// A dialog that is a page of its own has another address, and goes when the list is fetched.
+priv const LIST_FETCH: str = "const a = el.getAttribute('action'); location.pathname === a || history.replaceState(null, '', a); @get(location.pathname + location.search)"
+priv const LIST_MOVE: str = "history.replaceState(null, '', el.href); window.dispatchEvent(new CustomEvent('fc-push'))"
+priv const LIST_CLEAR: str = "const f = el.closest('form'); f.querySelectorAll('.fc-toolbar-search [name], .fc-filter-popover [name]').forEach(c => c.type === 'checkbox' || c.type === 'radio' ? c.checked = false : c.value = ''); f.querySelectorAll('.fc-filter-popover details[data-placeholder]').forEach(d => { d.querySelector('.fc-multiselect-summary').textContent = d.dataset.placeholder; d.dispatchEvent(new Event('datastar-prop-change')) }); f.querySelector('.fc-toolbar-search input')?.focus(); f.requestSubmit()"
+
+/// For a toolbar's `form_attrs`: the list changes in the open page, and a push fetches it again with its filters.
+pub fn live_list() -> Vec<(str, str)> { [("data-on:submit__prevent", LIST_SUBMIT), ("data-on:fc-push__window", LIST_FETCH)] }
+/// For the `search_attrs` of a live list: it searches while somebody types.
+pub fn searches() -> Vec<(str, str)> { [("data-on:input__debounce.300ms", SUBMIT)] }
+/// For a field in the filters: a change sends the toolbar.
+pub fn submits() -> Vec<(str, str)> { [("data-on:change", SUBMIT)] }
+/// For the `link_attrs` of the pager and of the headings of a live list.
+pub fn stays_on_list() -> Vec<(str, str)> { [("data-on:click__prevent", LIST_MOVE)] }
+/// For the `clear_attrs` of a live list.
+pub fn clears_list() -> Vec<(str, str)> { [("data-on:click__prevent", LIST_CLEAR)] }
+/// Makes an open live list fetch itself again, with the filters that it has.
+pub fn refetch(mut c: seroni.pages.Changes) fails { seroni.Error } {
+    let h = Html.new()
+    h.raw("<div hidden data-init=\"window.dispatchEvent(new CustomEvent('fc-push')); el.remove()\"></div>")
+    c.append(DIALOGS, h.finish()?)?
+}
+
+pub struct Toolbar {
+    /// Of the form. The part with the filters' button is `{id}-state`, the filters are `{id}-filters`.
+    pub id: str,
+    /// The address of the list.
+    pub action: str,
+    /// What the search box says. Without it there is no box. It is sent as `q`.
+    pub search: str = "",
+    pub query: str = "",
+    /// How many rows somebody can ask for, sent as `size`.
+    pub sizes: Vec<u64> = [],
+    pub size: u64 = 0,
+    pub refresh: bool = true,
+    /// The list without a search and filters. Give it only while there is one.
+    pub clear_href: str = "",
+    pub clear_attrs: Vec<(str, str)> = [],
+    /// How many filters are in use.
+    pub active: u64 = 0,
+    /// The sort order, for example.
+    pub hidden: Vec<Hidden> = [],
+    pub search_attrs: Vec<(str, str)> = [],
+    pub form_attrs: Vec<(str, str)> = [],
+}
+
+/// The form over a list. `filters` go into a box behind a button, `actions` are the page's own buttons.
+pub fn Html.toolbar(mut h: Html, p: Toolbar, move filters: Html, move actions: Html) {
+    let row = !actions.is_empty()
+    if row { h.raw("<div class=\"fc-toolbar-row\">") }
+    h.raw("<form")
+    h.id("id", p.id)
+    h.raw(" method=\"get\"")
+    h.link("action", p.action)
+    h.raw(" class=\"fc-table-toolbar\"")
+    h.attrs(p.form_attrs)
+    h.raw("><div class=\"fc-toolbar-start\">")
+    if !p.search.is_empty() {
+        // The answer to a search does not touch the box: somebody may still be typing in it.
+        h.raw("<div class=\"fc-input-icon fc-toolbar-search\" data-ignore-morph>")
+        h.icon("search", "size-[1rem]")
+        h.raw("<input type=\"search\" name=\"q\" class=\"fc-input\"")
+        h.attr("placeholder", p.search)
+        h.attr("aria-label", p.search)
+        h.some("value", p.query)
+        h.attrs(p.search_attrs)
+        h.raw("></div>")
+    }
+    h.raw("</div><div class=\"fc-toolbar-end\">")
+    if !p.sizes.is_empty() {
+        h.raw("<select name=\"size\" class=\"fc-select w-24\" title=\"Result size\" aria-label=\"Result size\"")
+        h.attr("data-on:change", SUBMIT)
+        h.body()
+        for n in p.sizes { h.choice("$n", "$n", n == p.size) }
+        h.raw("</select>")
+    }
+    if p.refresh {
+        h.raw("<button type=\"submit\" class=\"fc-icon-btn\" title=\"Refresh\" aria-label=\"Refresh\">")
+        h.icon("refresh-cw", "size-[1rem]")
+        h.raw("</button>")
+    }
+    h.toolbar_state(p, !filters.is_empty())
+    if !filters.is_empty() {
+        h.raw("<div")
+        h.attr("id", "${p.id}-filters")
+        h.raw(" popover class=\"fc-filter-popover\"")
+        h.stays_put()
+        h.raw("><div class=\"fc-filter-popover-body\">")
+        h.add(filters)
+        h.raw("</div></div>")
+    }
+    h.raw("</div></form>")
+    if row {
+        h.raw("<div class=\"fc-toolbar-actions\">")
+        h.add(actions)
+        h.raw("</div></div>")
+    }
+}
+/// The part of a toolbar that follows the list, for an answer that changes only that. It is `{id}-state`.
+pub fn Html.toolbar_state(mut h: Html, p: Toolbar, filters: bool) {
+    h.raw("<div")
+    if !is_id(p.id) { h.refuse("an id '${p.id}'") }
+    h.attr("id", "${p.id}-state")
+    h.raw(" class=\"fc-toolbar-state\">")
+    h.hidden(p.hidden)
+    if !p.clear_href.is_empty() {
+        h.tag("a")
+        h.link("href", p.clear_href)
+        h.raw(" class=\"fc-btn fc-btn-text\"")
+        h.attrs(p.clear_attrs)
+        h.body()
+        h.icon("funnel-x", "size-[1rem]")
+        h.raw("Clear All</a>")
+    }
+    if filters {
+        h.raw("<button type=\"button\" class=\"fc-btn fc-btn-primary-outline\"")
+        h.attr("popovertarget", "${p.id}-filters")
+        h.body()
+        h.icon("funnel", "size-[1rem]")
+        h.raw("Filters")
+        if p.active > 0 { h.raw(" <span class=\"fc-badge\">${p.active}</span>") }
+        h.raw("</button>")
+    }
+    h.raw("</div>")
+}
+/// The place is a style that the browser wrote. A page that is fetched again must not take it away from an open box.
+priv fn Html.stays_put(mut h: Html) {
+    h.attr("data-on:toggle__capture", UNDER)
+    h.attr("data-preserve-attr", "style")
+}
+
+/// Pages with numbers, for a list whose length is known. A long table is better read with a `pager`: it needs no count.
+pub struct Numbered {
+    pub id: str = "",
+    pub page: u64,
+    pub pages: u64,
+    /// Of all pages.
+    pub total: u64,
+    pub rows: u64 = 50,
+    pub rows_options: Vec<u64> = [50, 100, 250, 500],
+    /// What is counted: `users`.
+    pub noun: str,
+    /// The address of a page, with `{page}` for its number.
+    pub href: str,
+    /// The toolbar that sends the number of rows, as `rows`. Without it nobody can choose.
+    pub form: str = "",
+    pub link_attrs: Vec<(str, str)> = [],
+}
+pub fn Html.numbered(mut h: Html, p: Numbered) {
+    let pages = std.num.max(p.pages, 1u64)
+    let page = std.num.min(std.num.max(p.page, 1u64), pages)
+    h.raw("<nav")
+    h.some("id", p.id)
+    h.raw(" class=\"fc-paginator\" aria-label=\"Pagination\">")
+    h.to_page(p, if page > 1 { 1u64 } else { 0u64 }, "First", "chevrons-left")
+    h.to_page(p, page - 1, "Previous", "chevron-left")
+    let last_start = if pages > 4 { pages - 4 } else { 1u64 }
+    let start = std.num.min(if page > 3 { page - 2 } else { 1u64 }, last_start)
+    for n in start..std.num.min(start + 4, pages) + 1 {
+        if n == page { h.raw("<span class=\"fc-page-link\" aria-current=\"page\">$n</span>") } else {
+            h.raw("<a class=\"fc-page-link\"")
+            h.link("href", std.text.replace(p.href, "{page}", "$n"))
+            h.attrs(p.link_attrs)
+            h.raw(">$n</a>")
+        }
+    }
+    h.to_page(p, if page < pages { page + 1 } else { 0u64 }, "Next", "chevron-right")
+    h.to_page(p, if page < pages { pages } else { 0u64 }, "Last", "chevrons-right")
+    if !p.form.is_empty() {
+        h.raw("<select name=\"rows\"")
+        h.id("form", p.form)
+        h.raw(" class=\"fc-select ml-2\" aria-label=\"Rows per page\"")
+        h.attr("data-on:change", SUBMIT)
+        h.body()
+        for n in p.rows_options { h.choice("$n", "$n", n == p.rows) }
+        h.raw("</select>")
+    }
+    h.raw("<span class=\"fc-page-report\">")
+    let first = if p.total == 0 { 0u64 } else { (page - 1) * p.rows + 1 }
+    h.text("Showing $first to ${std.num.min(page * p.rows, p.total)} of ${p.total} ${p.noun}")
+    h.raw("</span></nav>")
+}
+/// Page 0 is none: the link is off.
+priv fn Html.to_page(mut h: Html, p: Numbered, page: u64, label: str, icon: str) {
+    let tag = if page == 0 { "span" } else { "a" }
+    h.tag(tag)
+    h.raw(" class=\"fc-page-link\"")
+    if page == 0 { h.attr("aria-disabled", "true") } else {
+        h.link("href", std.text.replace(p.href, "{page}", "$page"))
+        h.attrs(p.link_attrs)
+    }
+    h.attr("aria-label", label)
+    h.body()
+    h.icon(icon, "size-[1rem]")
+    h.end(tag)
+}
+
+/// One thing that can be done with a record.
+pub struct Act {
+    pub icon: str,
+    pub label: str,
+    /// Makes it a link. Else `attrs` say what it does.
+    pub href: str = "",
+    pub attrs: Vec<(str, str)> = [],
+    /// It is red. What it does must ask first.
+    pub danger: bool = false,
+    /// Why it cannot be done now. It then shows, says why, and does nothing.
+    pub refused: str = "",
+}
+pub struct RowActions {
+    /// For a menu, and for what is refused.
+    pub id: str = "",
+    /// The name of the row, for screen readers.
+    pub row: str = "",
+    /// At most two, as icons.
+    pub shown: Vec<Act> = [],
+    pub menu: Vec<Act> = [],
+    pub attrs: Vec<(str, str)> = [],
+}
+/// The last cell of a row.
+pub fn Html.row_actions(mut h: Html, p: RowActions) {
+    h.raw("<td class=\"p-3 align-middle whitespace-nowrap w-px text-right\"")
+    h.attrs(p.attrs)
+    h.raw("><div class=\"flex items-center justify-end gap-1\">")
+    for i in 0..p.shown.len() { h.shown_act(p, i) }
+    if !p.menu.is_empty() {
+        h.raw("<button type=\"button\" class=\"fc-icon-btn\" title=\"More actions\"")
+        h.attr("aria-label", if p.row.is_empty() { "More actions" } else { "More actions for ${p.row}" })
+        h.attr("popovertarget", "${p.id}-menu")
+        h.body()
+        h.icon("ellipsis", "size-[1rem]")
+        h.raw("</button><div")
+        if !is_id(p.id) { h.refuse("an id '${p.id}'") }
+        h.attr("id", "${p.id}-menu")
+        h.raw(" popover class=\"fc-row-menu\"")
+        h.stays_put()
+        h.body()
+        h.acts(p.id, p.menu)
+        h.raw("</div>")
+    }
+    h.raw("</div></td>")
+}
+priv fn Html.shown_act(mut h: Html, p: RowActions, i: u64) {
+    let a = p.shown[i]
+    let link = a.refused.is_empty() && !a.href.is_empty()
+    h.raw(if link { "<a" } else { "<button type=\"button\"" })
+    if link { h.link("href", a.href) }
+    h.attr("class", if a.danger { "fc-icon-btn fc-icon-btn-danger" } else { "fc-icon-btn" })
+    h.attr("title", if a.refused.is_empty() { a.label.clone() } else { "${a.label}: ${a.refused}" })
+    h.attr("aria-label", if p.row.is_empty() { a.label.clone() } else { "${a.label} ${p.row}" })
+    if a.refused.is_empty() { h.attrs(a.attrs) } else {
+        h.attr("aria-disabled", "true")
+        h.id("aria-describedby", "${p.id}-a$i")
+    }
+    h.body()
+    h.icon(a.icon, "size-[1rem]")
+    h.raw(if link { "</a>" } else { "</button>" })
+    if !a.refused.is_empty() {
+        h.raw("<span")
+        h.attr("id", "${p.id}-a$i")
+        h.raw(" hidden>")
+        h.text(a.refused)
+        h.raw("</span>")
+    }
+}
+/// The first dangerous one has a line above it.
+priv fn Html.acts(mut h: Html, id: str, all: Vec<Act>) {
+    let red = false
+    for i in 0..all.len() {
+        let a = all[i]
+        if a.danger && !red && i > 0 { h.raw("<div role=\"separator\" class=\"fc-menu-separator\"></div>") }
+        if a.danger { red = true }
+        let link = a.refused.is_empty() && !a.href.is_empty()
+        h.raw(if link { "<a" } else { "<button type=\"button\"" })
+        if link { h.link("href", a.href) }
+        h.attr("class", if a.danger { "fc-menu-item danger" } else { "fc-menu-item" })
+        if a.refused.is_empty() {
+            h.attr("data-on:click__capture", "el.closest('[popover]').hidePopover()")
+            h.attrs(a.attrs)
+        } else {
+            h.attr("aria-disabled", "true")
+            h.attr("aria-label", a.label)
+            h.attr("aria-describedby", "$id-m$i")
+        }
+        h.body()
+        h.icon(a.icon, "size-[1rem]")
+        h.raw("<span>")
+        h.text(a.label)
+        if !a.refused.is_empty() {
+            h.raw("<span")
+            h.attr("id", "$id-m$i")
+            h.raw(" class=\"fc-menu-hint\">")
+            h.text(a.refused)
+            h.raw("</span>")
+        }
+        h.raw(if link { "</span></a>" } else { "</span></button>" })
+    }
+}
+
+/// The menu of the second mouse button. Everything in it must be somewhere else too: not everybody finds it.
+pub fn Html.context_menu(mut h: Html, id: str, items: Vec<Act>, label: str = "") {
+    h.raw("<div")
+    h.id("id", id)
+    h.raw(" popover class=\"fc-row-menu\" data-preserve-attr=\"style\"")
+    if !label.is_empty() {
+        h.attr("role", "group")
+        h.attr("aria-label", label)
+    }
+    h.body()
+    h.acts(id, items)
+    h.raw("</div>")
+}
+/// What opens the context menu of this id: a row's `attrs`, for example.
+pub fn opens_menu(id: str) -> Vec<(str, str)> {
+    if !is_id(id) { return [("no id: $id", "")] }
+    [("data-on:contextmenu__prevent", "const m = document.getElementById('$id'); const r = evt.target.getBoundingClientRect(); const x = evt.clientX || r.left; const y = evt.clientY || r.bottom; m.matches(':popover-open') || m.showPopover(); m.style.left = Math.max(8, Math.min(x, window.innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = Math.max(8, Math.min(y, window.innerHeight - m.offsetHeight - 8)) + 'px'; const f = m.querySelector('a, button'); f && f.focus()")]
+}
+/// A part of the page that opens it.
+pub fn Html.context_region(mut h: Html, menu: str, move content: Html, class: str = "", attrs: Vec<(str, str)> = []) {
+    h.tag("div")
+    h.some("class", class)
+    h.attrs(opens_menu(menu))
+    h.attrs(attrs)
+    h.body()
+    h.add(content)
+    h.raw("</div>")
+}
+
+/// From one day to another, both like `2026-10-01`. Either may be empty.
+pub struct DateRange {
+    pub id: str,
+    pub label: str,
+    pub from_name: str = "from",
+    pub to_name: str = "to",
+    pub from: str = "",
+    pub to: str = "",
+    pub from_label: str = "From",
+    pub to_label: str = "To",
+    /// Of both fields.
+    pub attrs: Vec<(str, str)> = [],
+}
+pub fn Html.date_range(mut h: Html, p: DateRange) {
+    h.raw("<div")
+    h.id("id", p.id)
+    h.raw(" class=\"fc-form-field\" role=\"group\"")
+    h.attr("aria-labelledby", "${p.id}-label")
+    h.raw("><span")
+    h.attr("id", "${p.id}-label")
+    h.raw(" class=\"fc-field-label\">")
+    h.text(p.label)
+    h.raw("</span><div class=\"flex items-center gap-2\">")
+    h.day(p, true)
+    h.raw("<span class=\"text-muted-foreground\" aria-hidden=\"true\">–</span>")
+    h.day(p, false)
+    h.raw("</div></div>")
+}
+priv fn Html.day(mut h: Html, p: DateRange, first: bool) {
+    let (part, name, label, value) = if first { ("from", p.from_name.clone(), p.from_label.clone(), p.from.clone()) } else { ("to", p.to_name.clone(), p.to_label.clone(), p.to.clone()) }
+    let (bound, other, limit) = if first { ("max", "to", p.to.clone()) } else { ("min", "from", p.from.clone()) }
+    h.raw("<input type=\"date\"")
+    h.attr("id", "${p.id}-$part")
+    h.attr("name", name)
+    h.raw(" class=\"fc-input min-w-0 flex-1\"")
+    h.attr("aria-label", label)
+    h.some("value", value)
+    h.some(bound, limit)
+    h.attr("data-on:focus", "el.$bound = document.getElementById('${p.id}-$other').value")
+    h.attrs(p.attrs)
+    h.body()
+}

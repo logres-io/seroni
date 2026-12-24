@@ -1,0 +1,156 @@
+/// The search over the whole service, and what somebody sees who may not go on.
+namespace seroni.kit
+
+pub struct Command {
+    pub label: str,
+    /// Makes it a link. Else `attrs` say what it does.
+    pub href: str = "",
+    pub icon: str = "",
+    pub hint: str = "",
+    /// More words that find it.
+    pub keywords: str = "",
+    pub attrs: Vec<(str, str)> = [],
+}
+pub struct Commands { pub label: str = "", pub items: Vec<Command> }
+/// A dialog that finds pages and actions, with Ctrl+K or ⌘K. Give it to `dress` with the messages, once in a page.
+/// A button must open it too: `opens(id)`.
+pub struct Palette {
+    pub id: str,
+    /// The signal of what is searched for.
+    pub signal: str,
+    pub label: str = "Command palette",
+    pub placeholder: str = "Search commands",
+    pub groups: Vec<Commands>,
+    pub empty_text: str = "No matches",
+    pub shortcut: bool = true,
+    /// For a search on the server, which answers with `palette_list`.
+    pub input_attrs: Vec<(str, str)> = [],
+}
+priv const PALETTE_KEY: str = "if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === 'k') { evt.preventDefault(); el.open ? el.close() : el.showModal() }"
+priv const PALETTE_MOVE: str = "const items = [...el.querySelectorAll('.fc-command-item')].filter(i => i.style.display !== 'none'); const at = items.indexOf(document.activeElement); if (evt.key === 'ArrowDown') { evt.preventDefault(); (items[at + 1] || items[0])?.focus() } else if (evt.key === 'ArrowUp') { evt.preventDefault(); (at > 0 ? items[at - 1] : el.querySelector('.fc-command-input')).focus() } else if (evt.key === 'Enter' && evt.target.matches('.fc-command-input')) { evt.preventDefault(); items[0]?.click() }"
+
+pub fn Html.palette(mut h: Html, p: Palette) {
+    h.raw("<dialog")
+    h.stays_open()
+    h.id("id", p.id)
+    h.raw(" class=\"fc-command\"")
+    h.attr("aria-label", p.label)
+    let signal = h.signal(p.signal)
+    h.attr("data-signals:${kebab(p.signal)}", "''")
+    if p.shortcut { h.attr("data-on:keydown__window", PALETTE_KEY) }
+    h.attr("data-on:keydown", PALETTE_MOVE)
+    h.attr("data-on:click", "(evt.target === el || evt.target.closest('.fc-command-item')) && el.close()")
+    h.attr("data-on:close", "$signal = ''")
+    h.raw("><div class=\"fc-command-panel\"><div class=\"fc-command-search\">")
+    h.icon("search", "size-4")
+    h.raw("<input type=\"search\" class=\"fc-command-input\"")
+    h.attr("placeholder", p.placeholder)
+    h.attr("aria-label", p.placeholder)
+    h.raw(" autocomplete=\"off\" autofocus data-bind:${kebab(p.signal)}")
+    h.attrs(p.input_attrs)
+    h.raw("></div>")
+    h.palette_list(p)
+    h.raw("</div></dialog>")
+}
+/// Only the list, which is `{id}-list`.
+pub fn Html.palette_list(mut h: Html, p: Palette) {
+    let q = "${h.signal(p.signal)}.trim()"
+    let any = "[...el.parentElement.querySelectorAll('[data-filter-text]')].some(o => o.dataset.filterText.includes($q.toLowerCase()))"
+    h.raw("<div")
+    if !is_id(p.id) { h.refuse("an id '${p.id}'") }
+    h.attr("id", "${p.id}-list")
+    h.raw(" class=\"fc-command-list\">")
+    for i in 0..p.groups.len() {
+        let g = p.groups[i]
+        h.raw("<div")
+        if g.label.is_empty() { h.body() } else {
+            h.attr("role", "group")
+            h.attr("aria-labelledby", "${p.id}-g$i")
+            h.raw("><p")
+            h.attr("id", "${p.id}-g$i")
+            h.raw(" class=\"fc-command-heading\"")
+            h.attr("data-show", "!$q || $any")
+            h.body()
+            h.text(g.label)
+            h.raw("</p>")
+        }
+        for c in g.items {
+            let link = !c.href.is_empty()
+            h.raw(if link { "<a" } else { "<button type=\"button\"" })
+            if link { h.link("href", c.href) }
+            h.raw(" class=\"fc-command-item\"")
+            h.attr("data-filter-text", std.text.lower(if c.keywords.is_empty() { c.label.clone() } else { "${c.label} ${c.keywords}" }))
+            h.attr("data-show", "!$q || el.dataset.filterText.includes($q.toLowerCase())")
+            h.attrs(c.attrs)
+            h.body()
+            if !c.icon.is_empty() { h.icon(c.icon, "size-4") }
+            h.raw("<span class=\"fc-command-label\">")
+            h.text(c.label)
+            h.raw("</span>")
+            if !c.hint.is_empty() {
+                h.raw("<span class=\"fc-command-hint\">")
+                h.text(c.hint)
+                h.raw("</span>")
+            }
+            h.raw(if link { "</a>" } else { "</button>" })
+        }
+        h.raw("</div>")
+    }
+    h.raw("<p class=\"fc-command-empty\" style=\"display: none\"")
+    h.attr("data-show", "$q && !$any")
+    h.body()
+    h.text(p.empty_text)
+    h.raw("</p></div>")
+}
+
+/// Says that a permission is missing, or, with `sign_in`, that the session is over.
+pub struct Denied {
+    pub id: str,
+    pub message: str,
+    pub permission: str = "",
+    /// Where somebody without the permission goes on.
+    pub home: str = "",
+    /// Where to sign in again. Then the dialog cannot be closed.
+    pub sign_in: str = "",
+    /// For a dialog that is sent to an open page, with `show`.
+    pub open: bool = false,
+}
+pub fn Html.denied(mut h: Html, p: Denied) {
+    let over = !p.sign_in.is_empty()
+    if p.home.is_empty() && !over { h.refuse("a dialog '${p.id}' that leads nowhere") }
+    h.raw("<dialog")
+    h.stays_open()
+    h.id("id", p.id)
+    h.raw(" class=\"fc-dialog w-[26rem] max-w-[calc(100vw-2rem)]\" role=\"alertdialog\"")
+    h.attr("aria-labelledby", "${p.id}-title")
+    h.attr("aria-describedby", "${p.id}-desc")
+    h.attr("closedby", if over { "none" } else { "any" })
+    if over { h.attr("data-on:cancel", "evt.preventDefault()") } else { h.attr("data-on:click", LIGHT_DISMISS) }
+    if p.open { h.attr("data-init", "el.showModal()") }
+    h.raw("><div class=\"fc-dialog-header\"><span")
+    h.attr("id", "${p.id}-title")
+    h.raw(if over { ">Session Expired</span></div>" } else { ">Permission Denied</span></div>" })
+    h.raw("<div class=\"fc-dialog-body flex flex-col items-center gap-3 text-center\">")
+    h.raw(if over { "<span class=\"flex size-16 items-center justify-center rounded-full bg-yellow-500/15 text-yellow-600\">" } else { "<span class=\"flex size-16 items-center justify-center rounded-full bg-red-500/15 text-red-600\">" })
+    h.icon(if over { "clock" } else { "lock" }, "size-7")
+    h.raw("</span><p")
+    h.attr("id", "${p.id}-desc")
+    h.raw(" class=\"text-[15px] leading-normal\">")
+    h.text(p.message)
+    h.raw("</p>")
+    if !over {
+        if !p.permission.is_empty() {
+            h.raw("<p class=\"text-[13px] text-muted-foreground\">Required permission: <code class=\"rounded bg-foreground/10 px-1.5 py-0.5 text-xs\">")
+            h.text(p.permission)
+            h.raw("</code></p>")
+        }
+        h.raw("<p class=\"text-[13px] text-muted-foreground\">Contact your administrator if you believe you should have access to this resource.</p>")
+    }
+    h.raw("</div><div class=\"fc-dialog-footer\">")
+    if !over { h.raw("<button type=\"button\" class=\"fc-btn fc-btn-text\" autofocus data-on:click=\"history.back()\">Go Back</button>") }
+    h.raw("<a class=\"fc-btn fc-btn-primary\"")
+    h.flag("autofocus", over)
+    h.link("href", if over { p.sign_in } else { p.home })
+    h.raw(if over { ">Log In Again</a>" } else { ">Go to Dashboard</a>" })
+    h.raw("</div></dialog>")
+}
