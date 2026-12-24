@@ -37,6 +37,9 @@ embed("go/workflow/migrations", "workflow/migrations.blood", "seroni.workflow",
 embed("go/partitions/migrations", "partitions/migrations.blood", "seroni.partitions",
       "What the last pass did, and what was archived.", "migrations", "partitions", "seroni.data.Migration")
 
+embed("go/doclinks/migrations", "doclinks/migrations.blood", "seroni.doclinks",
+      "The table of the links to documents.", "migrations", "document-links", "seroni.data.Migration")
+
 embed("go/clientsettings/migrations", "settings/migrations.blood", "seroni.settings",
       "The table of the clients' settings.", "migrations", "client-settings", "seroni.data.Migration")
 

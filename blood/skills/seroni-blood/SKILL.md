@@ -180,6 +180,12 @@ Use one for work that waits for people, for other services or for days. For one 
   `prepare`, `keep` and `PartitionsCheck` get. It cannot be done later. Never write a loop with `DELETE`.
 - How long rows are kept is the user's decision: ask, and do not choose a number yourself. Use `.KeepForever` until you know.
 
+## A document for somebody without an account
+
+- Never put a signed link of an object store into a mail: it ends within hours. Use `seroni.doclinks`: `links.make(…)` before the use case,
+  `.step(cmd.link.step())` beside the mail, `revoke_about(…)` in the use case that withdraws the document.
+- `link.reveal()` goes into the message only. Whoever has the mail has the document, so ask the user when it is about one person.
+
 ## Data about people
 
 - Store names, addresses, phone and identity numbers sealed: a `seroni.protect.Field`, `seal` for the column, and `index` beside it when

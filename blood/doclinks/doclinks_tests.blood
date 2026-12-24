@@ -1,0 +1,245 @@
+/// The vectors of every language, what a link may be, and the route on a real PostgreSQL (`SERONI_TEST_DATABASE_URL`).
+namespace seroni.doclinks
+
+@derive(std.Json)
+priv struct SecretCase { name: str, bytesHex: str, text: str, sha256Hex: str }
+@derive(std.Json)
+priv struct UrlCase { name: str, base: str, path: str, id: str, secretText: str, url: str }
+@derive(std.Json)
+priv struct QueryCase { name: str, query: str, secretHex: Option<str> = .None, refused: bool = false }
+@derive(std.Json)
+priv struct IdCase { name: str, id: str, valid: bool }
+@derive(std.Json)
+priv struct Vector { description: str, howToRun: str, secrets: Vec<SecretCase>, urls: Vec<UrlCase>, queries: Vec<QueryCase>, ids: Vec<IdCase> }
+
+priv fn some_links() -> Links { Links { base: "https://orders.example.com/", limit: seroni.http.Limit { name: "document-links", policy: seroni.http.per_minute(1000), by: .Everyone } } }
+
+test "links.json" {
+    provide { std.sys.Host } {
+        let v = std.json.decode<Vector>(std.sys.Fs.read_text("../conformance/document-links/links.json")?)?
+        assert v.secrets.len() == 4 && v.urls.len() == 4 && v.queries.len() == 16 && v.ids.len() == 13
+        for c in v.secrets {
+            let bytes = std.enc.hex_decode_vec(c.bytesHex)?
+            assert std.enc.base64_str(bytes.view_of(), .UrlNoPad) == c.text && hash_of(bytes.view_of()) == c.sha256Hex
+        }
+        for c in v.urls {
+            let l = some_links()
+            l.base = c.base.clone()
+            l.path = c.path.clone()
+            let secret = secret_of("k=${c.secretText}") ?? []
+            assert l.url(c.id, secret.view_of()) == c.url && l.find("Here: ${c.url}.") == [c.url.clone()]
+        }
+        for c in v.queries {
+            let got: Option<str> = match secret_of(c.query) { .Some(b) => .Some(std.enc.hex_str(b.view_of())), .None => .None }
+            assert c.refused == (c.secretHex is .None) && got == c.secretHex
+        }
+        for c in v.ids { assert is_id(c.id) == c.valid }
+        // What Java's test pins, so the page is the same in every language.
+        assert std.sys.Fs.read_text("../go/doclinks/route.go")?.contains("`$PLAIN_PAGE`")
+        for (header, language) in [("de-CH, en;q=0.8", "de-ch"), ("*", ""), ("", ""), ("a b", ""), ("x".repeat(36), "")] { assert language_of(header) == language }
+    }
+}
+
+/// What the test turns: the time, whether clients are served, and what was logged.
+priv shareable service Hand { fn forward(seconds: i64); fn serving(yes: bool); fn meanwhile(sql: str); fn planned() -> str; fn answer() -> bool; fn said() -> str }
+priv struct Told { at: i64 = 1794700800, serving: bool = true, sql: str = "", lines: Vec<str> = [] }
+priv layer Desk: Hand, std.sys.Clock, seroni.http.RequestLog {
+    let s: std.sync.Shared<std.sync.Mutex<Told>> = std.sync.Shared.new_mutex<Told>(Told {})
+    fn forward(seconds: i64) { std.sync.Shared.with_mutex(s, { mut t => { t.at += seconds } }) }
+    fn serving(yes: bool) { std.sync.Shared.with_mutex(s, { mut t => { t.serving = yes } }) }
+    fn said() -> str { std.sync.Shared.with_mutex(s, { mut t => std.text.join(t.lines, "\n") }) }
+    fn line(text: str) { std.sync.Shared.with_mutex(s, { mut t => { t.lines.push(text.clone()) } }) }
+    fn answer() -> bool { std.sync.Shared.with_mutex(s, { mut t => t.serving }) }
+    fn meanwhile(sql: str) { std.sync.Shared.with_mutex(s, { mut t => { t.sql = sql.clone() } }) }
+    fn planned() -> str { std.sync.Shared.with_mutex(s, { mut t => { let sql = t.sql.clone(); t.sql = ""; sql } }) }
+    fn now() -> u64 { std.sync.Shared.with_mutex(s, { mut t => 1000000000 * t.at.to_u64() }) }
+    fn wall() -> std.time.Timestamp { std.sync.Shared.with_mutex(s, { mut t => std.time.Timestamp { ns: 1000000000 * t.at } }) }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+/// Is asked between the reading of the link and the counting of its use, so here somebody else can come in between.
+priv layer Meddler(pool: sql.pg.Pool): Served needs { Hand, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    fn is(_client: str) -> bool fails { seroni.Error } {
+        let sql = Hand.planned()
+        if !sql.is_empty() { let _ = seroni.data.ask(pool, seroni.data.Statement.new(sql)) catch { e => fail seroni.internal("TEST", e.why) } }
+        Hand.answer()
+    }
+}
+priv layer Nothing: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("home", "/", .Public)] }
+    fn handle(_call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.empty(204) }
+}
+
+priv fn tried(l: Links, cx: seroni.Context, doc: Document, reference: str, terms: Terms) -> str needs { seroni.objectstore.Stores, seroni.Ids, std.sys.Clock, std.sys.Random } {
+    let made = l.make(cx, doc, reference, terms) catch { Unfit { reason, field } => return "$reason $field", seroni.Error { code, .. } => return code.clone() }
+    std.text.show(made)
+}
+priv fn receipt() -> Document { Document { store: "files", key: "clients/acme/a.txt", download_as: .Some("receipt.txt") } }
+priv fn acme() -> seroni.Context { seroni.Context { client: "acme", correlation: "cor_1", principal: .Some("prn_1") } }
+
+test "what a link may be, and what the service needs" {
+    provide { std.sys.Host } { provide { seroni.Ids.Live, seroni.objectstore.Stores.None } {
+        let l = some_links()
+        assert l.problems([table()], false) == ["document links: there is no object store with a name; provide seroni.objectstore.Stores.With"]
+        let store = seroni.objectstore.Links { store: "files", base: "https://orders.example.com", keys: seroni.objectstore.link_keys("k1:${"A".repeat(43)}")? }
+        provide { seroni.objectstore.Objects.Memory(store) } { provide { seroni.objectstore.Stores.With("files") } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("dry")) } { provide { seroni.objectstore.Stores.With("dry") } {
+            assert l.problems([table()], false) == []
+            let bad = Links { base: "http://orders.example.com", path: "links/", prefix: "clients/{client}", limit: seroni.http.Limit { name: "document-links", policy: seroni.http.per_minute(0), by: .Everyone } }
+            assert bad.problems([], false).len() == 5 && bad.problems([], true).len() == 4
+
+            let cx = acme()
+            let good = Terms {}
+            assert tried(l, cx, receipt(), "order:1", good).starts_with("[document link dl_")
+            for (doc, reference, terms, reason) in [
+                (Document { store: "other", key: "clients/acme/a.txt" }, "order:1", Terms {}, "UNKNOWN_STORE store"),
+                (Document { store: "dry", key: "clients/acme/a.txt" }, "order:1", Terms {}, "CANNOT_SIGN store"),
+                (Document { store: "files", key: "clients/acme//a" }, "order:1", Terms {}, "INVALID_KEY key"),
+                (Document { store: "files", key: "clients/acme2/a.txt" }, "order:1", Terms {}, "KEY_OUTSIDE_CLIENT key"),
+                (Document { store: "files", key: "clients/acme/a.txt", download_as: .Some("a/b") }, "order:1", Terms {}, "INVALID_DOWNLOAD_NAME download_as"),
+                (receipt(), "", Terms {}, "INVALID_REFERENCE reference"),
+                (receipt(), "é".repeat(256), Terms {}, "INVALID_REFERENCE reference"),
+                (receipt(), "a\nb", Terms {}, "INVALID_REFERENCE reference"),
+                (receipt(), "order:1", Terms { seconds: 3599 }, "INVALID_EXPIRY seconds"),
+                (receipt(), "order:1", Terms { seconds: 7776001 }, "INVALID_EXPIRY seconds"),
+                (receipt(), "order:1", Terms { max_uses: .Some(0) }, "INVALID_MAX_USES max_uses"),
+                (receipt(), "order:1", Terms { max_uses: .Some(1001) }, "INVALID_MAX_USES max_uses"),
+            ] { assert tried(l, cx, doc, reference, terms) == reason }
+            assert tried(l, cx, receipt(), "é".repeat(255), Terms { seconds: 7776000, max_uses: .Some(1000) }).starts_with("[document link")
+            cx.client = seroni.PLATFORM_CLIENT.clone()
+            assert tried(l, cx, receipt(), "order:1", good) == "NO_CLIENT client"
+            assert (try revoke("wfr_6H40J16G00MN5")) is .Err(_) && (try revoke_about("")) is .Err(_)
+            // The step has the hash, and never the secret.
+            let k = l.make(acme(), receipt(), "order:1", good)?
+            let secret = k.reveal().split("?k=")[1].clone()
+            assert secret.len() == 43 && !k.step().data.contains(secret) && k.step().data.contains(hash_of((secret_of("k=$secret") ?? []).view_of()))
+            assert l.make(acme(), receipt(), "order:1", good)?.reveal() != k.reveal()
+        } } } }
+    } }
+}
+
+priv fn visit(request: str) -> seroni.http.Answer needs {
+    seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock
+} { seroni.http.read_answer(seroni.http.send("$request HTTP/1.1\r\nHost: a\r\n\r\n") ?? "HTTP/1.1 998 x\r\n\r\n") }
+/// Without the headers that differ for every request.
+priv fn look(a: seroni.http.Answer) -> str {
+    let own: Vec<str> = ["x-correlation-id", "traceparent", "date", "ratelimit-remaining", "ratelimit-reset"]
+    let shown: Vec<str> = ["$k: $v" for (k, v) in a.headers if !own.contains(k)]
+    "${a.status}\n${std.text.join(shown, "\n")}\n${a.body}"
+}
+priv fn one(mut db: pg.Conn, sql: str) -> str needs { std.sys.Net, std.sys.Poll } fails { pg.Error } { seroni.data.query(mut db, seroni.data.Statement.new(sql))?[0].text(0) ?? "" }
+
+test "a link from its making to its end, on PostgreSQL" {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+        let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url("$url${if url.contains("?") { "&" } else { "?" }}options=-csearch_path%3Ddoclinks_test")?)
+        config.max_size = 3
+        let pool = sql.pg.Pool.open(config)?
+        defer sql.pg.Pool.close(move pool)
+        let lease = pool.acquire()?
+        defer sql.pg.Pool.release(pool, move lease)
+        let _ = lease.conn.simple_query("DROP SCHEMA IF EXISTS doclinks_test CASCADE; CREATE SCHEMA doclinks_test")?
+        let _ = seroni.data.migrate(mut lease.conn, migrations())?
+        let l = some_links()
+        let store = seroni.objectstore.Links { store: "files", base: "https://orders.example.com", keys: seroni.objectstore.link_keys("k1:${"A".repeat(43)}")? }
+        provide { Desk, seroni.Ids.Live, seroni.metrics.Metrics.Memory(metrics(), 100), seroni.trace.Spans.None, seroni.objectstore.Stores.None, seroni.http.Limiters.Memory(100), seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.data.Modules.None, Page.Plain } {
+        provide { seroni.objectstore.Objects.Memory(store) } { provide { seroni.objectstore.Stores.With("files") } {
+        // A store that never answers.
+        provide { seroni.objectstore.Objects.Of("nowhere") } { provide { seroni.objectstore.Stores.With("broken") } {
+        provide { Nothing, Meddler(pool), WithDocumentLinks(l, pool), Steps } {
+            let _ = seroni.partitions.prepare(mut lease.conn, [table()])?
+            seroni.objectstore.Stores.put("files", "clients/acme/a.txt", seroni.objectstore.Object { content: std.slice.to_vec(std.bytes.of_str("paid")), content_type: "text/plain" })?
+            let cx = acme()
+            let make = Terms {}
+            let k = l.make(cx, receipt(), "order:1", make)?
+            let path = k.reveal()[26..].clone()
+            // Before it is stored it is as unknown as any other.
+            let none = visit("GET $path")
+            assert none.status == 404 && none.body == PLAIN_PAGE && none.header("cache-control") == "private, no-store" && none.header("referrer-policy") == "no-referrer"
+            assert none.header("x-robots-tag") == "noindex, nofollow" && none.header("x-content-type-options") == "nosniff" && none.header("content-security-policy").starts_with("default-src 'none'")
+            seroni.data.Modules.apply(mut lease.conn, cx, k.step())?
+            let stranger = acme()
+            stranger.client = "other"
+            assert (try seroni.data.Modules.apply(mut lease.conn, stranger, l.make(cx, receipt(), "order:1", make)?.step())) is .Err(_)
+            assert (try seroni.data.Modules.apply(mut lease.conn, cx, seroni.data.ModuleStep { module: "workflow", action: "start", data: "{}" })) is .Err(_)
+
+            let sent = visit("GET $path")
+            assert sent.status == 303 && sent.body == "" && sent.header("location").starts_with("https://orders.example.com/object-stores/files?") && sent.header("location").contains("receipt.txt")
+            assert sent.header("cache-control") == "private, no-store" && sent.header("referrer-policy") == "no-referrer" && sent.header("x-robots-tag") == "noindex, nofollow" && sent.header("ratelimit-limit") == "1000"
+            assert visit("GET $path&utm_source=mail").status == 303
+            assert one(mut lease.conn, "SELECT uses || ' ' || (first_used_at = last_used_at) || ' ' || principal_id || ' ' || (expires_at - created_at) FROM fw_document_links")? == "2 true prn_1 30 days"
+
+            // No other method, and none of them spends a use.
+            for m in ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+                let r = visit("$m $path")
+                assert r.status == 405 && r.header("allow") == "GET" && r.header("cache-control") == "private, no-store" && r.header("referrer-policy") == "no-referrer"
+            }
+            assert one(mut lease.conn, "SELECT uses::text FROM fw_document_links")? == "2"
+
+            // All of these get the same answer.
+            let answer = look(none)
+            let wrong = "${path[..path.len() - 1]}${if path.ends_with("A") { "E" } else { "A" }}"
+            let half = path[..path.len() - 43].clone()
+            for p in [wrong, "$half%FF", "$half${"A".repeat(43)}", path[..36].clone(), "/document-links/dl_x?k=${"A".repeat(43)}", "/document-links/%FF?k=${"A".repeat(43)}", "$path&k=x"] { assert look(visit("GET $p")) == answer }
+
+            let once = l.make(cx, receipt(), "order:2", Terms { max_uses: .Some(1) })?
+            write(mut lease.conn, cx, once)?
+            assert visit("GET ${once.reveal()[26..]}").status == 303 && look(visit("GET ${once.reveal()[26..]}")) == answer
+
+            Hand.serving(false)
+            assert look(visit("GET $path")) == answer
+            Hand.serving(true)
+            assert visit("GET $path").status == 303
+
+            // Somebody else takes the last use, or takes the link back, while a request is on its way.
+            let last = l.make(cx, receipt(), "order:5", Terms { max_uses: .Some(1) })?
+            write(mut lease.conn, cx, last)?
+            for (sql, undo) in [("uses = 1", "uses = 0"), ("revoked_at = now()", "revoked_at = NULL"), ("expires_at = created_at", "expires_at = created_at + interval '30 days'"), ("token_hash = sha256('x')", "token_hash = token_hash")] {
+                Hand.meanwhile("UPDATE fw_document_links SET $sql WHERE reference = 'order:5'")
+                assert look(visit("GET ${last.reveal()[26..]}")) == answer
+                let _ = seroni.data.exec(mut lease.conn, seroni.data.Statement.new("UPDATE fw_document_links SET $undo WHERE reference = 'order:5'"))?
+            }
+
+            // A failure is no refusal, and costs no use.
+            let lost = l.make(cx, Document { store: "broken", key: "clients/acme/a.txt" }, "order:3", Terms { max_uses: .Some(1) })?
+            write(mut lease.conn, cx, lost)?
+            let down = visit("GET ${lost.reveal()[26..]}")
+            assert down.status == 503 && down.header("retry-after") == "1" && down.header("cache-control") == "private, no-store" && down.header("referrer-policy") == "no-referrer" && !down.body.contains("clients/")
+            assert one(mut lease.conn, "SELECT uses::text FROM fw_document_links WHERE reference = 'order:3'")? == "0"
+            seroni.objectstore.Stores.delete("files", "clients/acme/a.txt")?
+            assert look(visit("GET $path")) == answer
+            seroni.objectstore.Stores.put("files", "clients/acme/a.txt", seroni.objectstore.Object { content: std.slice.to_vec(std.bytes.of_str("paid")), content_type: "text/plain" })?
+
+            // Taking back what is about an order: of this client only, and not the link that comes after it.
+            seroni.data.Modules.apply(mut lease.conn, stranger, revoke_about("order:1")?)?
+            assert visit("GET $path").status == 303
+            let next = l.make(cx, receipt(), "order:1", make)?
+            for step in [revoke_about("order:1")?, next.step()] { seroni.data.Modules.apply(mut lease.conn, cx, step)? }
+            assert look(visit("GET $path")) == answer && visit("GET ${next.reveal()[26..]}").status == 303
+            assert one(mut lease.conn, "SELECT revoked_correlation_id FROM fw_document_links WHERE revoked_at IS NOT NULL")? == "cor_1"
+            seroni.data.Modules.apply(mut lease.conn, cx, revoke(next.id())?)?
+            seroni.data.Modules.apply(mut lease.conn, cx, revoke(next.id())?)?
+            assert look(visit("GET ${next.reveal()[26..]}")) == answer
+
+            // It ends to the second.
+            let short = l.make(cx, receipt(), "order:4", Terms { seconds: 3600 })?
+            write(mut lease.conn, cx, short)?
+            Hand.forward(3599)
+            assert visit("GET ${short.reveal()[26..]}").status == 303
+            Hand.forward(1)
+            assert look(visit("GET ${short.reveal()[26..]}")) == answer
+
+            let _ = seroni.data.exec(mut lease.conn, seroni.data.Statement.new("DROP TABLE fw_document_links"))?
+            assert visit("GET ${short.reveal()[26..]}").status == 503
+
+            let shown = seroni.metrics.Metrics.text() ?? ""
+            for line in ["created_total 6", "revoked_total 2", "{outcome=\"redirected\",reason=\"\"} 7", "{outcome=\"failed\",reason=\"\"} 2", "reason=\"unknown\"} 3", "reason=\"malformed\"} 5", "reason=\"used_up\"} 1", "reason=\"not_served\"} 1", "reason=\"missing\"} 1", "reason=\"revoked\"} 2", "reason=\"expired\"} 1", "reason=\"raced\"} 4"] { if !shown.contains(line) { std.sys.Stdio.eprintln("$line\n$shown") }; assert shown.contains(line) }
+            let log = Hand.said()
+            for link in [k, once, lost, next, short] { assert !log.contains(link.reveal().split("?k=")[1]) && log.contains("link_id=${link.id()} client=") }
+            assert !log.contains("clients/acme") && !log.contains("order:1")
+        }
+        } }
+        } }
+        }
+        let _ = lease.conn.simple_query("DROP SCHEMA doclinks_test CASCADE")?
+    }
+}

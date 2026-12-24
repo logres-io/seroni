@@ -18,6 +18,7 @@ writes, because the port is not released.
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
 | `partitions` (`seroni.partitions`) | tables that only grow, cut into days, weeks, months or years, and dropped whole when they are old |
+| `doclinks` (`seroni.doclinks`) | a link in a mail that gives its holder one document, without a sign-in |
 | `protect` (`seroni.protect`) | fields about people that only their client's key opens, and erasure by destroying that key |
 | `settings` (`seroni.settings`) | settings that differ from client to client |
 | `flags` (`seroni.flags`), `flags-database` | feature flags: what the code declares, the rules by which an operator changes it, the PostgreSQL tables every language shares, and the API to change them |
@@ -594,6 +595,30 @@ priv fn cut() -> Vec<seroni.partitions.Table> {
 - Ask for a time with `id >= lo AND id < hi` from `id_range("rdg", from, to)`. A condition on another column reads every partition.
 - What is right only because of a unique key without a time in it, such as idempotency keys, cannot be cut like this.
 
+## Links to documents in mails
+
+A customer without an account gets a receipt or an invoice as a link (`docs/contracts/document-links.md`). A signed link of an object store
+cannot be in the mail, because it ends within hours. `examples/orders/receipt.blood` is the whole of it:
+
+```blood
+let link = links.make(cx, Document { store: "photos", key, download_as: .Some("receipt.txt") }, "receipt:$id", Terms {})  // before the use case
+seroni.data.Plan.new(mailed).step(cmd.link.step()).mail(…)        // the link and its mail are stored together, or neither
+seroni.data.Plan.new(cancelled)….step(revoke_about("receipt:$id"))  // later: takes back all links about it
+```
+
+- **Whoever has the mail has the document.** What only one person may see is behind the sign-in instead.
+- `link.reveal()` is the address with its secret. It goes into the message and nowhere else: no event, log, view or answer. `link.id()` may be
+  anywhere. The table has only a hash of the secret.
+- The key must begin with `clients/{client}/` (or your own `prefix`), and every document gets a key of its own.
+- A link lasts 30 days, or an hour to 90 days, and has no limit of uses unless `max_uses` says so. Programs that check mails open links too.
+- To set it up: `migrations()`, `table()` among the tables of `seroni.partitions`, `settings()`, `metrics()`, the layer `Steps` within the other
+  `Modules`, stores with names (`Stores.With`), and the layer `WithDocumentLinks(links, pool)`. Check `links.problems(…)` at the start.
+- A link that does not work gets one answer, whatever the reason: a `404` page, which the service `Page` can replace. Why is in
+  `fw_document_links_requests_total` and in the span.
+- Provide a `Served` layer of your own when some clients are not to be served for a time.
+- Other than in Go: the link is made before the use case and not in it, because a use case here has no randomness. When it runs again after
+  a conflict the same link is used, and nothing of the first try was kept. The links are counted and logged when the row is written.
+
 ## Data protection
 
 Names, numbers and addresses of people can be stored so that a copy of the database says nothing, that a log never shows them, and
@@ -794,6 +819,7 @@ A test provides `seroni.trace.Spans.None`.
 | `workflows/ledger.json`, `workflows/tokens.json`, `workflows/mermaid.json` | every run and case | |
 | `workflows/failures.json` | all 11 runs | where another language's handler panics, this one fails |
 | `partitions/bounds.json` | every case | |
+| `document-links/links.json` | every case | |
 | `openapi/fixture.json`, `openapi/auth.json` | byte for byte, the fixture also with groups | |
 | `auth/mldsa-token.json` | RS256 as written | ML-DSA-65 tokens are refused with `alg` |
 

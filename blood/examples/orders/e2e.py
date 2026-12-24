@@ -422,7 +422,7 @@ try:
     check("and says what came of the rules", "PUSH sent=3 created=7" in said, True)
     check("with the topic rules and the public key only", (synced[7][1]["rules"], synced[7][1]["keys"]["keys"][0]["kid"], "d" in synced[7][1]["keys"]["keys"][0]), ([{"pattern": p, "requires": ["orders:sales:order:read"], "public": False} for p in ("orders:order:{id}", "orders:desk", "orders:workflow:{run}")], "k9", False))
     check("with this service as the target", (synced[4][1]["subscriptions"][0]["target"], synced[6][1]["jobs"][0]["targetUrl"]), (APP + "/fc/dispatch", APP + "/fc/scheduled-jobs"))
-    check("the mail types with them", synced[2][1]["mailTypes"], [{"code": "orders:sales:order:confirmation", "name": "Order confirmation", "description": "Says that an order was placed.", "repeatWindowSeconds": 600}])
+    check("the mail types with them", synced[2][1]["mailTypes"], [{"code": "orders:sales:order:confirmation", "name": "Order confirmation", "description": "Says that an order was placed.", "repeatWindowSeconds": 600}, {"code": "orders:sales:order:receipt", "name": "Receipt", "description": "Has a link to the receipt of an order.", "repeatWindowSeconds": 600}])
     synced.clear()
     twist["deny"] = "event-types"
     code, said = sync()
@@ -496,6 +496,29 @@ try:
     check("a link answers HEAD", (got.status, got.getheader("Content-Length")), (200, str(len(picture))))
     check("a link to read does not write", follow(r.headers["Location"], "PUT", "x", Content_Type="image/png").status, 403)
     check("no signature is in the log", "sig=" in open(log.name).read(), False)
+
+    # A receipt goes to somebody without an account, as a link in a mail.
+    def receipt(order, to, bearer=other): return raw("POST", f"/orders/{order}/receipt", json.dumps({"email": to}), Authorization=bearer, Content_Type="application/json")
+    def newest(): return json.loads(rows("SELECT payload FROM outbox_messages WHERE type = 'MAIL' ORDER BY id DESC LIMIT 1"))
+    bought = json.loads(raw("POST", "/orders", json.dumps({"customer": "Zoë", "quantity": 3}), Authorization=other, Content_Type="application/json").text)["id"]
+    check("no receipt of another client's order", (receipt(order, "zoe@example.com").status, rows("SELECT count(*) FROM fw_document_links")), (404, "0"))
+    check("nor to a wrong address, and no link either", (receipt(bought, "zoe").status, rows("SELECT count(*) FROM fw_document_links")), (400, "0"))
+    check("a receipt is mailed", (receipt(bought, "zoe@example.com").status, newest()["type"]), (204, "orders:sales:order:receipt"))
+    where = newest()["text"].split(": ")[1]
+    link_id, secret = where.split("/")[-1].split("?k=")
+    r = follow(where)
+    check("its link leads to the document", (where.startswith(APP + "/document-links/dl_"), r.status, r.headers["Cache-Control"], r.headers["Referrer-Policy"]), (True, 303, "private, no-store", "no-referrer"))
+    got = follow(r.headers["Location"])
+    check("which is the receipt", (got.status, got.text, got.headers["Content-Disposition"]), (200, f"Order {bought}\nZoë\n3 pieces\n", 'attachment; filename="receipt.txt"'))
+    check("the database has the secret's hash only", rows("SELECT client_id || ' ' || uses || ' ' || (token_hash = sha256(decode('" + base64.urlsafe_b64decode(secret + "=").hex() + "', 'hex'))) FROM fw_document_links"), "quiet 1 true")
+    check("nor do the event and the audit", rows(f"SELECT count(*) || ' ' || count(*) FILTER (WHERE type <> 'MAIL') FROM outbox_messages WHERE payload::text LIKE '%{secret}%'"), "1 0")
+    check("only GET opens it", [follow(where, m).status for m in ("HEAD", "POST", "OPTIONS")] + [rows("SELECT uses FROM fw_document_links")], [405, 405, 405, "1"])
+    def bare(r): return r.status, r.text, sorted((k, v) for k, v in r.headers.items() if k.lower() not in ("x-correlation-id", "traceparent", "date", "ratelimit-remaining", "ratelimit-reset"))
+    guessed = bare(follow(where[:-1] + ("A" if where[-1] != "A" else "E")))
+    check("a wrong link says nothing", (guessed[0], "The link is not valid or has expired" in guessed[1], bought in guessed[1]), (404, True, False))
+    check("cancelling the order ends it", (raw("POST", f"/orders/{bought}/cancel", '{"reason": "wrong size"}', Authorization=other, Content_Type="application/json").status, bare(follow(where)) == guessed), (200, True))
+    check("and a cancelled order has none", json.loads(receipt(bought, "zoe@example.com").text)["error"], "ORDER_CANCELLED")
+    check("the log has the link's id and not its secret", (link_id in open(log.name).read(), secret in open(log.name).read()), (True, False))
 
     # Tools for agents. A token for the endpoint opens nothing else, and one for the platform opens no tool.
     def agent(scope="orders:admin:mcp:call orders:sales:order:*", **claims):
@@ -742,7 +765,7 @@ try:
         return ready()
     up, info = {"status": "UP"}, {"informational": True}
     checks = {"database:main": up, "flowcatalyst": {**up, **info}, "outbox": {**up, **info}, "flags": {**up, **info}, "tracing": {**up, **info}, "background:object-stores-upload-cleanup": {**up, **info}, "background:fw-workflows-repair": {**up, **info}, "background:partitions": {**up, **info},
-              **{f"partitions:fw_workflow_{t}": up for t in ("runs", "transitions", "resumes", "attributes")}}
+              **{f"partitions:fw_workflow_{t}": up for t in ("runs", "transitions", "resumes", "attributes")}, "partitions:fw_document_links": up}
     check("the service lives", (raw("GET", "/health/live").status, raw("GET", "/health/live").text), (200, '{"status":"UP"}'))
     check("it is ready, and says of what", until((200, {"status": "UP", "checks": checks})), (200, {"status": "UP", "checks": checks}))
     rows("UPDATE outbox_messages SET created_at = created_at - interval '1 hour' WHERE status = 0")

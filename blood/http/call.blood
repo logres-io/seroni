@@ -16,6 +16,7 @@ pub struct Route {
     pub limit: Option<Limit> = .None,
     pub once: bool = false,
     pub forms: bool = false,
+    pub raw: bool = false,
     /// What its group found wrong with it. The service does not start with any.
     pub problems: Vec<str> = [],
 }
@@ -38,6 +39,10 @@ pub fn Route.once(move r: Route) -> Route { r.once = true; r }
 pub fn Route.forms(move r: Route) -> Route { r.forms = true; r }
 /// How many requests one caller may send.
 pub fn Route.rate(move r: Route, move limit: Limit) -> Route { r.limit = .Some(limit); r }
+
+/// The handler reads the query as it was sent, in `call.head`: there are no query parameters. An escape that is no UTF-8 is then not
+/// refused with a 400 before the handler, and a path parameter with one is empty. Blood itself refuses `%zz` on every route.
+pub fn Route.as_sent(move r: Route) -> Route { r.raw = true; r }
 
 pub struct Call {
     /// The id of the matched route.

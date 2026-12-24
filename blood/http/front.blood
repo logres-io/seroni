@@ -111,8 +111,8 @@ priv fn serve_route(route: Route, req: http.Request, sent: Head, correlation: st
     let context = admit(route, head, correlation, mut trace, mut extra)?
     if route.limit is .Some(l) { for h in check_limit(l, limit_key(l.by, head, context), .Default)? { extra.push(h.clone()) } }
     if req.body_bytes().len > route.max_body { fail Refused.new(413, "PAYLOAD_TOO_LARGE", "request body is too large") }
-    let params = params_of(route, req)?
-    let query = query_of(req)?
+    let params: Vec<(str, str)> = match (try params_of(route, req)) { .Ok(p) => p, .Err(e) => if route.raw { [(n.clone(), "") for n in param_names(route.pattern)] } else { fail e.clone() } }
+    let query: Vec<(str, str)> = if route.raw { [] } else { query_of(req)? }
     if route.operation is .Some(o) { check_params(o, params, mut query)? }
     let body = std.bytes.Bytes.new()
     body.push_bytes(req.body_bytes())

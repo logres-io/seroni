@@ -1,0 +1,57 @@
+/// The receipt of an order, mailed as a link. The customer has no account here, and may pass a receipt on.
+namespace orders
+
+/// The mail with the link to a receipt.
+const RECEIPT: str = "orders:sales:order:receipt"
+priv fn about(order: str) -> str { "receipt:$order" }
+
+pub struct MailReceipt { pub id: str, pub email: str, pub link: seroni.doclinks.Link }
+@derive(std.Json)
+priv struct ReceiptMailed { orderId: str, linkId: str }
+impl seroni.data.Command for MailReceipt {
+    fn name(cmd: Self) -> str { "mail-receipt" }
+    fn validate(cmd: Self) fails { seroni.Error } { if !seroni.mail.is_address(cmd.email) { fail seroni.validation("EMAIL_INVALID", "This is not an e-mail address.") } }
+    fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error } { cx.require(PLACE)? }
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [find(cmd.id, cx.client)] }
+    fn audit_data(cmd: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<Order> for MailReceipt {
+    fn loaded(cmd: Self, rows: [Vec<seroni.data.Row>]) -> Order fails { seroni.Error } {
+        if rows[0].is_empty() { fail seroni.not_found("ORDER_NOT_FOUND", "There is no such order.") }
+        order_of(rows[0][0]) catch { e => fail seroni.data.bad_column(e) }
+    }
+    fn authorize_loaded(cmd: Self, cx: seroni.Context, record: Order) fails { seroni.Error } {}
+    fn execute(cmd: Self, cx: seroni.Context, record: Order) -> seroni.data.Decision fails { seroni.Error } {
+        if record.status == "CANCELLED" { fail seroni.business_rule("ORDER_CANCELLED", "A cancelled order has no receipt.") }
+        // The event has the link's id. The address of the link is in the mail, and nowhere else.
+        let mailed = seroni.data.Event.new("orders:sales:order:receipt-mailed", cmd.id, ReceiptMailed { orderId: cmd.id.clone(), linkId: cmd.link.id() })
+        .Commit(seroni.data.Plan.new(mailed).step(cmd.link.step()).mail(seroni.mail.Message {
+            kind: RECEIPT, to: [seroni.mail.Address { address: cmd.email.clone() }], subject: "The receipt of your order ${cmd.id}",
+            text: "Your receipt, for the next 30 days: ${cmd.link.reveal()}", reference: .Some(about(cmd.id)),
+        }))
+    }
+}
+
+@derive(std.Json, seroni.http.Described)
+priv struct ReceiptTo { @seroni.http.Described(not_blank: true, max_length: 254) email: str = "" }
+
+fn mail_receipt(call: seroni.http.Call, pool: sql.pg.Pool, links: seroni.doclinks.Links) -> http.Response needs {
+    seroni.objectstore.Stores, seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error, seroni.http.Refused } {
+    let cx = call.caller()?
+    let body: ReceiptTo = call.json()?
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+    defer seroni.data.give(pool, move lease)
+    let o = one(mut lease.conn, call.param("id")?, cx)?
+    // Each receipt is a value of its own, below what belongs to the client: a link never shows another document later.
+    let key = "clients/${cx.client}/orders/${o.id}/${seroni.new_id("rcp")}.txt"
+    let text = "Order ${o.id}\n${o.customer}\n${o.quantity} pieces\n"
+    seroni.objectstore.Stores.put("photos", key, seroni.objectstore.Object { content: std.slice.to_vec(std.bytes.of_str(text)), content_type: "text/plain; charset=utf-8" }) catch { e => fail e.error() }
+    let link = links.make(cx, seroni.doclinks.Document { store: "photos", key, download_as: .Some("receipt.txt") }, about(o.id), seroni.doclinks.Terms {}) catch {
+        seroni.doclinks.Unfit { reason, field } => fail (seroni.doclinks.Unfit { reason, field }).error()
+        seroni.Error { kind, code, message, details, cause } => fail seroni.Error { kind, code, message, details, cause }
+    }
+    let _ = seroni.data.run<Order, MailReceipt>(mut lease.conn, cx, MailReceipt { id: o.id.clone(), email: body.email.clone(), link }, seroni.data.ConflictPolicy.fail_fast())?
+    http.Response.empty(204)
+}

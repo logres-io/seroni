@@ -15,10 +15,11 @@ priv fn definitions() -> seroni.logres.Definitions {
             seroni.logres.EventTypeDef { code: "orders:sales:order:shipped", name: "Order shipped" },
             seroni.logres.EventTypeDef { code: "orders:sales:order:late", name: "Order late" },
             seroni.logres.EventTypeDef { code: "orders:sales:order:phone-recorded", name: "Phone number recorded" },
+            seroni.logres.EventTypeDef { code: "orders:sales:order:receipt-mailed", name: "Receipt mailed" },
             seroni.logres.EventTypeDef { code: "orders:admin:colours:changed", name: "Colours changed" },
             seroni.logres.EventTypeDef { code: seroni.workflow.ended_type("orders"), name: "Workflow run ended" },
         ],
-        mail_types: [seroni.logres.MailTypeDef { code: CONFIRMATION, name: "Order confirmation", description: .Some("Says that an order was placed.") }],
+        mail_types: [seroni.logres.MailTypeDef { code: CONFIRMATION, name: "Order confirmation", description: .Some("Says that an order was placed.") }, seroni.logres.MailTypeDef { code: RECEIPT, name: "Receipt", description: .Some("Has a link to the receipt of an order.") }],
         connections: [seroni.logres.ConnectionDef { code: "self", name: "Orders service" }],
         subscriptions: [seroni.logres.SubscriptionDef {
             code: "parcel-sent", name: "Parcel sent", target: "/fc/dispatch", event_types: [PARCEL_SENT], connection_code: .Some("self"),

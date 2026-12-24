@@ -1,0 +1,144 @@
+/// The route that opens a link (document-links contract, section 5). Every link that does not work gets the same answer, byte for byte.
+namespace seroni.doclinks
+
+/// The page of every link that does not work.
+pub shareable service Page default Page.Plain {
+    /// `language` is the first one that the browser asks for, such as `de-ch`, or empty. An empty answer is Seroni's page.
+    fn html(language: str) -> str
+}
+pub layer Page.Plain: Page { fn html(_language: str) -> str { "" } }
+
+/// Whether a client is served now. The links of one that is not do not work.
+pub shareable service Served default Served.Everyone { fn is(client: str) -> bool fails { seroni.Error } }
+pub layer Served.Everyone: Served { fn is(_client: str) -> bool fails { seroni.Error } { true } }
+
+/// Byte for byte that of every language.
+pub const PLAIN_PAGE: str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>This link is not valid</title>
+<style>body{font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5;color:#222}</style>
+</head>
+<body>
+<h1>This link is not valid</h1>
+<p>The link is not valid or has expired. The sender can send you a new one.</p>
+</body>
+</html>
+"#
+
+priv const OPEN: str = "document-links.open"
+priv const OTHER: str = "document-links.other-"
+priv fn inner_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn inner_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }
+
+/// Adds `GET {path}/{id}`. No session and no token is read.
+pub layer WithDocumentLinks(links: Links, pool: sql.pg.Pool): seroni.http.Api needs {
+    seroni.http.Api, seroni.objectstore.Stores, Page, Served, seroni.http.Limiters, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = inner_routes()
+        let at = "${links.path}/{id}"
+        all.push(seroni.http.get(OPEN, at, .Public).as_sent())
+        // Without these a HEAD would be a GET without its body, and would count as a use.
+        let others: Vec<http.Method> = [.Head, .Post, .Put, .Patch, .Delete, .Options]
+        for m in others { all.push(seroni.http.route("$OTHER${http.method_name(m)}", m, at, .Public).as_sent()) }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route.starts_with(OTHER) { fail unkept(seroni.http.Refused.new(405, "METHOD_NOT_ALLOWED", "method not allowed for this path").with_header("Allow", "GET")) }
+        if call.route != OPEN { return inner_handle(call)? }
+        // Here and not on the route, so that a 429 is kept by no cache either.
+        let budget = seroni.http.check_limit(links.limit, seroni.http.limit_key(links.limit.by, call.head, .None), .Default) catch { r => fail unkept(r) }
+        let response = open(pool, call) catch { r => fail unkept(r) }
+        for (name, value) in budget { response = response.with_header(name, value) }
+        response
+    }
+}
+priv fn unkept(r: seroni.http.Refused) -> seroni.http.Refused { r.clone().with_header("Cache-Control", "private, no-store").with_header("Referrer-Policy", "no-referrer") }
+
+priv const READ: str = r"SELECT client_id, encode(token_hash, 'hex'), store, object_key, download_name, expires_at <= $2::timestamptz, max_uses IS NOT NULL AND uses >= max_uses, revoked_at IS NOT NULL
+FROM fw_document_links WHERE id = $1"
+/// Checks again everything that was decided from the row, because others may have changed it meanwhile.
+priv const COUNT: str = r"UPDATE fw_document_links SET uses = uses + 1, first_used_at = COALESCE(first_used_at, $3::timestamptz), last_used_at = $3::timestamptz
+WHERE id = $1 AND token_hash = decode($2, 'hex') AND revoked_at IS NULL AND expires_at > $3::timestamptz AND (max_uses IS NULL OR uses < max_uses) RETURNING uses"
+
+priv fn open(pool: sql.pg.Pool, call: seroni.http.Call) -> http.Response needs {
+    seroni.objectstore.Stores, Page, Served, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.http.Refused } {
+    let id = call.param("id") ?? ""
+    if !is_id(id) { return refused(call, "malformed") }
+    seroni.trace.Spans.set(.Some(call.trace.clone()), [seroni.trace.text("fw.document_link.id", id)])
+    let .Some(secret) = secret_of(call.head.query) else { return refused(call, "malformed") }
+    let given = hash_of(secret.view_of())
+    let now = seroni.instant_text(std.sys.Clock.wall())
+    let rows = seroni.data.ask(pool, seroni.data.Statement.new(READ).bind(id).bind(now)) catch { e => fail failed(call, id, "read", e.why) }
+    // Without a row something else is compared, so that both take the same time.
+    let known = if rows.is_empty() { hash_of(std.bytes.of_str("fw document links: no such link")) } else { rows[0].text(1) ?? "" }
+    let same = std.crypto.ct_eq(std.bytes.of_str(given), std.bytes.of_str(known))
+    if rows.is_empty() || !same { return refused(call, "unknown") }
+    let r = rows[0].clone()
+    // What cannot be read counts as a reason to refuse.
+    if r.bool(7) ?? true { return refused(call, "revoked") }
+    if r.bool(5) ?? true { return refused(call, "expired") }
+    if r.bool(6) ?? true { return refused(call, "used_up") }
+    let client = r.text(0) ?? ""
+    let served = Served.is(client) catch { e => fail failed(call, id, "question whether the client is served", if e.cause.is_empty() { e.message.clone() } else { e.cause.clone() }) }
+    if !served { return refused(call, "not_served") }
+    let (store, key) = (r.text(2) ?? "", r.text(3) ?? "")
+    if !seroni.objectstore.Stores.names().contains(store) {
+        seroni.http.RequestLog.line("warning document link $id names the object store '$store', which this service does not have")
+        return refused(call, "missing")
+    }
+    // What a store says names the key, so it is not repeated.
+    let there = is_there(store, key) catch { _ => fail failed(call, id, "look-up in the object store", "") }
+    if !there { return refused(call, "missing") }
+    let name: Option<str> = r.opt_text(4) ?? .None
+    let to = seroni.objectstore.Stores.read_url(store, key, seroni.objectstore.Link { seconds: REDIRECT_SECONDS, download_as: name }) catch { _ => fail failed(call, id, "signing by the object store", "") }
+    // Last, so that a failure costs nobody a use.
+    let counted = seroni.data.ask(pool, seroni.data.Statement.new(COUNT).bind(id).bind(given).bind(now)) catch { e => fail failed(call, id, "count", e.why) }
+    if counted.is_empty() { return refused(call, "raced") }
+    outcome(call, "redirected", "")
+    seroni.http.RequestLog.line("info document link used link_id=$id client=$client uses=${counted[0].i64(0) ?? 0}")
+    guarded(http.Response.empty(303).with_header("Location", to.url))
+}
+
+priv fn is_there(store: str, key: str) -> bool needs { seroni.objectstore.Stores } fails { seroni.objectstore.StoreError } {
+    match (try seroni.objectstore.Stores.list(store, key, "", 1)) {
+        .Ok(page) => !page.entries.is_empty() && page.entries[0].key == key
+        .Err(.Unsupported { .. }) => seroni.objectstore.Stores.get(store, key)? is .Some(_)
+        .Err(e) => fail e.clone()
+    }
+}
+
+priv fn outcome(call: seroni.http.Call, how: str, reason: str) needs { seroni.metrics.Metrics, seroni.trace.Spans } {
+    seroni.metrics.Metrics.count("fw_document_links_requests_total", [how.clone(), reason.clone()], 1)
+    let attrs: Vec<seroni.trace.Attr> = [seroni.trace.text("fw.document_link.outcome", how)]
+    if !reason.is_empty() { attrs.push(seroni.trace.text("fw.document_link.reason", reason)) }
+    seroni.trace.Spans.set(.Some(call.trace.clone()), attrs)
+}
+priv fn guarded(move r: http.Response) -> http.Response { r.with_header("Cache-Control", "private, no-store").with_header("Referrer-Policy", "no-referrer").with_header("X-Robots-Tag", "noindex, nofollow") }
+
+/// The one answer. Why is only in the metrics and the span.
+priv fn refused(call: seroni.http.Call, reason: str) -> http.Response needs { Page, seroni.metrics.Metrics, seroni.trace.Spans } {
+    outcome(call, "refused", reason)
+    let own = Page.html(language_of(call.head.header("accept-language") ?? ""))
+    guarded(http.Response.text(404, if own.is_empty() { PLAIN_PAGE.clone() } else { own }).with_content_type("text/html; charset=utf-8"))
+        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+}
+priv fn failed(call: seroni.http.Call, id: str, step: str, why: str) -> seroni.http.Refused needs { seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans } {
+    outcome(call, "failed", "")
+    seroni.http.RequestLog.line("warning document link $id: the $step failed, and no use was spent${if why.is_empty() { "" } else { ": $why" }}")
+    seroni.http.unavailable("the document cannot be reached right now").with_header("Retry-After", "1")
+}
+
+/// The first tag in lower case, or nothing when it is not one.
+fn language_of(header: str) -> str {
+    let tag = std.text.ascii_lower_str(header.split(",")[0].split(";")[0].trim())
+    if tag.len() > 35 { return "" }
+    for i in 0..tag.len() { let c = tag.byte(i); if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return "" } }
+    tag
+}

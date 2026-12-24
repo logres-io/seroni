@@ -119,7 +119,9 @@ impl seroni.data.UseCase<Order> for CancelOrder {
         let cancelled = seroni.data.Event.new("orders:sales:order:cancelled", cmd.id, OrderCancelled { orderId: cmd.id.clone(), reason: cmd.reason.clone() })
         .Commit(seroni.data.Plan.new(cancelled).update("Order", cmd.id, cx.client,
             seroni.data.Statement.new("UPDATE orders SET version = version + 1, status = 'CANCELLED' WHERE id = $$1 AND client_id = $$2 AND version = $$3")
-                .bind(cmd.id).bind(cx.client).bind(record.version)).push(changed(cmd.id, record.version + 1)).push(on_desk()).step(parcel_news(cmd.id, "CANCELLED")))
+                .bind(cmd.id).bind(cx.client).bind(record.version)).push(changed(cmd.id, record.version + 1)).push(on_desk()).step(parcel_news(cmd.id, "CANCELLED"))
+            // The receipts that were mailed end with it.
+            .step(seroni.doclinks.revoke_about(about(cmd.id)) catch { e => fail e.error() }))
     }
 }
 

@@ -65,6 +65,8 @@ pub fn routes() -> Vec<seroni.http.Route> {
         orders.post("placeOrder", "", .Permission(PLACE)).describe("Place an order")
             .takes(seroni.http.model<NewOrder>()).answers(201, seroni.http.model<OrderView>())
             .rate(seroni.http.Limit { name: "place-order", policy: seroni.http.per_minute(300).with_burst(50), by: .Client }).once(),
+        order.post("mailReceipt", "/receipt", .Permission(PLACE)).describe("Mail a link to the order's receipt")
+            .takes(seroni.http.model<ReceiptTo>()).answers_nothing().error(409, "ORDER_CANCELLED", "a cancelled order has no receipt"),
         order.post("addPhoto", "/photo", .Permission(PLACE)).describe("Get a link to upload the parcel's photo")
             .takes(seroni.http.model<NewPhoto>()).answers(201, seroni.http.model<UploadView>())
             .error(409, "PHOTOS_OFF", "photos of parcels are switched off for this client"),
@@ -81,8 +83,8 @@ priv fn view_of(o: Order) -> OrderView {
     OrderView { id: o.id.clone(), version: o.version, customer: o.customer.clone(), quantity: o.quantity, status: o.status.clone() }
 }
 
-pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, webhooks: seroni.workflow.Webhooks, chasing: seroni.workflow.Workflows): seroni.http.Api needs {
-    seroni.protect.Protection, seroni.flags.Flags, seroni.pages.Frame, seroni.i18n.Words, seroni.objectstore.Objects, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
+pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, webhooks: seroni.workflow.Webhooks, chasing: seroni.workflow.Workflows, receipts: seroni.doclinks.Links): seroni.http.Api needs {
+    seroni.protect.Protection, seroni.flags.Flags, seroni.pages.Frame, seroni.i18n.Words, seroni.objectstore.Objects, seroni.objectstore.Stores, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
     seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> { routes() }
@@ -90,6 +92,7 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, w
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
         if call.route == "welcome" { return welcome() }
         if call.route.contains("Phone") { return phones(call, pool)? }
+        if call.route == "mailReceipt" { return mail_receipt(call, pool, receipts)? }
         let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
         defer seroni.data.give(pool, move lease)
         let cx = call.caller()?

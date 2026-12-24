@@ -1,0 +1,218 @@
+/// A link that gives its holder one document, without a sign-in (document-links contract). **Whoever has the mail has the document**
+/// until the link ends: for an invoice or a receipt, and not for what only one person may see.
+namespace seroni.doclinks
+
+pub const MIN_SECONDS: i64 = 3600
+pub const DEFAULT_SECONDS: i64 = 2592000
+pub const MAX_SECONDS: i64 = 7776000
+pub const MAX_USES: i64 = 1000
+/// How long the address works that the reader is sent on to.
+pub const REDIRECT_SECONDS: i64 = 60
+priv const TABLE: str = "fw_document_links"
+
+/// Where the links point, and what they may reach.
+pub struct Links {
+    /// Where readers reach the service.
+    pub base: str,
+    pub path: str = "/document-links",
+    /// What the key of every document begins with, so that a link reaches only what belongs to its own client.
+    pub prefix: str = "clients/{client}/",
+    /// The links are the only credential of the route, so there must be a limit: usually by `.Address`.
+    pub limit: seroni.http.Limit,
+}
+
+/// One value in an object store. Give every document a key of its own: a link serves whatever is there when it is opened.
+@derive(Eq, Show)
+pub struct Document {
+    pub store: str,
+    pub key: str,
+    /// The browser then saves it under this name, which is stored as it is: no person's name.
+    pub download_as: Option<str> = .None,
+}
+
+@derive(Eq, Show)
+pub struct Terms {
+    /// An hour to 90 days.
+    pub seconds: i64 = DEFAULT_SECONDS,
+    /// 1 to 1000. Programs that check mails open links too, so fewer than about 5 may be gone before a person clicks.
+    pub max_uses: Option<i64> = .None,
+}
+
+/// What is wrong with a link that code asked for. It never says the value.
+@derive(Eq, Show)
+pub struct Unfit { pub reason: str, pub field: str }
+pub fn Unfit.error(u: Unfit) -> seroni.Error { seroni.internal("DOCUMENT_LINK", "a document link is refused: ${u.reason} (${u.field})") }
+priv fn unfit(reason: str, field: str) -> Unfit { Unfit { reason: reason.clone(), field: field.clone() } }
+
+/// What the table gets. The secret is not in it, only its hash.
+@derive(Eq, Show, std.Json)
+priv struct Row {
+    id: str, client: str, hash: str, store: str, key: str, download: Option<str>, reference: str, made: str, until: str,
+    uses: Option<i64>, by: Option<str>, correlation: str,
+}
+
+/// A link that is not stored yet. It shows as `[document link dl_…]`, and only `reveal` gives the address.
+pub struct Link { priv row: Row, priv url: str }
+impl std.Show for Link { fn show(x: Self, mut s: str) { s.push("[document link ${x.row.id}]") } }
+/// Not a secret: it may be in logs and events.
+pub fn Link.id(k: Link) -> str { k.row.id.clone() }
+/// The address with the secret in it. Put it into the message, and nowhere else: no event, log, view or answer.
+pub fn Link.reveal(k: Link) -> str { k.url.clone() }
+/// Stores the link with the use case, beside the mail that carries it: neither is there without the other.
+pub fn Link.step(k: Link) -> seroni.data.ModuleStep { seroni.data.ModuleStep { module: MODULE, action: "make", data: std.json.encode(k.row) } }
+
+/// Makes a link of the caller's client. Nothing is stored yet. Make it just before the use case, one for each mail, and give it to the
+/// command: `plan.step(cmd.link.step())`. When the use case runs again after a conflict nothing of the first try was kept.
+pub fn Links.make(l: Links, cx: seroni.Context, doc: Document, reference: str, terms: Terms) -> Link
+    needs { seroni.objectstore.Stores, seroni.Ids, std.sys.Clock, std.sys.Random } fails { Unfit, seroni.Error } {
+    if cx.client.is_empty() || cx.client == seroni.PLATFORM_CLIENT { fail unfit("NO_CLIENT", "client") }
+    if !seroni.objectstore.Stores.names().contains(doc.store) { fail unfit("UNKNOWN_STORE", "store") }
+    if (try seroni.objectstore.check_key(doc.key)) is .Err(_) { fail unfit("INVALID_KEY", "key") }
+    if !doc.key.starts_with(l.under(cx.client)) { fail unfit("KEY_OUTSIDE_CLIENT", "key") }
+    if doc.download_as is .Some(n) && (try seroni.objectstore.check_download_name(n)) is .Err(_) { fail unfit("INVALID_DOWNLOAD_NAME", "download_as") }
+    if !is_reference(reference) { fail unfit("INVALID_REFERENCE", "reference") }
+    if terms.seconds < MIN_SECONDS || terms.seconds > MAX_SECONDS { fail unfit("INVALID_EXPIRY", "seconds") }
+    if terms.max_uses is .Some(n) && (n < 1 || n > MAX_USES) { fail unfit("INVALID_MAX_USES", "max_uses") }
+    // Signing asks nobody. A store that has no links yet for another reason is found when the link is opened.
+    if (try seroni.objectstore.Stores.read_url(doc.store, doc.key, seroni.objectstore.Link { seconds: REDIRECT_SECONDS })) is .Err(.Unsupported { .. }) { fail unfit("CANNOT_SIGN", "store") }
+    let secret = std.sys.Random.bytes(32) catch { _ => fail seroni.internal("DOCUMENT_LINK", "there is no system randomness") }
+    let id = seroni.new_id("dl")
+    let now = std.sys.Clock.wall()
+    let row = Row {
+        id: id.clone(), client: cx.client.clone(), hash: hash_of(secret.view_of()), store: doc.store.clone(), key: doc.key.clone(), download: doc.download_as.clone(),
+        reference: reference.clone(), made: seroni.instant_text(now), until: seroni.instant_text(std.time.Timestamp { ns: now.ns + terms.seconds * 1000000000 }),
+        uses: terms.max_uses, by: cx.principal.clone(), correlation: cx.correlation.clone(),
+    }
+    Link { row, url: l.url(id, secret.view_of()) }
+}
+priv fn Links.under(l: Links, client: str) -> str { l.prefix.replace("{client}", client) }
+fn Links.url(l: Links, id: str, secret: [u8]) -> str { "${l.base.strip_suffix("/") ?? l.base.clone()}${l.path}/$id?k=${std.enc.base64_str(secret, .UrlNoPad)}" }
+fn hash_of(secret: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(secret)) }
+
+/// 1 to 255 characters, and no control character.
+priv fn is_reference(s: str) -> bool {
+    if s.is_empty() || s.char_count() > 255 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < ' ' || c == 127 || (c == 0xc2 && i + 1 < s.len() && s.byte(i + 1) < 0xa0) { return false }
+    }
+    true
+}
+/// Also one of a later time than any that is made, as in every language.
+fn is_id(id: str) -> bool {
+    if !id.starts_with("dl_") { return false }
+    match seroni.tsid.decode(id[3..]) { .Some(v) => seroni.tsid.encode(v) == id[3..], .None => false }
+}
+
+/// The secret of a request's query: exactly one `k`, with 43 characters. Nothing is decoded, and other parameters may be there, because
+/// programs that send mails add some.
+fn secret_of(query: str) -> Option<Vec<u8>> {
+    let found: Option<str> = .None
+    for pair in query.split("&") {
+        if pair != "k" && !pair.starts_with("k=") { continue }
+        if found is .Some(_) || pair == "k" { return .None }
+        found = .Some(pair[2..].clone())
+    }
+    let .Some(text) = found else { return .None }
+    if text.len() != 43 { return .None }
+    let bytes = std.enc.base64_decode_vec(text, .UrlNoPad) catch { _ => return .None }
+    if std.enc.base64_str(bytes.view_of(), .UrlNoPad) != text { return .None }
+    .Some(bytes)
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Revoke { id: str, reference: str }
+/// Ends one link of the caller's client, as a step of the use case that withdraws the document. Ending nothing is no error.
+pub fn revoke(id: str) -> seroni.data.ModuleStep fails { Unfit } {
+    if !is_id(id) { fail unfit("INVALID_ID", "id") }
+    revocation(id, "")
+}
+/// Ends every link of the caller's client about `reference` that exists by then. A step for a new link that comes after it in the
+/// same plan is not touched: so "take back the old one, send a new one" is one use case.
+pub fn revoke_about(reference: str) -> seroni.data.ModuleStep fails { Unfit } {
+    if !is_reference(reference) { fail unfit("INVALID_REFERENCE", "reference") }
+    revocation("", reference)
+}
+priv fn revocation(id: str, reference: str) -> seroni.data.ModuleStep { seroni.data.ModuleStep { module: MODULE, action: "revoke", data: std.json.encode(Revoke { id: id.clone(), reference: reference.clone() }) } }
+
+priv const MODULE: str = "document-links"
+priv fn outer(mut tx: pg.Conn, cx: seroni.Context, step: seroni.data.ModuleStep) needs { seroni.data.Modules } fails { seroni.Error } { seroni.data.Modules.apply(mut tx, cx, step)? }
+
+/// Does the steps of links, and gives every other step to the `Modules` provided around it.
+pub layer Steps: seroni.data.Modules needs { seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    fn apply(mut tx: pg.Conn, cx: seroni.Context, step: seroni.data.ModuleStep) fails { seroni.Error } {
+        if step.module != MODULE { return outer(mut tx, cx, step)? }
+        let malformed = seroni.internal("NO_MODULE", "the step ${step.module} ${step.action} is none of the document links'")
+        if step.action == "make" { return store(mut tx, cx, std.json.decode<Row>(step.data) catch { _ => fail malformed.clone() })? }
+        if step.action == "revoke" { return end(mut tx, cx, std.json.decode<Revoke>(step.data) catch { _ => fail malformed.clone() })? }
+        fail malformed.clone()
+    }
+}
+/// Outside a use case: stores the link in your transaction, the one that also writes the message.
+pub fn write(mut tx: pg.Conn, cx: seroni.Context, k: Link) needs { seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } { store(mut tx, cx, k.row)? }
+
+priv const INSERT: str = r"INSERT INTO fw_document_links (id, client_id, token_hash, store, object_key, download_name, reference, created_at, expires_at, max_uses, principal_id, correlation_id)
+VALUES ($1, $2, decode($3, 'hex'), $4, $5, $6, $7, $8::timestamptz, $9::timestamptz, $10::int, $11, $12)"
+priv fn store(mut tx: pg.Conn, cx: seroni.Context, r: Row) needs { seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    if r.client != cx.client { fail seroni.internal("CROSS_CLIENT_WRITE", "the document link ${r.id} is another client's") }
+    let s = seroni.data.Statement.new(INSERT).bind(r.id).bind(r.client).bind(r.hash).bind(r.store).bind(r.key).bind_opt(r.download).bind(r.reference).bind(r.made).bind(r.until)
+        .bind_opt(r.uses).bind_opt(r.by).bind(r.correlation)
+    let _ = seroni.data.exec_in(mut tx, cx, s) catch { e => fail seroni.internal("DOCUMENT_LINK", "$e") }
+    seroni.metrics.Metrics.count("fw_document_links_created_total", [], 1)
+    seroni.http.RequestLog.line("info document link created link_id=${r.id} client=${r.client} store=${r.store} expires_at=${r.until}")
+}
+priv const REVOKE: str = r"UPDATE fw_document_links SET revoked_at = $1::timestamptz, revoked_correlation_id = $2 WHERE client_id = $3 AND revoked_at IS NULL AND "
+priv fn end(mut tx: pg.Conn, cx: seroni.Context, r: Revoke) needs { seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let s = seroni.data.Statement.new("$REVOKE${if r.id.is_empty() { "reference" } else { "id" }} = $$4").bind(seroni.instant_text(std.sys.Clock.wall())).bind(cx.correlation).bind(cx.client).bind(if r.id.is_empty() { r.reference.clone() } else { r.id.clone() })
+    let n = seroni.data.exec_in(mut tx, cx, s) catch { e => fail seroni.internal("DOCUMENT_LINK", "$e") }
+    if n < 1 { return }
+    seroni.metrics.Metrics.count("fw_document_links_revoked_total", [], n.to_u64())
+    seroni.http.RequestLog.line("info document links revoked client=${cx.client} count=$n")
+}
+
+/// For `seroni.partitions`. The time is fixed: 90 days, the longest that a link lasts, and 15 more to see what became of it.
+pub fn table() -> seroni.partitions.Table { seroni.partitions.Table { name: TABLE.clone(), by: seroni.partitions.by_id("dl"), interval: .Week, ahead: 4, retention: .DropAfterDays(105) } }
+
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.counter("fw_document_links_created_total", "Document links made.", []),
+        seroni.metrics.counter("fw_document_links_revoked_total", "Document links revoked.", []),
+        seroni.metrics.counter("fw_document_links_requests_total", "Requests for document links, and why they were refused.", ["outcome", "reason"]),
+    ]
+}
+
+pub fn settings() -> Vec<seroni.config.Declared> {
+    [
+        seroni.config.Declared { module: MODULE.clone(), setting: seroni.config.text("document-links.public-base-url", "Where readers reach the service. Without it: auth.public-base-url.") },
+        seroni.config.Declared { module: MODULE.clone(), setting: seroni.config.text("document-links.path", "Where the links point.").or(.Text("/document-links")) },
+    ]
+}
+/// `base` is the service's public address, for when the setting is not there.
+pub fn links_of(values: seroni.config.Values, base: str, move limit: seroni.http.Limit) -> Links {
+    Links { base: values.text("document-links.public-base-url") ?? base.clone(), path: values.text("document-links.path") ?? "/document-links", limit }
+}
+
+/// Everything wrong with it, for the start. `tables` is what `seroni.partitions` gets; `local` is whether `APP_ENV` is local or test.
+pub fn Links.problems(l: Links, tables: [seroni.partitions.Table], local: bool) -> Vec<str> needs { seroni.objectstore.Stores } {
+    let out: Vec<str> = []
+    if (try http.parse_url(l.base)) is .Err(_) || l.base.contains("?") || l.base.contains("#") || l.base.contains("@") || !(l.base.starts_with("https://") || (local && l.base.starts_with("http://"))) {
+        out.push("document-links.public-base-url: it must be an absolute https URL (http when APP_ENV is local or test), without a query")
+    }
+    if !l.path.starts_with("/") || (try seroni.objectstore.check_key(l.path.strip_prefix("/") ?? "")) is .Err(_) { out.push("document-links.path: it must be a path such as /document-links") }
+    if !l.prefix.contains("{client}") || !l.prefix.ends_with("/") || (try seroni.objectstore.check_prefix(l.under("c1"))) is .Err(_) { out.push("document links: the prefix must have {client} in it and end with '/'") }
+    if !l.limit.problem().is_empty() { out.push("document links: ${l.limit.problem()}") }
+    let kept = false
+    for t in tables { if t == table() { kept = true } }
+    if !kept { out.push("document links: seroni.doclinks.table() must be among the tables of seroni.partitions") }
+    if seroni.objectstore.Stores.names().is_empty() { out.push("document links: there is no object store with a name; provide seroni.objectstore.Stores.With") }
+    out
+}
+
+/// The addresses of links in a text, for tests that open what a mail has.
+pub fn Links.find(l: Links, text: str) -> Vec<str> {
+    let start = "${l.base.strip_suffix("/") ?? l.base.clone()}${l.path}/dl_"
+    let out: Vec<str> = []
+    let parts = text.split(start)
+    for i in 1..parts.len() { if parts[i].len() >= 59 { out.push("$start${parts[i][..59]}") } }
+    out
+}
