@@ -180,7 +180,7 @@ try:
     form, basic = seen[-1]
     check("the secret goes in the header, form-encoded", basic, "Basic " + base64.b64encode(b"app-1:s3cret%2F%2B").decode())
     session = json.loads(ada.ask("GET", "/auth/session")[2])
-    check("the session is hers", (session["authenticated"], session["principal"]["id"], session["client"], session["permissions"]), (True, "prn_ada", "acme", ["orders:order:*"]))
+    check("the session is hers", (session["authenticated"], session["principal"]["id"], session["client"], session["permissions"]), (True, "prn_ada", "acme", ["orders:sales:order:cancel", "orders:sales:order:place", "orders:sales:order:read"]))
     status, _, text = ada.ask("POST", "/orders", {"customer": "Ada", "quantity": 2}, **same)
     check("she places an order", status, 201)
     order = json.loads(text)["id"]
@@ -219,7 +219,7 @@ try:
     codes[path.split("code=")[1].split("&")[0]] = {**asked, "code_challenge": "x"}
     check("refused: another verifier", json.loads(eve.ask("GET", path)[2])["details"], {"error": "invalid_grant"})
 
-    bearer = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:order:read"})
+    bearer = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:sales:order:read"})
     check("a bearer token still reads", Browser().ask("GET", "/orders", Authorization=bearer)[0], 200)
     check("and may not write", Browser().ask("POST", "/orders", {"customer": "A", "quantity": 1}, Authorization=bearer)[0], 403)
 
@@ -235,9 +235,9 @@ try:
     check("a preflight from an allowed origin", (pre.status, pre.headers["Access-Control-Allow-Origin"], pre.headers["Access-Control-Max-Age"]), (204, "https://pages.test", "600"))
     check("no credentials for it", pre.headers["Access-Control-Allow-Credentials"], None)
     check("nothing for another origin", raw("OPTIONS", "/orders", Origin="https://evil.test", Access_Control_Request_Method="POST").headers["Access-Control-Allow-Origin"], None)
-    placer = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:order:*", "clients": ["clt_9:busy"]})
+    placer = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:sales:order:*", "clients": ["clt_9:busy"]})
     from concurrent.futures import ThreadPoolExecutor
-    other = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:order:*", "clients": ["clt_8:quiet"]})
+    other = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:sales:order:*", "clients": ["clt_8:quiet"]})
     def place(key, quantity=1, auth=other):
         return raw("POST", "/orders", json.dumps({"customer": "Once", "quantity": quantity}), Authorization=auth, Idempotency_Key=key, Content_Type="application/json")
     with ThreadPoolExecutor(8) as pool:
@@ -387,10 +387,12 @@ try:
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 2: parcel-sent, mail-outcomes" in said), (0, [], True))
     code, said = sync()
     check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "resources"]))
+    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
+    check("so agents can get tokens", "so no agent gets a token" in said, False)
     check("and the address that agents get tokens for", synced[8][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
     check("and says what came of the rules", "PUSH sent=2 created=7" in said, True)
-    check("with the topic rules and the public key only", (synced[7][1]["rules"], synced[7][1]["keys"]["keys"][0]["kid"], "d" in synced[7][1]["keys"]["keys"][0]), ([{"pattern": p, "requires": ["orders:order:read"], "public": False} for p in ("orders:order:{id}", "orders:workflow:{run}")], "k9", False))
+    check("with the topic rules and the public key only", (synced[7][1]["rules"], synced[7][1]["keys"]["keys"][0]["kid"], "d" in synced[7][1]["keys"]["keys"][0]), ([{"pattern": p, "requires": ["orders:sales:order:read"], "public": False} for p in ("orders:order:{id}", "orders:workflow:{run}")], "k9", False))
     check("with this service as the target", (synced[4][1]["subscriptions"][0]["target"], synced[6][1]["jobs"][0]["targetUrl"]), (APP + "/fc/dispatch", APP + "/fc/scheduled-jobs"))
     check("the mail types with them", synced[2][1]["mailTypes"], [{"code": "orders:sales:order:confirmation", "name": "Order confirmation", "description": "Says that an order was placed.", "repeatWindowSeconds": 600}])
     synced.clear()
@@ -422,7 +424,7 @@ try:
     check("no signature is in the log", "sig=" in open(log.name).read(), False)
 
     # Tools for agents. A token for the endpoint opens nothing else, and one for the platform opens no tool.
-    def agent(scope="orders:admin:mcp:call orders:order:*", **claims):
+    def agent(scope="orders:admin:mcp:call orders:sales:order:*", **claims):
         return token({"aud": APP + "/mcp", "token_use": "api", "type": "SERVICE", "sub": "svc_agent", "scope": scope, "clients": ["clt_7:agents"], **claims})
     MCP = agent()
     def mcp(method, params=None, bearer=MCP, id=1, **headers):
@@ -440,8 +442,8 @@ try:
     check("nor a session", page.ask("POST", "/mcp", {}, **same)[0], 401)
     check("a token for the endpoint opens nothing else", raw("GET", "/orders", Authorization="Bearer " + MCP).status, 401)
     told = json.loads(raw("GET", "/.well-known/oauth-protected-resource/mcp").text)
-    check("the metadata", told, {"resource": APP + "/mcp", "authorization_servers": [ISSUER], "scopes_supported": ["orders:admin:mcp:call", "orders:order:read", "orders:order:place", "orders:order:cancel"], "bearer_methods_supported": ["header"], "resource_name": "orders"})
-    r = mcp("ping", bearer=agent("orders:order:*"))
+    check("the metadata", told, {"resource": APP + "/mcp", "authorization_servers": [ISSUER], "scopes_supported": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "bearer_methods_supported": ["header"], "resource_name": "orders"})
+    r = mcp("ping", bearer=agent("orders:sales:order:*"))
     check("every method needs the endpoint's permission", (r.status, r.headers["WWW-Authenticate"]), (403, 'Bearer error="insufficient_scope", scope="orders:admin:mcp:call", ' + where))
     check("a page of another origin may not call it", mcp("ping", Origin="https://pages.test").status, 403)
     check("there is no stream", raw("GET", "/mcp", Authorization="Bearer " + MCP).status, 405)
@@ -451,11 +453,11 @@ try:
     check("a notification", (lambda r: (r.status, r.text))(raw("POST", "/mcp", '{"jsonrpc":"2.0","method":"notifications/initialized"}', Authorization="Bearer " + MCP)), (202, ""))
     listed = mcp("tools/list").json["result"]["tools"]
     check("every tool for who may use all", [t["name"] for t in listed], ["list_orders", "get_order", "place_order", "cancel_order"])
-    check("only what the caller may use", [t["name"] for t in mcp("tools/list", bearer=agent("orders:admin:mcp:call orders:order:read")).json["result"]["tools"]], ["list_orders", "get_order"])
+    check("only what the caller may use", [t["name"] for t in mcp("tools/list", bearer=agent("orders:admin:mcp:call orders:sales:order:read")).json["result"]["tools"]], ["list_orders", "get_order"])
     printed = subprocess.run([sys.argv[1], "mcp-tools"], capture_output=True, text=True)
     check("the command prints that list", (printed.returncode, json.loads(printed.stdout)["tools"] == listed), (0, True))
-    r = mcp("tools/call", {"name": "place_order", "arguments": {}}, bearer=agent("orders:admin:mcp:call orders:order:read"))
-    check("a tool without its permission", (r.status, 'scope="orders:order:place"' in r.headers["WWW-Authenticate"]), (403, True))
+    r = mcp("tools/call", {"name": "place_order", "arguments": {}}, bearer=agent("orders:admin:mcp:call orders:sales:order:read"))
+    check("a tool without its permission", (r.status, 'scope="orders:sales:order:place"' in r.headers["WWW-Authenticate"]), (403, True))
     made, text = use("place_order", {"body": {"customer": "Agent", "quantity": 3}})
     order = made["structuredContent"]["id"]
     check("an agent places an order", (json.loads(text) == made["structuredContent"], made["structuredContent"]["status"], "isError" in made), (True, "PLACED", False))
@@ -519,7 +521,7 @@ try:
     check("its event carries the trace on, from the step that wrote it", ((same, writer not in (step, span)), kept["tracestate"].split(",")[0][:4], kept["tracestate"].split(",")[1]), ((trace, True), "fw=t", "vendor=a"))
     check("the event's delivery is in the same trace", deliver("dj_t1", traced, **kept).headers["traceparent"].split("-")[1], trace)
     check("and so are the rows that it writes", rows(f"SELECT count(*) FROM outbox_messages WHERE payload LIKE '%{traced}%' AND headers->>'traceparent' LIKE '00-{trace}-%' AND type = 'PUSH'"), "1")
-    tracer = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:order:* orders:admin:tracing:capture", "clients": ["clt_8:quiet"]})
+    tracer = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:sales:order:* orders:admin:tracing:capture", "clients": ["clt_8:quiet"]})
     asked = raw("POST", "/orders", json.dumps({"customer": "Asked", "quantity": 1}), Authorization=tracer, Content_Type="application/json", X_Trace_Keep="1").headers["traceparent"].split("-")
     signed = deliver("dj_t3", json.loads(place("t-3").text)["id"], traceparent=f"00-{'a' * 32}-{span}-01").headers["traceparent"].split("-")
     check("a trace is kept for who may ask, and for a signed delivery that is kept", (asked[3], signed[1]), ("01", "a" * 32))

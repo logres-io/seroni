@@ -1,9 +1,9 @@
 /// Orders and the two things that can be done to them. Nothing here touches a database.
 namespace orders
 
-pub const PLACE: str = "orders:order:place"
-pub const CANCEL: str = "orders:order:cancel"
-pub const READ: str = "orders:order:read"
+pub const PLACE: str = "orders:sales:order:place"
+pub const CANCEL: str = "orders:sales:order:cancel"
+pub const READ: str = "orders:sales:order:read"
 
 @derive(Eq, Show)
 pub struct Order { pub id: str, pub version: i64, pub customer: str, pub quantity: i64, pub status: str }

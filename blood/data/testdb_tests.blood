@@ -5,6 +5,11 @@ pub fn url() -> str needs { std.sys.Env } {
     std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
 }
 
+pub fn password() -> str needs { std.sys.Env } fails { pg.Error } {
+    let c = pg.Config.from_url(url())?
+    c.password.clone()
+}
+
 pub fn open(schema: str) -> pg.Conn
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env } fails { pg.Error } {
     let config = pg.Config.from_url(url())?

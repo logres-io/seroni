@@ -4,9 +4,9 @@ namespace orders
 priv fn definitions() -> seroni.logres.Definitions {
     seroni.logres.Definitions {
         roles: [
-            seroni.logres.RoleDef { name: "clerk", display_name: .Some("Clerk"), description: .Some("Places and cancels orders") },
-            seroni.logres.RoleDef { name: "viewer", display_name: .Some("Viewer"), description: .Some("Reads orders") },
-            seroni.logres.RoleDef { name: "agent", display_name: .Some("AI agent"), description: .Some("Reads and places orders over MCP") },
+            role("clerk", "Clerk", "Places and cancels orders"),
+            role("viewer", "Viewer", "Reads orders"),
+            role("agent", "AI agent", "Reads and places orders over MCP"),
         ],
         event_types: [
             seroni.logres.EventTypeDef { code: "orders:sales:order:placed", name: "Order placed" },
@@ -23,6 +23,11 @@ priv fn definitions() -> seroni.logres.Definitions {
         scheduled_jobs: [seroni.logres.ScheduledJobDef { code: SUMMARY, name: "Orders summary", crons: ["0 0 3 * * *"], tracks_completion: true }],
         processes: seroni.logres.workflows.processes(seroni.workflow.Workflows { application: "orders", target_url: "", flows: flows() }),
     }
+}
+
+/// A role with what `grants` gives it. The platform must know this too: it writes an agent's token from it.
+priv fn role(name: str, shown: str, about: str) -> seroni.logres.RoleDef {
+    seroni.logres.RoleDef { name: name.clone(), display_name: .Some(shown.clone()), description: .Some(about.clone()), permissions: grants().lookup("orders:$name") ?? [] }
 }
 
 /// The mail that says an order was placed.

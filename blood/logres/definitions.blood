@@ -205,6 +205,11 @@ pub fn Definitions.problems(d: Definitions, application: str, reach: Reach) -> V
     c.out
 }
 
+priv fn Definitions.grants(d: Definitions, permission: str) -> bool {
+    for r in d.roles { if r.permissions.contains(permission) { return true } }
+    false
+}
+
 /// The permissions that no role grants: the platform does not hear of them.
 pub fn Definitions.ungranted(d: Definitions) -> Vec<str> {
     let granted: Vec<str> = []
@@ -286,6 +291,7 @@ pub fn sync(platform: str, d: Definitions, application: str, reach: Reach, dry_r
     for p in problems { std.sys.Stdio.eprintln(p) }
     if !problems.is_empty() { return 1 }
     for p in d.ungranted() { std.sys.Stdio.eprintln("warning no role grants the permission $p, so it is not sent") }
+    if !d.resources.is_empty() && !d.grants("$application:admin:mcp:call") { std.sys.Stdio.eprintln("warning no role grants the permission $application:admin:mcp:call, so no agent gets a token for the tools") }
     let failed = false
     let all = d.requests(application, reach)
     if topics is .Some(t) { all.push(t.request()) }

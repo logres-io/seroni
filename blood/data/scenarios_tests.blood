@@ -213,7 +213,7 @@ test "conformance usecase: every scenario" {
         defer pg.Conn.close(move others)
         let _ = seroni.data.migrate(mut others, seroni.data.outbox_migrations())?
         let _ = others.simple_query(FAULTS)?
-        let _ = others.simple_query("INSERT INTO writer VALUES ('host=127.0.0.1 port=5432 dbname=spike user=spike password=spike')")?
+        let _ = seroni.data.exec(mut others, seroni.data.Statement.new("INSERT INTO writer SELECT format('host=127.0.0.1 port=%s dbname=%s user=%s password=%s', current_setting('port'), current_database(), current_user, $$1::text)").bind(seroni.data.testdb.password()?))?
         let failures: Vec<str> = []
         let ran: u64 = 0
         for s in vector.scenarios {

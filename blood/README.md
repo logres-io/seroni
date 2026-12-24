@@ -179,7 +179,9 @@ whose routes are tools.
 The endpoint is off until `mcp.enabled=true`, and is then at `POST /mcp`. Only a token that the platform issued for this
 address opens it, and such a token opens nothing else. So an agent asks the platform for its token with `resource` set to
 the address (`mcp.public-url`), which `sync` declares when `Definitions.resources` has it. Its role needs
-`{application}:admin:mcp:call` beside the permissions of the tools. `endpoint_of` wants a limit, usually by `.Principal`.
+`{application}:admin:mcp:call` beside the permissions of the tools, and
+`sync` must send that role with its permissions, because the platform writes them into the token; it warns when none has it.
+`endpoint_of` wants a limit, usually by `.Principal`.
 
 ## Object stores
 

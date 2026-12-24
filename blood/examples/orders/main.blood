@@ -191,7 +191,7 @@ priv fn families() -> Vec<seroni.metrics.Family> {
 /// What the application's roles may do.
 priv fn grants() -> Map<str, Vec<str>> {
     let table: Map<str, Vec<str>> = Map.new()
-    table.insert("orders:clerk", ["orders:order:*"])
+    table.insert("orders:clerk", [READ, PLACE, CANCEL])
     table.insert("orders:viewer", [READ])
     table.insert("orders:agent", ["orders:admin:mcp:call", READ, PLACE])
     table
