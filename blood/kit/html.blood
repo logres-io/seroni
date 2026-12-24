@@ -1,0 +1,128 @@
+/// HTML that is written piece by piece, by the rules of the server-rendered UI contract, section 3.
+namespace seroni.kit
+
+/// A piece of a page. Texts and values are escaped. What the contract refuses (an attribute like `onclick`, an id
+/// that is none) leaves a note, and `finish` fails with the first one: a half page is never sent.
+pub struct Html {
+    priv buf: http.HtmlBuf,
+    priv wrong: Option<str>,
+}
+
+pub fn Html.new() -> Html { Html { buf: http.HtmlBuf.new(), wrong: .None } }
+
+/// A piece that is only this text.
+pub fn text(s: str) -> Html {
+    let h = Html.new()
+    h.text(s)
+    h
+}
+
+/// A piece without anything in it.
+pub fn nothing() -> Html { Html.new() }
+
+pub fn Html.text(mut h: Html, s: str) { h.buf.text(s) }
+
+/// Markup that the program wrote itself. Never give it what a request brought.
+pub fn Html.raw(mut h: Html, markup: str) { h.buf.raw(markup) }
+
+pub fn Html.safe(mut h: Html, x: http.SafeHtml) { h.buf.safe(x) }
+
+pub fn Html.add(mut h: Html, move piece: Html) {
+    let Html { buf, wrong } = piece
+    h.buf.safe(buf.finish())
+    if wrong is .Some(w) { h.refuse(w) }
+}
+
+/// Makes `finish` fail. It keeps the first reason.
+pub fn Html.refuse(mut h: Html, why: str) { if h.wrong is .None { h.wrong = .Some(why.clone()) } }
+
+pub fn Html.finish(move h: Html) -> http.SafeHtml fails { seroni.Error } {
+    let Html { buf, wrong } = h
+    if wrong is .Some(w) { fail seroni.internal("BAD_PAGE", "a page has $w") }
+    buf.finish()
+}
+
+/// `<tag`, for the attributes that follow, until `body` or `within`.
+pub fn Html.tag(mut h: Html, name: str) { h.buf.raw("<$name") }
+/// The `>` of a tag.
+pub fn Html.body(mut h: Html) { h.buf.raw(">") }
+pub fn Html.end(mut h: Html, name: str) { h.buf.raw("</$name>") }
+
+/// ` name="value"`. The name is the program's own.
+pub fn Html.attr(mut h: Html, name: str, value: str) {
+    h.buf.raw(" $name=\"")
+    h.buf.text(value)
+    h.buf.raw("\"")
+}
+/// The attribute, unless the value is empty.
+pub fn Html.some(mut h: Html, name: str, value: str) { if !value.is_empty() { h.attr(name, value) } }
+pub fn Html.flag(mut h: Html, name: str, on: bool) { if on { h.buf.raw(" $name") } }
+/// An address, or `about:invalid#blocked` for one like `javascript:`.
+pub fn Html.link(mut h: Html, name: str, address: str) { h.attr(name, if open_url(address) { address.clone() } else { BLOCKED }) }
+
+/// The attributes that a caller adds, such as Datastar's `data-on:click`. An empty value is an attribute without one.
+/// Datastar's expressions are code: give values of a request as `data-..`, and read them with `el.dataset`.
+pub fn Html.attrs(mut h: Html, all: Vec<(str, str)>) {
+    for (name, value) in all {
+        if !attribute_name(name) {
+            h.refuse("an attribute called '$name'")
+            continue
+        }
+        let lower = std.text.ascii_lower_str(name)
+        if value.is_empty() { h.flag(name, true) } else if lower == "href" || lower == "action" || lower == "formaction" || lower == "src" || lower == "xlink:href" { h.link(name, value) } else { h.attr(name, value) }
+    }
+}
+
+/// An `id`, for one that an expression or an `aria-` attribute names.
+pub fn Html.id(mut h: Html, name: str, id: str) {
+    if !is_id(id) { h.refuse("an id '$id'") }
+    h.attr(name, id)
+}
+
+pub fn is_id(id: str) -> bool {
+    if id.is_empty() || !letter(id.byte(0)) { return false }
+    for i in 0..id.len() { if !(letter(id.byte(i)) || digit(id.byte(i)) || id.byte(i) == '_' || id.byte(i) == '-') { return false } }
+    true
+}
+
+/// The class lists of a component, in their order.
+pub fn classes(base: str, second: str = "", third: str = "", last: str = "") -> str {
+    let out = base.trim()
+    for i in 0..3 {
+        let one = (if i == 0 { second } else if i == 1 { third } else { last }).trim()
+        if one.is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(one)
+    }
+    out
+}
+
+const BLOCKED: str = "about:invalid#blocked"
+priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn attribute_name(name: str) -> bool {
+    if name.is_empty() || !(letter(name.byte(0)) || name.byte(0) == '_') { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(letter(b) || digit(b) || b == '_' || b == '.' || b == ':' || b == '-') { return false }
+    }
+    !std.text.ascii_lower_str(name).starts_with("on")
+}
+
+/// Browsers skip control characters and spaces before they look at the scheme.
+priv fn open_url(address: str) -> bool {
+    let scheme = ""
+    for i in 0..address.len() {
+        let b = address.byte(i)
+        if b <= 0x20 || b == 0x7f { continue }
+        if b == '/' || b == '?' || b == '#' { return true }
+        if b == ':' {
+            for good in ["http", "https", "mailto", "tel"] { if std.text.ascii_lower_str(scheme) == good { return true } }
+            return false
+        }
+        // A letter outside ASCII is in no scheme.
+        if b < 0x80 { std.text.push_byte(mut scheme, b) } else { scheme.push("?") }
+    }
+    true
+}

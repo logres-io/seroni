@@ -5,7 +5,7 @@
 
 Needs openssl and psql. Exits 1 when a check fails.
 """
-import base64, hashlib, hmac, http.client, http.server, json, os, socketserver, subprocess, sys, tempfile, threading, time
+import base64, hashlib, hmac, http.client, http.server, json, os, re, socketserver, subprocess, sys, tempfile, threading, time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 BINARY, DATABASE = os.path.abspath(sys.argv[1]), sys.argv[2]
@@ -572,12 +572,12 @@ try:
         r = raw("POST" if form else "GET", "/admin/workflows" + path, urlencode(form) if form else None, Authorization=bearer, Content_Type="application/x-www-form-urlencoded")
         return r.status, r.headers["Location"], r.text
     listed = page(f"?attr=order_id={stuck}")
-    check("the page lists runs", (listed[0], f'<a href="/admin/workflows/{run}">' in listed[2], f'value="order_id={stuck}"' in listed[2], page(bearer=other)[0]), (200, True, True, 403))
+    check("the page lists runs", (listed[0], f'<a href="/admin/workflows/{run}" ' in listed[2], f'value="order_id={stuck}"' in listed[2], page(bearer=other)[0]), (200, True, True, 403))
     newest = page("?workflow=chase-parcel&limit=1")[2]
-    older = newest.split('rel="next"')[0].split('href="/admin/workflows')[-1].split('"')[0].replace("&amp;", "&")
+    older = [a for a in re.findall('href="/admin/workflows([^"]*)"', newest) if "after=" in a][0].replace("&amp;", "&")
     check("and the older ones by a link with its filters", ("workflow=chase-parcel" in older, "limit=1" in older, runs(stuck, "r.id") in newest, runs(stuck, "r.id") in page(older)[2]), (True, True, False, True))
     viewed = page("/" + run)[2]
-    check("a page shows what its reader may do", ("WAITING at await-parcel" in viewed, "OPERATOR_RETRY" in viewed, "<button>" in viewed, "<fc-push" in viewed), (True, True, False, True))
+    check("a page shows what its reader may do", ("at await-parcel</span></p>" in viewed, "OPERATOR_RETRY" in viewed, "<button" in viewed, "<fc-push" in viewed), (True, True, False, True))
     everything = operator("view", "inspect-payload", "retry", "cancel", "signal")
     offered = page("/" + run, everything)[2]
     check("and an operator's has the forms", [f'action="/admin/workflows/{run}/{a}"' in offered for a in ("retry", "wake", "cancel", "payload", "signal")], [False, True, True, True, True])
@@ -589,7 +589,7 @@ try:
     check("what somebody typed is only text", ("&lt;script&gt;x" in page("/" + run)[2], "<script>x" in page("/" + run)[2]), (True, False))
     check("another client's page is not there", page("/" + run, abroad)[0], 404)
     def delivery(order): return raw("GET", f"/orders/{order}/page", Authorization=other).text
-    check("an order's page says how far its delivery is", ('<li class="fw-current" aria-current="step">Waiting for the parcel</li>' in delivery(stuck), 'data-state="waiting"' in delivery(stuck), "orders:workflow:" + run in delivery(stuck)), (True, True, True))
+    check("an order's page says how far its delivery is", (re.search('<li aria-current="step"><span class="[^"]*">Waiting for the parcel</span></li>', delivery(stuck)) is not None, 'data-state="waiting"' in delivery(stuck), "orders:workflow:" + run in delivery(stuck)), (True, True, True))
     check("and when it is over", 'data-state="completed"' in delivery(by_courier), True)
     trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
     joined = raw("POST", "/orders", json.dumps({"customer": "Traced", "quantity": 1}), Authorization=other, Content_Type="application/json", traceparent=f"00-{trace}-{span}-01", tracestate="vendor=a")

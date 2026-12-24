@@ -1,0 +1,350 @@
+/// What shows something: icons, badges, notices, headers.
+namespace seroni.kit
+
+/// The icons are Lucide's, by their names there. `WithKit` serves them at this path.
+const SPRITE: str = "/icons/lucide-sprite.svg"
+
+/// An icon. With a label it means something by itself; without one it is only an ornament.
+pub fn Html.icon(mut h: Html, name: str, class: str = "", label: str = "") {
+    if !is_id(name) { h.refuse("an icon '$name'") }
+    h.raw("<svg width=\"1em\" height=\"1em\"")
+    h.some("class", class)
+    if label.is_empty() { h.attr("aria-hidden", "true") } else {
+        h.attr("role", "img")
+        h.attr("aria-label", label)
+    }
+    h.raw("><use")
+    h.attr("href", "$SPRITE#i-$name")
+    h.raw("></use></svg>")
+}
+
+@derive(Copy, Eq, Show)
+pub enum BadgeLook { Primary, Secondary, Outline, Destructive, Success, Info, Warn, PrimarySolid, DestructiveSolid, SuccessSolid, InfoSolid, WarnSolid }
+
+pub struct Badge {
+    pub look: BadgeLook = .Primary,
+    pub href: str = "",
+    pub class: str = "",
+    pub attrs: Vec<(str, str)> = [],
+}
+
+/// A state as a soft pill. The solid looks are for a count, or the one label that must stand out.
+pub fn Html.badge(mut h: Html, p: Badge, move label: Html) {
+    let look = match p.look {
+        .Primary => "border-transparent bg-tag-primary text-tag-primary-foreground"
+        .Secondary => "border-transparent bg-foreground/5 text-foreground"
+        .Outline => "border-border text-foreground"
+        .Destructive => "border-transparent bg-tag-danger text-tag-danger-foreground"
+        .Success => "border-transparent bg-tag-success text-tag-success-foreground"
+        .Info => "border-transparent bg-tag-info text-tag-info-foreground"
+        .Warn => "border-transparent bg-tag-warn text-tag-warn-foreground"
+        .PrimarySolid => "border-transparent bg-primary text-primary-foreground"
+        .DestructiveSolid => "border-transparent bg-destructive text-destructive-foreground"
+        .SuccessSolid => "border-transparent bg-success text-success-foreground"
+        .InfoSolid => "border-transparent bg-info text-info-foreground"
+        .WarnSolid => "border-transparent bg-warning text-warning-foreground"
+    }
+    let tag = if p.href.is_empty() { "span" } else { "a" }
+    h.tag(tag)
+    if !p.href.is_empty() { h.link("href", p.href) }
+    h.attr("class", classes("inline-flex w-fit shrink-0 items-center justify-center gap-1 rounded-[var(--fc-radius-tag)] border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap", look, p.class))
+    h.attrs(p.attrs)
+    h.body()
+    h.add(label)
+    h.end(tag)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Severity { Secondary, Success, Info, Warn, Danger, Primary }
+
+pub fn Html.severity(mut h: Html, s: Severity, label: str) {
+    let word = match s { .Secondary => "secondary", .Success => "success", .Info => "info", .Warn => "warn", .Danger => "danger", .Primary => "primary" }
+    h.raw("<span class=\"fc-tag fc-tag-$word\">")
+    h.text(label)
+    h.raw("</span>")
+}
+
+@derive(Copy, Eq, Show)
+pub enum AlertLook { Neutral, Destructive, Warn }
+/// Only for a notice that appears while the page is open.
+@derive(Copy, Eq, Show)
+pub enum AlertRole { None, Alert, Status }
+
+pub struct Alert {
+    pub look: AlertLook = .Neutral,
+    pub role: AlertRole = .None,
+    pub icon: str = "",
+    pub title: str = "",
+    pub description: str = "",
+    pub id: str = "",
+    pub class: str = "",
+}
+
+pub fn Html.alert(mut h: Html, p: Alert) { h.alert_with(p, nothing()) }
+
+/// A notice, with something after its description.
+pub fn Html.alert_with(mut h: Html, p: Alert, move more: Html) {
+    let look = match p.look { .Neutral => "border-border text-foreground", .Destructive => "border-destructive/50 text-destructive", .Warn => "border-warning/50 text-warning" }
+    h.tag("div")
+    h.some("id", p.id)
+    h.attr("class", classes("grid w-full grid-cols-[0_1fr] items-start gap-y-1 rounded-lg border bg-background px-4 py-3 text-sm has-[>svg]:grid-cols-[1rem_1fr] has-[>svg]:gap-x-3 [&>svg]:size-4 [&>svg]:translate-y-0.5", look, p.class))
+    h.some("role", match p.role { .None => "", .Alert => "alert", .Status => "status" })
+    h.body()
+    if !p.icon.is_empty() { h.icon(p.icon) }
+    if !p.title.is_empty() {
+        h.raw("<p class=\"col-start-2 font-medium tracking-tight\">")
+        h.text(p.title)
+        h.raw("</p>")
+    }
+    if !p.description.is_empty() {
+        h.raw("<div class=\"col-start-2 text-sm text-muted-foreground\">")
+        h.text(p.description)
+        h.raw("</div>")
+    }
+    h.add(more)
+    h.raw("</div>")
+}
+
+/// Something is being fetched. Inside a button with its own label it is only an ornament.
+pub fn Html.spinner(mut h: Html, size: str = "size-6", label: str = "Loading") { h.icon("loader-circle", classes("animate-spin", size), label) }
+
+/// A pulsing place holder. `class` gives its size, such as `h-4 w-3/4`.
+pub fn Html.skeleton(mut h: Html, class: str) {
+    h.tag("div")
+    h.attr("class", classes("animate-pulse rounded-md bg-foreground/10", class))
+    h.raw(" aria-hidden=\"true\"></div>")
+}
+
+pub struct Crumb { pub label: str, pub href: str = "" }
+
+/// The way to this page. The last one is the page itself.
+pub fn Html.breadcrumb(mut h: Html, items: Vec<Crumb>) {
+    h.raw("<nav aria-label=\"breadcrumb\"><ol class=\"flex flex-wrap items-center gap-2 text-sm text-muted-foreground\">")
+    for i in 0..items.len() {
+        if i > 0 {
+            h.raw("<li aria-hidden=\"true\">")
+            h.icon("chevron-right", "size-3.5")
+            h.raw("</li>")
+        }
+        h.raw("<li class=\"inline-flex items-center gap-2\">")
+        if !items[i].href.is_empty() && i + 1 < items.len() {
+            h.tag("a")
+            h.link("href", items[i].href)
+            h.raw(" class=\"transition-colors hover:text-foreground\">")
+            h.text(items[i].label)
+            h.raw("</a>")
+        } else {
+            h.raw("<span aria-current=\"page\" class=\"font-medium text-foreground\">")
+            h.text(items[i].label)
+            h.raw("</span>")
+        }
+        h.raw("</li>")
+    }
+    h.raw("</ol></nav>")
+}
+
+pub struct Empty {
+    pub message: str,
+    pub icon: str = "inbox",
+    /// The list without its filters, when it has any.
+    pub clear_href: str = "",
+    /// Whether it appears because a filter changed.
+    pub status: bool = false,
+}
+
+/// What a list shows when there is nothing in it.
+pub fn Html.empty(mut h: Html, p: Empty) {
+    h.raw("<div class=\"fc-empty\"")
+    if p.status { h.attr("role", "status") }
+    h.body()
+    h.icon(p.icon, "size-12")
+    h.raw("<span>")
+    h.text(p.message)
+    h.raw("</span>")
+    if !p.clear_href.is_empty() {
+        h.tag("a")
+        h.link("href", p.clear_href)
+        h.raw(" class=\"fc-btn fc-btn-text-primary\">Clear filters</a>")
+    }
+    h.raw("</div>")
+}
+
+pub fn Html.page_header(mut h: Html, title: str, subtitle: str = "") { h.page_header_with(title, subtitle, nothing()) }
+
+/// The title of a page, with its buttons on the right.
+pub fn Html.page_header_with(mut h: Html, title: str, subtitle: str, move actions: Html) {
+    h.raw("<header class=\"fc-page-header\"><div><h1 class=\"fc-page-title\">")
+    h.text(title)
+    h.raw("</h1>")
+    if !subtitle.is_empty() {
+        h.raw("<p class=\"fc-page-subtitle\">")
+        h.text(subtitle)
+        h.raw("</p>")
+    }
+    h.raw("</div><div class=\"flex items-center gap-2\">")
+    h.add(actions)
+    h.raw("</div></header>")
+}
+
+pub fn Html.separator(mut h: Html, vertical: bool = false, class: str = "") {
+    h.tag("hr")
+    if vertical { h.attr("aria-orientation", "vertical") }
+    h.attr("class", classes("shrink-0 border-0 bg-border", if vertical { "h-full w-px" } else { "h-px w-full" }, class))
+    h.body()
+}
+
+pub struct Card {
+    pub title: str = "",
+    pub description: str = "",
+    /// The title is a heading of this level, 1 to 6.
+    pub level: u64 = 3,
+    pub class: str = "",
+}
+
+/// A bordered surface. The content and the footer show when they have something in them.
+pub fn Html.card(mut h: Html, p: Card, move content: Html, move footer: Html) {
+    if p.level < 1 || p.level > 6 { h.refuse("a heading of level ${p.level}") }
+    h.tag("div")
+    h.attr("class", classes("flex flex-col gap-5 rounded-xl border border-border bg-card py-6 text-card-foreground shadow-sm", p.class))
+    h.body()
+    if !p.title.is_empty() || !p.description.is_empty() {
+        h.raw("<div class=\"flex flex-col gap-1.5 px-6\">")
+        if !p.title.is_empty() {
+            h.raw("<h${p.level} class=\"text-base leading-none font-semibold\">")
+            h.text(p.title)
+            h.raw("</h${p.level}>")
+        }
+        if !p.description.is_empty() {
+            h.raw("<p class=\"text-sm text-muted-foreground\">")
+            h.text(p.description)
+            h.raw("</p>")
+        }
+        h.raw("</div>")
+    }
+    h.wrapped("px-6", content)
+    h.wrapped("flex items-center gap-2 px-6", footer)
+    h.raw("</div>")
+}
+priv fn Html.wrapped(mut h: Html, class: str, move piece: Html) {
+    let Html { buf, wrong } = piece
+    if wrong is .Some(w) { h.refuse(w) }
+    let inner = buf.finish()
+    if inner.as_str().trim().is_empty() { return }
+    h.raw("<div class=\"$class\">")
+    h.safe(inner)
+    h.raw("</div>")
+}
+
+pub struct Section {
+    pub title: str,
+    pub description: str = "",
+    /// For what cannot be undone.
+    pub danger: bool = false,
+    /// Draws a border around it.
+    pub card: bool = false,
+}
+
+/// A titled part of a page, with its buttons on the right.
+pub fn Html.section(mut h: Html, p: Section, move content: Html, move actions: Html) {
+    h.raw("<section class=\"fc-form-section${if p.danger { " fc-danger-zone" } else { "" }}${if p.card { " fc-card" } else { "" }}\"><header class=\"fc-section-header\"><div><h3 class=\"fc-section-title\">")
+    h.text(p.title)
+    h.raw("</h3>")
+    if !p.description.is_empty() {
+        h.raw("<p class=\"fc-section-description\">")
+        h.text(p.description)
+        h.raw("</p>")
+    }
+    h.raw("</div>")
+    h.add(actions)
+    h.raw("</header><div class=\"fc-section-body\">")
+    h.add(content)
+    h.raw("</div></section>")
+}
+
+/// A label with its value, for a `<div class="fc-detail-grid">`. An empty value shows as a dash.
+pub fn Html.detail(mut h: Html, label: str, value: str, span: bool = false) { h.detail_with(label, text(if value.is_empty() { "—" } else { value.clone() }), span) }
+
+pub fn Html.detail_with(mut h: Html, label: str, move value: Html, span: bool = false) {
+    h.raw(if span { "<div class=\"fc-detail-field fc-span-2\">" } else { "<div class=\"fc-detail-field\">" })
+    h.raw("<span class=\"fc-field-label\">")
+    h.text(label)
+    h.raw("</span><div class=\"fc-detail-value\">")
+    h.add(value)
+    h.raw("</div></div>")
+}
+
+/// Code on a dark panel that scrolls.
+pub fn Html.code_block(mut h: Html, label: str, move code: Html, id: str = "", class: str = "") {
+    h.tag("pre")
+    if !id.is_empty() { h.id("id", id) }
+    h.attr("class", classes("fc-code-block", class))
+    h.attr("tabindex", "0")
+    h.attr("aria-label", label)
+    h.raw("><code>")
+    h.add(code)
+    h.raw("</code></pre>")
+}
+
+/// An instant, which the browser shows in the reader's language and time zone. Without a script it is UTC.
+pub fn Html.local_time(mut h: Html, at: std.time.Timestamp, date_only: bool = false) {
+    let over = at.ns % 1_000_000_000
+    let when = std.time.format_rfc3339(std.time.Timestamp { ns: at.ns - (if over < 0 { over + 1_000_000_000 } else { over }) })
+    let show = if date_only { "toLocaleDateString" } else { "toLocaleString" }
+    h.tag("time")
+    h.attr("datetime", when)
+    h.attr("data-init", "el.firstElementChild.textContent = new Date('$when').$show(document.documentElement.lang || undefined)")
+    h.raw("><span data-ignore-morph>")
+    h.text(if date_only { when[0..10].clone() } else { "${when[0..10]} ${when[11..19]} UTC" })
+    h.raw("</span></time>")
+}
+
+/// The same for a time as the APIs write it. What is none shows as `-`.
+pub fn Html.local_time_of(mut h: Html, rfc3339: str, date_only: bool = false) {
+    if (try std.time.parse_rfc3339(rfc3339)) is .Ok(at) { h.local_time(at, date_only) } else { h.text("-") }
+}
+
+pub struct Step { pub value: str, pub title: str, pub description: str = "", pub href: str = "" }
+pub struct Stepper {
+    pub label: str = "",
+    pub steps: Vec<Step>,
+    /// The `value` of the step that the reader is at. The ones before it are done.
+    pub current: str = "",
+    pub complete: bool = false,
+    pub vertical: bool = false,
+    pub class: str = "",
+}
+
+/// Where the reader is in a fixed row of steps. Only a step that is done is a link.
+pub fn Html.stepper(mut h: Html, p: Stepper) {
+    h.tag("ol")
+    h.attr("class", classes("fc-stepper", if p.vertical { "fc-stepper-vertical" } else { "" }, p.class))
+    h.some("aria-label", p.label)
+    h.body()
+    let here: Option<u64> = .None
+    for i in 0..p.steps.len() { if here is .None && !p.current.is_empty() && p.steps[i].value == p.current { here = .Some(i) } }
+    for i in 0..p.steps.len() {
+        let done = p.complete || (match here { .Some(n) => i < n, .None => false })
+        let now = !done && here == .Some(i)
+        h.raw("<li class=\"fc-step\"")
+        h.attr("data-state", if done { "complete" } else if now { "current" } else { "upcoming" })
+        if now { h.attr("aria-current", "step") }
+        h.body()
+        let link = done && !p.steps[i].href.is_empty()
+        h.raw(if link { "<a class=\"fc-step-body\"" } else { "<span class=\"fc-step-body\"" })
+        if link { h.link("href", p.steps[i].href) }
+        h.raw("><span class=\"fc-step-marker\" aria-hidden=\"true\">")
+        if done { h.icon("check", "size-4") } else { h.text("${i + 1}") }
+        h.raw("</span><span class=\"fc-step-text\"><span class=\"fc-step-title\">")
+        h.text(p.steps[i].title)
+        h.raw("</span>")
+        if !p.steps[i].description.is_empty() {
+            h.raw("<span class=\"fc-step-description\">")
+            h.text(p.steps[i].description)
+            h.raw("</span>")
+        }
+        h.raw("</span>")
+        if done { h.raw("<span class=\"fc-sr-only\">Completed</span>") }
+        h.raw(if link { "</a></li>" } else { "</span></li>" })
+    }
+    h.raw("</ol>")
+}

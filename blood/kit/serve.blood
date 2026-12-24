@@ -1,0 +1,36 @@
+/// The style sheet and the icons, by the contract's rules for static files (section 4).
+namespace seroni.kit
+
+/// Classes for the element around a page that has no shell: `Site.class`.
+pub const MAIN: str = "p-[24px]"
+
+priv const FILE: str = "kit.file"
+priv const ICONS: str = "kit.icons"
+
+/// Serves them, to everybody. Give the pages `STYLE` in `Site.styles`.
+pub layer WithKit: seroni.http.Api needs { seroni.http.Api } {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = inner_routes()
+        all.push(seroni.http.get(FILE, "/fw-ui/{name}", .Public))
+        all.push(seroni.http.get(ICONS, SPRITE, .Public))
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != FILE && call.route != ICONS { return inner_handle(call)? }
+        let name = if call.route == ICONS { "lucide-sprite.svg" } else { call.param("name")? }
+        let css = name == "kit.css"
+        if !css && name != "lucide-sprite.svg" { fail seroni.http.Refused.new(404, "NOT_FOUND", "no route for this path") }
+        let tag = "\"${(if css { STYLE_SHEET_HASH } else { SPRITE_HASH })[0..32]}\""
+        let keep = if call.query("v") is .Some(_) { "public, max-age=31536000, immutable" } else { "public, max-age=3600, must-revalidate" }
+        let known = call.head.header("if-none-match") ?? ""
+        for t in known.split(",") {
+            let one = t.trim()
+            if one == "*" || one == tag || one == "W/$tag" { return http.Response.empty(304).with_header("ETag", tag).with_header("Cache-Control", keep) }
+        }
+        http.Response.text(200, if css { style_sheet() } else { sprite() }).with_content_type(if css { "text/css; charset=utf-8" } else { "image/svg+xml" })
+            .with_header("ETag", tag).with_header("Cache-Control", keep)
+    }
+}
+
+priv fn inner_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn inner_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }

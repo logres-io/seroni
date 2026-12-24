@@ -2,15 +2,18 @@
 namespace orders
 
 priv fn order_html(site: seroni.pages.Site, o: Order, chased: Option<seroni.logres.workflows.AdminRun>) -> http.SafeHtml fails { seroni.Error } {
-    let b = http.HtmlBuf.new()
-    b.elem("h1", [], "Order ${o.id}")
-    b.elem("p", [], "${o.quantity} for ${o.customer}")
-    b.raw("<p role=\"status\">${o.status}</p>")
+    let h = seroni.kit.Html.new()
+    h.raw("<div class=\"flex flex-col gap-4\">")
+    h.page_header("Order ${o.id}", "${o.quantity} for ${o.customer}")
+    h.raw("<p role=\"status\">")
+    h.badge(seroni.kit.Badge { look: match o.status { "SHIPPED" => .Success, "CANCELLED" => .Secondary, _ => .Info } }, seroni.kit.text(o.status))
+    h.raw("</p>")
     let topics: Vec<str> = ["orders:order:${o.id}"]
     if chased is .Some(run) {
-        b.safe(seroni.logres.workflows.progress_html(run, "Delivery"))
+        h.safe(seroni.logres.workflows.progress_html(run, "Delivery")?)
         topics.push(run.topic.clone())
     }
-    b.safe(site.listener("order-live", "/orders/${o.id}/page", topics, "/api/push/ticket")?)
-    b.finish()
+    h.safe(site.listener("order-live", "/orders/${o.id}/page", topics, "/api/push/ticket")?)
+    h.raw("</div>")
+    h.finish()?
 }

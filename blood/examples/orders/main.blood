@@ -111,7 +111,7 @@ priv fn start(args: [str]) -> u8 needs {
     // The platform's address as a browser reaches it. Here it is the one that signs people in.
     let live = seroni.pages.gateway_of("$issuer/api", local) catch { e => { problems.push(e.why); seroni.pages.Found {} } }
     if live.warning is .Some(w) { seroni.http.RequestLog.line("warning $w") }
-    let site = seroni.pages.Site { gateway: live.gateway }
+    let site = seroni.pages.Site { gateway: live.gateway, styles: [seroni.kit.STYLE], class: seroni.kit.MAIN }
     for p in site.problems() { problems.push(p.clone()) }
     if !problems.is_empty() { fail not_started(std.text.join(problems, "\n  ")) }
     let .Ok(tools) = move checked else { fail not_started("the tools are wrong") }
@@ -159,7 +159,7 @@ priv fn start(args: [str]) -> u8 needs {
                     // Photos are forgotten with the process here. A real service keeps them in S3: seroni.objectstore.s3.Objects(bucket).
                     provide { seroni.objectstore.Objects.Memory(photo_links), OrdersApi(pool, issuer.clone(), site, webhooks, chasing), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
-                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.mcp.WithTools(tools, endpoint) } {
+                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.kit.WithKit, seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.mcp.WithTools(tools, endpoint) } {
                             provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)) } {
                             // The platform is not needed to serve: a sync that fails is only said.
                             if on_boot && seroni.logres.sync(issuer, told, "orders", reach, false, .Some(topics.clone())) != 0 {

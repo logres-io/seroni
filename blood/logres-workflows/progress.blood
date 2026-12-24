@@ -29,27 +29,52 @@ pub fn milestones(r: AdminRun) -> Vec<Milestone> {
     out
 }
 
-/// The run as a list of its milestones, with what it waits for. Let the page listen to `r.topic`, so that it follows.
-pub fn progress_html(r: AdminRun, title: str) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
-    b.open("section", [("class", "fw-workflow"), ("aria-label", title.clone()), ("data-state", std.text.ascii_lower_str(r.state))])
-    b.elem("h2", [], title)
-    b.raw("<ol>")
-    for m in milestones(r) {
-        let word = match m.reached { .Done => "done", .Current => "current", .Failed => "failed", .Pending => "pending" }
-        b.raw(if m.reached == .Current { "<li class=\"fw-$word\" aria-current=\"step\">" } else { "<li class=\"fw-$word\">" })
-        b.text(m.label)
-        // Not by its colour alone.
-        b.raw(match m.reached { .Done => " (done)</li>", .Failed => " (failed)</li>", _ => "</li>" })
+/// The run with its milestones and what it waits for, in the kit's components. Let the page listen to `r.topic`, so
+/// that it follows.
+pub fn progress_html(r: AdminRun, title: str) -> http.SafeHtml fails { seroni.Error } {
+    let h = seroni.kit.Html.new()
+    h.raw("<section class=\"fc-long-run\"")
+    h.attr("aria-label", title)
+    h.attr("data-state", std.text.ascii_lower_str(r.state))
+    h.raw("><div class=\"fc-long-run-head\"><span class=\"fc-long-run-title\">")
+    h.text(title)
+    h.raw("</span>")
+    let (word, severity): (str, seroni.kit.Severity) = match r.state {
+        "RUNNING" => ("Running", .Info)
+        "WAITING" => ("Waiting", .Warn)
+        "RETRYING" => ("Trying again", .Warn)
+        "SLEEPING" => ("Paused", .Secondary)
+        "COMPLETED" => ("Completed", .Success)
+        "FAILED" => ("Failed", .Danger)
+        "CANCELLED" => ("Cancelled", .Secondary)
+        _ => ("Queued", .Secondary)
     }
-    b.raw("</ol>")
+    h.severity(severity, word)
+    h.raw("</div>")
+    let stages = milestones(r)
+    if !stages.is_empty() {
+        h.raw("<ol class=\"flex flex-wrap gap-2\">")
+        for m in stages {
+            h.raw(if m.reached == .Current { "<li aria-current=\"step\">" } else { "<li>" })
+            let label = seroni.kit.text(m.label)
+            // Not by its colour alone.
+            label.raw(match m.reached { .Done => "<span class=\"fc-sr-only\"> (done)</span>", .Failed => "<span class=\"fc-sr-only\"> (failed)</span>", _ => "" })
+            h.badge(seroni.kit.Badge { look: match m.reached { .Done => .Success, .Current => .Info, .Failed => .Destructive, .Pending => .Outline } }, label)
+            h.raw("</li>")
+        }
+        h.raw("</ol>")
+    }
     if r.state == "WAITING" {
         for x in r.activeWaits.clone() ?? [] {
-            if x.waiting && x.label is .Some(label) { b.elem("p", [], label); break }
+            if x.waiting && x.label is .Some(label) {
+                h.raw("<p class=\"fc-long-run-note\">")
+                h.text(label)
+                h.raw("</p>")
+                break
+            }
         }
     }
-    if r.state == "FAILED" { b.elem("p", [("role", "alert")], r.errorMessage.clone() ?? "This did not succeed.") }
-    if r.state == "CANCELLED" { b.elem("p", [], "Cancelled.") }
-    b.raw("</section>")
-    b.finish()
+    if r.state == "FAILED" { h.alert(seroni.kit.Alert { look: .Destructive, role: .Alert, icon: "circle-x", title: "This did not succeed.", description: r.errorMessage.clone() ?? "" }) }
+    h.raw("</section>")
+    h.finish()?
 }

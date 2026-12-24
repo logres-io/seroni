@@ -1,0 +1,353 @@
+/// Every component against its shared fixtures, by the rules in `ui-kit/fixtures/README.md`.
+namespace seroni.kit.kit_test
+
+/// The components of the kit that this port does not have yet.
+priv const NOT_YET: [str; 66] = [
+    "accordion", "alert-dialog", "app-shell", "app-sidebar", "autocomplete", "autocomplete-options", "avatar", "bar-chart", "calendar", "code-chips", "code-editor", "command-palette", "confirm-dialog", "context-menu", "context-region", "date-input", "date-range", "diagram", "dialog", "dirty-form", "drawer", "drawer-content", "dropdown-menu", "file-upload", "flash-banner", "flash-message", "flash-stack", "form-dialog", "hover-card", "json-block", "kbd", "legacy-button", "line-chart", "local-money", "local-number", "local-quantity", "long-run", "long-run-push", "markdown", "multi-select", "nav-flyouts", "number-input", "pagination", "paginator", "password-input", "permission-denied-dialog", "pick-list", "progress", "push-listener", "radio-group", "row-actions", "search-select", "secret-ref-input", "sheet", "sparkline", "tab-list", "table-toolbar", "table-toolbar-state", "tabs", "tag-input", "time-input", "timeline", "toggle-group", "tooltip", "tree", "user-menu",
+]
+
+/// The props of a fixture. It notes the names that were asked for, so a prop that nobody knows is found.
+priv struct Props { src: str, seen: Vec<str> }
+
+priv fn Props.str(mut p: Props, name: str, other: str = "") -> str fails { std.json.Bad } {
+    p.seen.push(name.clone())
+    std.json.Cursor.new(p.src).str_or(name, other)?
+}
+priv fn Props.on(mut p: Props, name: str) -> bool fails { std.json.Bad } {
+    p.seen.push(name.clone())
+    std.json.Cursor.new(p.src).bool_or(name, false)?
+}
+priv fn Props.count(mut p: Props, name: str, other: u64 = 0) -> u64 fails { std.json.Bad } {
+    p.seen.push(name.clone())
+    std.json.Cursor.new(p.src).u64_or(name, other)?
+}
+priv fn Props.list(mut p: Props, name: str) -> Vec<Props> fails { std.json.Bad } {
+    p.seen.push(name.clone())
+    let out: Vec<Props> = []
+    if std.json.Cursor.new(p.src).get_field(name)? is .Some(all) {
+        let c = all.clone()
+        while c.next_elem()? is .Some(x) { out.push(props(x)?) }
+    }
+    out
+}
+priv fn Props.attrs(mut p: Props, name: str = "attrs") -> Vec<(str, str)> fails { std.json.Bad } {
+    p.seen.push(name.clone())
+    let out: Vec<(str, str)> = []
+    if std.json.Cursor.new(p.src).get_field(name)? is .Some(all) {
+        let c = all.clone()
+        while c.next_field()? is .Some(f) {
+            let value = if (try f.value.as_bool()) is .Ok(yes) { if !yes { continue }; "" } else { f.value.as_str()? }
+            out.push((std.text.from_utf8_lossy(f.key_raw), value))
+        }
+    }
+    out
+}
+priv fn Props.unknown(p: Props) -> Option<str> fails { std.json.Bad } {
+    let all = std.json.Cursor.new(p.src)
+    while all.next_field()? is .Some(f) { if !p.seen.contains(std.text.from_utf8_lossy(f.key_raw)) { return .Some(std.text.from_utf8_lossy(f.key_raw)) } }
+    .None
+}
+
+priv fn props(c: std.json.Cursor) -> Props fails { std.json.Bad } { Props { src: std.text.from_utf8_lossy(c.raw()?), seen: [] } }
+
+/// A word that is none of the component's makes the fixture fail.
+priv struct Strange { word: str }
+
+priv fn empty_of(mut p: Props) -> seroni.kit.Empty fails { std.json.Bad } {
+    seroni.kit.Empty { message: p.str("message")?, icon: p.str("icon", "inbox")?, clear_href: p.str("clearHref")?, status: p.on("status")? }
+}
+priv fn choices_of(mut p: Props) -> Vec<seroni.kit.Choice> fails { std.json.Bad } {
+    let out: Vec<seroni.kit.Choice> = []
+    for o in p.list("options")? {
+        let one = o.clone()
+        out.push(seroni.kit.Choice { value: one.str("value")?, label: one.str("label")? })
+    }
+    out
+}
+priv fn column_of(mut p: Props) -> seroni.kit.Column fails { std.json.Bad, Strange } {
+    let sorted: seroni.kit.Sorted = match p.str("direction")? { "" => .No, "asc" => .Up, "desc" => .Down, _ => fail Strange { word: "direction" } }
+    seroni.kit.Column { label: p.str("label")?, href: p.str("href")?, sorted, class: p.str("class")?, link_attrs: p.attrs("linkAttrs")? }
+}
+
+priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { std.json.Bad, Strange, seroni.Error } {
+    let h = seroni.kit.Html.new()
+    let inner = seroni.kit.Html.new()
+    inner.raw(slots.str("default")?)
+    match name {
+        "button" => {
+            let look: seroni.kit.ButtonLook = match p.str("variant")? { "" => .Primary, "secondary" => .Secondary, "outline" => .Outline, "ghost" => .Ghost, "destructive" => .Destructive, "text" => .Text, "destructive-outline" => .DestructiveOutline, "success-outline" => .SuccessOutline, x => fail Strange { word: x.clone() } }
+            let size: seroni.kit.ButtonSize = match p.str("size")? { "" => .Md, "sm" => .Sm, "lg" => .Lg, "icon" => .Icon, x => fail Strange { word: x.clone() } }
+            h.button(seroni.kit.Button { look, size, href: p.str("href")?, disabled: p.on("disabled")?, icon: p.str("icon")?, class: p.str("class")?, attrs: p.attrs()? }, inner)
+        }
+        "icon-button" => h.icon_button(p.str("icon")?, p.str("label")?)
+        "badge" => {
+            let look: seroni.kit.BadgeLook = match p.str("variant")? { "" => .Primary, "secondary" => .Secondary, "outline" => .Outline, "success" => .Success, "success-solid" => .SuccessSolid, x => fail Strange { word: x.clone() } }
+            h.badge(seroni.kit.Badge { look, class: p.str("class")? }, inner)
+        }
+        "tag" => {
+            let s: seroni.kit.Severity = match p.str("severity")? { "secondary" => .Secondary, "success" => .Success, "danger" => .Danger, x => fail Strange { word: x.clone() } }
+            h.severity(s, p.str("label")?)
+        }
+        "alert" => {
+            let look: seroni.kit.AlertLook = match p.str("variant")? { "" => .Neutral, "destructive" => .Destructive, "warn" => .Warn, x => fail Strange { word: x.clone() } }
+            let role: seroni.kit.AlertRole = match p.str("role")? { "" => .None, "alert" => .Alert, x => fail Strange { word: x.clone() } }
+            h.alert_with(seroni.kit.Alert { look, role, icon: p.str("icon")?, title: p.str("title")?, description: p.str("description")? }, inner)
+        }
+        "spinner" => h.spinner(p.str("size", if p.on("decorative")? { "" } else { "size-6" })?, p.str("label", if p.on("decorative")? { "" } else { "Loading" })?)
+        "skeleton" => h.skeleton(p.str("class")?)
+        "breadcrumb" => {
+            let items: Vec<seroni.kit.Crumb> = []
+            for c in p.list("items")? {
+                let one = c.clone()
+                items.push(seroni.kit.Crumb { label: one.str("label")?, href: one.str("href")? })
+            }
+            h.breadcrumb(items)
+        }
+        "empty-state" => h.empty(empty_of(mut p)?)
+        "page-header" => {
+            let actions = seroni.kit.Html.new()
+            actions.raw(slots.str("actions")?)
+            h.page_header_with(p.str("title")?, p.str("subtitle")?, actions)
+        }
+        "separator" => h.separator(p.str("orientation")? == "vertical", p.str("class")?)
+        "card" => {
+            let footer = seroni.kit.Html.new()
+            footer.raw(slots.str("footer")?)
+            h.card(seroni.kit.Card { title: p.str("title")?, description: p.str("description")?, level: p.count("headingLevel", 3)?, class: p.str("class")? }, inner, footer)
+        }
+        "form-section" => {
+            let actions = seroni.kit.Html.new()
+            actions.raw(slots.str("actions")?)
+            h.section(seroni.kit.Section { title: p.str("title")?, description: p.str("description")?, danger: p.on("danger")?, card: p.on("card")? }, inner, actions)
+        }
+        "detail-field" => if slots.str("default")?.is_empty() { h.detail(p.str("label")?, p.str("value")?, p.on("span")?) } else { h.detail_with(p.str("label")?, inner, p.on("span")?) }
+        "code-block" => h.code_block(p.str("label")?, inner, p.str("id")?, p.str("class")?)
+        "local-time" => h.local_time_of(p.str("at")?, p.on("dateOnly")?)
+        "stepper" => {
+            let steps: Vec<seroni.kit.Step> = []
+            for s in p.list("steps")? {
+                let one = s.clone()
+                steps.push(seroni.kit.Step { value: one.str("value")?, title: one.str("title")?, description: one.str("description")?, href: one.str("href")? })
+            }
+            h.stepper(seroni.kit.Stepper { label: p.str("label")?, steps, current: p.str("current")?, complete: p.on("complete")?, vertical: p.str("orientation")? == "vertical", class: p.str("class")? })
+        }
+        "input" => h.input(seroni.kit.Input { id: p.str("id")?, name: p.str("name")?, kind: p.str("type", "text")?, value: p.str("value")?, placeholder: p.str("placeholder")?, required: p.on("required")?, disabled: p.on("disabled")?, invalid: p.on("invalid")?, described_by: p.str("describedBy")?, attrs: p.attrs()? })
+        "textarea" => h.textarea(seroni.kit.Textarea { id: p.str("id")?, name: p.str("name")?, value: p.str("value")?, placeholder: p.str("placeholder")?, rows: p.count("rows")?, disabled: p.on("disabled")?, invalid: p.on("invalid")?, described_by: p.str("describedBy")?, attrs: p.attrs()? })
+        "select" => h.select(seroni.kit.Select { id: p.str("id")?, name: p.str("name")?, choices: choices_of(mut p)?, selected: p.str("selected")?, disabled: p.on("disabled")?, attrs: p.attrs()? })
+        "checkbox" => h.checkbox(seroni.kit.Checkbox { id: p.str("id")?, name: p.str("name")?, checked: p.on("checked")?, disabled: p.on("disabled")?, label: p.str("label")? })
+        "switch" => h.switch(seroni.kit.Checkbox { id: p.str("id")?, name: p.str("name")?, value: p.str("value")?, checked: p.on("checked")?, disabled: p.on("disabled")?, label: p.str("label")?, class: p.str("class")?, attrs: p.attrs()? })
+        "label" => h.label(p.str("for")?, inner)
+        "field" => {
+            let layout: seroni.kit.FieldLayout = match p.str("orientation")? { "" => .Vertical, "horizontal" => .Horizontal, "responsive" => .Responsive, x => fail Strange { word: x.clone() } }
+            h.field(seroni.kit.Field { label: p.str("label")?, target: p.str("for")?, layout, description: p.str("description")?, error: p.str("error")?, required: p.on("required")? }, inner)
+        }
+        "field-group" => h.field_group(inner, p.str("class")?)
+        "filter-select" => h.filter(seroni.kit.Filter { name: p.str("name")?, label: p.str("label")?, placeholder: p.str("placeholder")?, choices: choices_of(mut p)?, selected: p.str("selected")?, auto_submit: p.on("autoSubmit")? })
+        "form-field" => h.form_field(seroni.kit.FormField { label: p.str("label")?, target: p.str("for")?, required: p.on("required")?, span: p.on("span")?, help: p.str("help")?, error: p.str("error")? }, inner)
+        "search-input" => h.search(p.str("placeholder")?, p.str("value")?, "q", "w-80 max-w-full", p.attrs()?)
+        "table" => h.table(seroni.kit.Table { caption: p.str("caption")?, dense: p.on("dense")? }, inner)
+        "table-head" => h.heading(slots.str("default")?)
+        "table-row" => h.row(seroni.kit.Row { still: p.on("static")?, clickable: p.on("clickable")?, attrs: p.attrs()? }, inner)
+        "table-cell" => h.cell(inner, p.str("class")?, p.count("colspan")?)
+        "sortable-header" => h.sort_heading(column_of(mut p)?)
+        "empty-row" => {
+            p.seen.push("empty")
+            h.empty_row(p.count("colspan")?, empty_of(mut props(std.json.Cursor.new(p.src).field("empty")?)?)?)
+        }
+        "data-table" => {
+            let columns: Vec<seroni.kit.Column> = []
+            for c in p.list("columns")? { columns.push(column_of(mut c.clone())?) }
+            p.seen.push("empty")
+            let empty: Option<seroni.kit.Empty> = if std.json.Cursor.new(p.src).get_field("empty")? is .Some(e) { .Some(empty_of(mut props(e)?)?) } else { .None }
+            h.data_table(seroni.kit.DataTable { id: p.str("id")?, rows_id: p.str("bodyId")?, columns, empty }, inner)
+        }
+        "cursor-pager" => h.pager(seroni.kit.Pager { id: p.str("id")?, summary: p.str("summary")?, newest_href: p.str("newestHref")?, older_href: p.str("olderHref")? })
+        _ => return .None
+    }
+    if p.unknown()? is .Some(x) { fail Strange { word: x } }
+    if slots.unknown()? is .Some(x) { fail Strange { word: x } }
+    .Some(h.finish()?.into_str())
+}
+
+test "the shared fixtures" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        let missing: Vec<str> = []
+        let count: u64 = 0
+        for d in std.sys.Fs.list("../ui-kit/fixtures")? {
+            if d.name.contains(".") { continue }
+            for e in std.sys.Fs.list("../ui-kit/fixtures/${d.name}")? {
+                let .Ok(name) = (try e.name.strip_suffix(".json")) else { continue }
+                let at = "../ui-kit/fixtures/${d.name}/$name"
+                let src = std.sys.Fs.read_text("$at.json")?
+                let c = std.json.Cursor.new(src)
+                let slots = c.get_field("slots")? ?? std.json.Cursor.new("{}")
+                let drawn: Option<Option<str>> = try draw(d.name, mut props(c.field("props")?)?, mut props(slots)?)
+                match drawn {
+                    .None => wrong.push("${d.name}/$name does not draw")
+                    .Some(.None) => { if !missing.contains(d.name) { missing.push(d.name.clone()) } }
+                    .Some(.Some(html)) => {
+                        count += 1
+                        let (got, want) = (normal(html), normal(std.sys.Fs.read_text("$at.html")?))
+                        if got == want { continue }
+                        let i: u64 = 0
+                        while i < got.len() && i < want.len() && got[i] == want[i] { i += 1 }
+                        wrong.push("${d.name}/$name: got ${if i < got.len() { got[i].clone() } else { "the end" }}, not ${if i < want.len() { want[i].clone() } else { "the end" }}")
+                    }
+                }
+            }
+        }
+        let late: Vec<str> = [m.clone() for m in NOT_YET]
+        for m in missing { if !late.contains(m) { wrong.push("$m is not in NOT_YET") } }
+        for m in NOT_YET { if !missing.contains(m) { wrong.push("$m is in NOT_YET, but is there") } }
+        assert std.text.join(wrong, "\n") == ""
+        assert count >= 100
+    }
+}
+
+/// The tags and the texts, one by one. Both sides are written by programs, so a parser that knows the closing tags is
+/// enough: attributes sorted, white space collapsed, entities read.
+priv fn normal(src: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < src.len() {
+        if src.byte(i) != '<' {
+            let from = i
+            while i < src.len() && src.byte(i) != '<' { i += 1 }
+            let t = collapsed(plain(src[from..i].clone()))
+            if !t.is_empty() { out.push(t) }
+            continue
+        }
+        if src[i..].starts_with("<!--") {
+            let close = src.find_from("-->", i) catch { _ => src.len() - 3 }
+            i = close + 3
+            continue
+        }
+        let from = i + 1
+        while i < src.len() && !space(src.byte(i)) && src.byte(i) != '>' && !(src.byte(i) == '/' && i > from) { i += 1 }
+        let tag = std.text.ascii_lower_str(src[from..i].clone())
+        let all: Vec<str> = []
+        while i < src.len() && src.byte(i) != '>' {
+            if space(src.byte(i)) || src.byte(i) == '/' { i += 1; continue }
+            let a = i
+            while i < src.len() && !space(src.byte(i)) && src.byte(i) != '=' && src.byte(i) != '>' && src.byte(i) != '/' { i += 1 }
+            let name = std.text.ascii_lower_str(src[a..i].clone())
+            let value = ""
+            if i < src.len() && src.byte(i) == '=' {
+                i += 1
+                let q = src.byte(i)
+                if q == '"' || q == '\'' {
+                    let b = i + 1
+                    i = b
+                    while src.byte(i) != q { i += 1 }
+                    value = collapsed(plain(src[b..i].clone()))
+                    i += 1
+                } else {
+                    let b = i
+                    while !space(src.byte(i)) && src.byte(i) != '>' { i += 1 }
+                    value = plain(src[b..i].clone())
+                }
+            }
+            if name == "style" && value.ends_with(";") { value = value[..value.len() - 1].trim() }
+            all.push("$name=\"$value\"")
+        }
+        i += 1
+        std.slice.sort(mut all)
+        out.push("<$tag ${std.text.join(all, " ")}>")
+        // The one element that the fixtures close in its own tag.
+        if tag == "use" { out.push("</use >") }
+        if out.len() >= 2 && tag == "/use" && out[out.len() - 2] == "</use >" { let _ = try out.pop() }
+    }
+    out
+}
+priv fn space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' }
+priv fn plain(s: str) -> str {
+    let out = s.clone()
+    for (from, to) in [("&#34;", "\""), ("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&times;", "×"), ("&amp;", "&")] { out = std.text.replace(out, from, to) }
+    out
+}
+priv fn collapsed(s: str) -> str {
+    let out = ""
+    for w in std.text.replace(std.text.replace(std.text.replace(s, "\n", " "), "\t", " "), "\r", " ").split(" ") {
+        if w.is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(w)
+    }
+    out
+}
+
+test "what a page refuses" {
+    let bad: Vec<str> = []
+    for name in ["onclick", "ONCLICK", "a b", "1a", "", "a\"b"] {
+        let h = seroni.kit.Html.new()
+        let outer = seroni.kit.Html.new()
+        h.button(seroni.kit.Button { attrs: [(name.clone(), "x")] }, seroni.kit.text("Go"))
+        // A piece inside another takes its note along.
+        outer.card(seroni.kit.Card {}, h, seroni.kit.nothing())
+        if (try outer.finish()) is .Ok(_) { bad.push(name.clone()) }
+    }
+    assert bad == []
+    let h = seroni.kit.Html.new()
+    h.code_block("a", seroni.kit.nothing(), "1' x")
+    assert (try h.finish()) is .Err(_)
+}
+
+test "addresses and texts" {
+    let taken: Vec<str> = []
+    for a in ["javascript:alert(1)", " java\nscript:alert(1)", "JAVASCRIPT:x", "data:text/html,x", "vbscript:x", "é:x"] {
+        let h = seroni.kit.Html.new()
+        h.button(seroni.kit.Button { href: a.clone() }, seroni.kit.text("<b>"))
+        let got = h.finish()?.into_str()
+        if !got.contains("href=\"about:invalid#blocked\"") || got.contains("<b>") { taken.push(a.clone()) }
+        let x = seroni.kit.Html.new()
+        x.attrs([("formaction", a.clone())])
+        if !x.finish()?.into_str().contains("blocked") { taken.push(a.clone()) }
+    }
+    assert taken == []
+    for a in ["/a:b", "?q=a:b", "#a", "a", "HTTPS://x.example", "mailto:a@example.com", "tel:+27"] {
+        let h = seroni.kit.Html.new()
+        h.link("href", a)
+        assert h.finish()?.into_str() == " href=\"$a\""
+    }
+}
+
+priv layer Nothing: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [] }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { fail seroni.http.Refused.new(404, "NOT_FOUND", call.route) }
+}
+priv fn ask(path: str, more: str = "") -> seroni.http.Answer needs { std.sys.Clock, std.sys.Random } fails { http.RouteConflict } {
+    let wire = ""
+    provide { seroni.Ids.Live, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet } {
+        provide { Nothing } { provide { seroni.kit.WithKit } { wire = seroni.http.send("GET $path HTTP/1.1\r\nHost: a\r\n$more\r\n")? } }
+    }
+    seroni.http.read_answer(wire)
+}
+
+test "the style sheet and the icons" {
+    provide { std.sys.Host } {
+        let css = std.sys.Fs.read_text("../go/ui/assets/files/kit.css")?
+        let icons = std.sys.Fs.read_text("../go/ui/assets/files/lucide-sprite.svg")?
+        assert seroni.kit.STYLE == "/fw-ui/kit.css?v=${std.enc.hex_32(std.crypto.sha256(css))[..12]}"
+        let a = ask(seroni.kit.STYLE)?
+        assert a.status == 200 && a.body == css && a.header("content-type") == "text/css; charset=utf-8"
+        assert a.header("cache-control") == "public, max-age=31536000, immutable"
+        let tag = a.header("etag")
+        assert tag == "\"${std.enc.hex_32(std.crypto.sha256(css))[..32]}\""
+        assert ask("/fw-ui/kit.css", "If-None-Match: \"x\", W/$tag\r\n")?.status == 304
+        assert ask("/fw-ui/kit.css", "If-None-Match: \"x\"\r\n")?.header("cache-control") == "public, max-age=3600, must-revalidate"
+        let b = ask("/icons/lucide-sprite.svg")?
+        assert b.status == 200 && b.body == icons && b.header("content-type") == "image/svg+xml"
+        assert ask("/fw-ui/other.css")?.status == 404
+        // A component names no icon that is not there.
+        let gone: Vec<str> = []
+        for f in ["show", "form", "table"] {
+            let src = std.sys.Fs.read_text("kit/$f.blood")?
+            let parts = src.split("h.icon(\"")
+            for i in 1..parts.len() {
+                let name = parts[i].split("\"")[0].clone()
+                if !icons.contains("id=\"i-$name\"") { gone.push(name) }
+            }
+        }
+        assert gone == []
+    }
+}

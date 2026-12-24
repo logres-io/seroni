@@ -1,0 +1,192 @@
+/// Tables and what is around them.
+namespace seroni.kit
+
+pub struct Table {
+    /// Of the element that scrolls: what a patch replaces.
+    pub id: str = "",
+    pub caption: str = "",
+    pub dense: bool = false,
+    pub class: str = "",
+    pub attrs: Vec<(str, str)> = [],
+}
+
+/// A table around its `head`, `rows` and `foot`.
+pub fn Html.table(mut h: Html, p: Table, move content: Html) {
+    h.tag("div")
+    h.some("id", p.id)
+    h.raw(" class=\"w-full overflow-x-auto\"><table")
+    h.attr("class", classes("w-full caption-bottom border-collapse text-sm", if p.dense { "[&_td]:py-[0.4rem] [&_td]:px-3 [&_th]:px-3" } else { "" }, p.class))
+    h.attrs(p.attrs)
+    h.body()
+    if !p.caption.is_empty() {
+        h.raw("<caption class=\"mt-4 text-sm text-muted-foreground\">")
+        h.text(p.caption)
+        h.raw("</caption>")
+    }
+    h.add(content)
+    h.raw("</table></div>")
+}
+
+/// `list` is the look of a list page.
+pub fn Html.head(mut h: Html, move row: Html, list: bool = false) {
+    h.raw(if list { "<thead class=\"[&amp;_tr]:border-b bg-subtle [&amp;_th]:h-9 [&amp;_th]:text-[12px] [&amp;_th]:font-semibold [&amp;_th]:text-muted-foreground\">" } else { "<thead class=\"[&amp;_tr]:border-b\">" })
+    h.add(row)
+    h.raw("</thead>")
+}
+
+pub fn Html.rows(mut h: Html, move rows: Html, id: str = "", striped: bool = false, attrs: Vec<(str, str)> = []) {
+    h.tag("tbody")
+    h.some("id", id)
+    h.attr("class", classes("[&_tr:last-child]:border-0", if striped { "[&_tr:nth-child(even)]:bg-subtle" } else { "" }))
+    h.attrs(attrs)
+    h.body()
+    h.add(rows)
+    h.raw("</tbody>")
+}
+
+pub fn Html.foot(mut h: Html, move rows: Html) {
+    h.raw("<tfoot class=\"border-t border-border bg-foreground/5 font-medium [&amp;&gt;tr]:last:border-b-0\">")
+    h.add(rows)
+    h.raw("</tfoot>")
+}
+
+pub struct Row {
+    pub id: str = "",
+    /// For a heading: it does not light up.
+    pub still: bool = false,
+    /// It reacts to a click. A cell must still hold a real link, for who has no mouse.
+    pub clickable: bool = false,
+    pub class: str = "",
+    pub attrs: Vec<(str, str)> = [],
+}
+
+pub fn Html.row(mut h: Html, p: Row, move cells: Html) {
+    h.tag("tr")
+    h.some("id", p.id)
+    h.attr("class", classes("border-b border-border transition-colors hover:bg-foreground/5", if p.still { "hover:bg-transparent" } else { "" }, if p.clickable { "cursor-pointer" } else { "" }, p.class))
+    h.attrs(p.attrs)
+    h.body()
+    h.add(cells)
+    h.raw("</tr>")
+}
+
+priv const HEADING: str = "h-10 px-3 text-left align-middle font-medium whitespace-nowrap text-muted-foreground"
+
+pub fn Html.heading(mut h: Html, label: str, class: str = "", attrs: Vec<(str, str)> = []) {
+    h.tag("th")
+    h.attr("class", classes(HEADING, class))
+    h.attr("scope", "col")
+    h.attrs(attrs)
+    h.body()
+    h.text(label)
+    h.raw("</th>")
+}
+
+pub fn Html.cell(mut h: Html, move content: Html, class: str = "", colspan: u64 = 0, attrs: Vec<(str, str)> = []) {
+    h.tag("td")
+    h.attr("class", classes("p-3 align-middle whitespace-nowrap", class))
+    if colspan > 0 { h.attr("colspan", "$colspan") }
+    h.attrs(attrs)
+    h.body()
+    h.add(content)
+    h.raw("</td>")
+}
+
+@derive(Copy, Eq, Show)
+pub enum Sorted { No, Up, Down }
+
+pub struct Column {
+    pub label: str,
+    /// Makes the heading a link that sorts by this column.
+    pub href: str = "",
+    pub sorted: Sorted = .No,
+    pub class: str = "",
+    pub link_attrs: Vec<(str, str)> = [],
+}
+
+pub fn Html.sort_heading(mut h: Html, p: Column) {
+    h.tag("th")
+    h.attr("class", classes(HEADING, p.class))
+    h.attr("scope", "col")
+    h.some("aria-sort", match p.sorted { .No => "", .Up => "ascending", .Down => "descending" })
+    h.raw("><a")
+    h.link("href", p.href)
+    h.attr("class", "inline-flex items-center gap-1 text-inherit no-underline hover:text-foreground")
+    h.attrs(p.link_attrs)
+    h.body()
+    h.text(p.label)
+    match p.sorted {
+        .No => h.icon("arrow-up-down", "size-[0.85rem] opacity-40")
+        .Up => h.icon("arrow-up", "size-[0.85rem]")
+        .Down => h.icon("arrow-down", "size-[0.85rem]")
+    }
+    h.raw("</a></th>")
+}
+
+/// The one row of a table without rows.
+pub fn Html.empty_row(mut h: Html, colspan: u64, p: Empty) {
+    h.raw("<tr><td colspan=\"$colspan\">")
+    h.empty(p)
+    h.raw("</td></tr>")
+}
+
+pub struct DataTable {
+    pub id: str = "",
+    /// Of the rows, for a patch of only them.
+    pub rows_id: str = "",
+    pub columns: Vec<Column>,
+    /// Shows in place of the rows.
+    pub empty: Option<Empty> = .None,
+}
+
+/// Columns that do not sort.
+pub fn columns(labels: [str]) -> Vec<Column> { [Column { label: l.clone() } for l in labels] }
+
+/// The table of a list page.
+pub fn Html.data_table(mut h: Html, p: DataTable, move rows: Html) {
+    let names = Html.new()
+    for c in p.columns { if c.href.is_empty() { names.heading(c.label, c.class) } else { names.sort_heading(c) } }
+    let top = Html.new()
+    top.row(Row { still: true }, names)
+    let all = Html.new()
+    all.head(top, true)
+    if p.empty is .Some(e) {
+        let none = Html.new()
+        none.empty_row(p.columns.len(), e)
+        all.rows(none, p.rows_id, true)
+    } else { all.rows(rows, p.rows_id, true) }
+    h.table(Table { id: p.id.clone(), dense: true }, all)
+}
+
+/// The links under a list that is read page by page with a cursor. Without an address a link is off.
+pub struct Pager {
+    pub id: str = "",
+    pub summary: str = "",
+    pub newest_href: str = "",
+    pub older_href: str = "",
+    pub link_attrs: Vec<(str, str)> = [],
+}
+
+pub fn Html.pager(mut h: Html, p: Pager) {
+    h.tag("div")
+    h.some("id", p.id)
+    h.raw(" class=\"fc-table-footer\"><span>")
+    h.text(p.summary)
+    h.raw("</span><nav class=\"flex items-center gap-2\" aria-label=\"Pagination\">")
+    h.page_link(p.newest_href, "chevrons-left", "Newest", p.link_attrs)
+    h.page_link(p.older_href, "chevron-right", "Older", p.link_attrs)
+    h.raw("</nav></div>")
+}
+priv fn Html.page_link(mut h: Html, href: str, icon: str, label: str, attrs: Vec<(str, str)>) {
+    let tag = if href.is_empty() { "span" } else { "a" }
+    h.tag(tag)
+    h.attr("class", "fc-btn fc-btn-outline fc-btn-sm")
+    if href.is_empty() { h.attr("aria-disabled", "true") } else {
+        h.link("href", href)
+        h.attrs(attrs)
+    }
+    h.body()
+    h.icon(icon)
+    h.text(label)
+    h.end(tag)
+}

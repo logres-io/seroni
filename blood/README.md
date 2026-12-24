@@ -28,6 +28,7 @@ writes, because the port is not released.
 | `logres-secrets` (`seroni.logres.secrets`) | the same from the platform's encrypted configuration |
 | `aws` (`seroni.aws`) | the keys for AWS: from the environment, or the role of an ECS task |
 | `pages` (`seroni.pages`) | pages that the service renders, and `<fc-push>`, which updates an open one |
+| `kit` (`seroni.kit`) | the components of `ui-kit/`, their style sheet and their icons |
 | `metrics` (`seroni.metrics`) | counters, gauges and timers, in the text that Prometheus reads |
 | `mail` (`seroni.mail`) | messages, and what is checked before one is sent |
 | `mail-senders` (`seroni.mail.senders`) | the platform, SMTP or printing as the way out, and the `mail.*` settings |
@@ -260,6 +261,36 @@ page's policy. Without a gateway `listener` is empty and the page does not updat
 origin to the platform's allowed origins. `WithPages(site)` serves the scripts. The policy allows no `<style>`, so name your
 own style sheets in `Site.styles`. The page of an order in the example is `/orders/{id}/page`.
 
+### Components
+
+`seroni.kit` has the components of the other languages, with the same markup: they are tested against `ui-kit/fixtures`.
+Give the site their style sheet, `Site { styles: [seroni.kit.STYLE], class: seroni.kit.MAIN }`, and add `WithKit`, which
+serves it and the icons. A page is then written into a `seroni.kit.Html`:
+
+```blood
+let rows = seroni.kit.Html.new()
+for o in orders {
+    let cells = seroni.kit.Html.new()
+    cells.cell(seroni.kit.text(o.customer))
+    rows.row(seroni.kit.Row {}, cells)
+}
+let h = seroni.kit.Html.new()
+h.page_header("Orders")
+h.data_table(seroni.kit.DataTable { columns: seroni.kit.columns(["Customer"]) }, rows)
+site.answer(call, "Orders", h.finish()?)
+```
+
+- A component is a function of `Html` with its props and, where something goes inside it, another `Html`.
+- `text` and all props are escaped. `raw` is not: only for markup of your own.
+- An address like `javascript:..` becomes `about:invalid#blocked`. An attribute like `onclick`, or an id that is none, makes
+  `finish` fail, so no half page is sent.
+- A `data-on:..` attribute is code. Put a value that somebody typed in a `data-..` attribute, and read it with `el.dataset`.
+- Icons are Lucide's, by name, and only those in `go/ui/assets/files/lucide-sprite.svg`.
+- Classes work only when they are in `kit.css`, which has what the components and the pages of the other languages use. Put
+  others in a style sheet of your own.
+
+There are 36 of the 102 kinds of fixture: buttons, forms, tables, notices, cards, steps and what a list or a detail page
+needs. `NOT_YET` in `kit/kit_tests.blood` lists the others, among them the app shell, dialogs, drawers and tabs.
 
 ## Dispatch jobs
 
@@ -306,8 +337,8 @@ diagram, read their payloads, retry, cancel, wake, and answer a wait whose `Flow
 example has `support`. A platform operator sees every client. Each act writes an audit row except a wake, and so does
 reading a payload: when that row cannot be written, the payload is not shown.
 
-`WithAdminPages` adds pages for the same, `/admin/workflows`, with the same permissions. They are plain HTML for your
-`Site.styles`, their forms need no script, and an open run follows its pushes when a topic rule lets the reader listen to it.
+`WithAdminPages` adds pages for the same, `/admin/workflows`, with the same permissions. They need the kit, `WithKit` and
+its style sheet. Their forms need no script, and an open run follows its pushes when a topic rule lets the reader listen to it.
 
 To show people how far a run is, give the `Flow` its `stages`, find the run with `latest_run` (by an attribute, on the page's
 own connection) and put `progress_html(run, title)` into your page; let the page listen to `run.topic` too. Your route decides
@@ -484,7 +515,8 @@ A test provides `seroni.trace.Spans.None`.
   `std.tasks.scope_cancelled()`.
 - **Old partitions of the workflows are not dropped.** `prepare` and the repair make those of this week and the next four.
   Detach and drop old ones yourself, once no run in them is active.
-- **The pages for workflows** show the diagram as its Mermaid text, and have only English.
+- **The pages for workflows** have no drawer and no app shell around them, show the diagram as its
+  Mermaid text, and have only English.
   Pages can listen to `seroni.workflow.topic_pattern`, which gets a push at every change.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
 - **A push holds 16384 bytes of data at most.** `push.max-data-bytes` is ignored, with a warning.
@@ -497,7 +529,7 @@ A test provides `seroni.trace.Spans.None`.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- **Of pages, these are not built:** the kit's components and its style sheet, translations, streams that the service holds
+- **Of pages, these are not built:** 66 of the kit's 102 components, the themes and the dark look, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores, these are not built:** several named stores, and a health check of the clean-up. The routes behind the
   links of a store in memory or in a folder hold the whole body, so a value or a part has 64 MiB at most there unless the store

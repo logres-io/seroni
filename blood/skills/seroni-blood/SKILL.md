@@ -118,7 +118,10 @@ Use one for work that waits for people, for other services or for days. For one 
   `seroni.secrets.need(cx.client, at)` at the moment of use. Take the client from the context. Do not keep, log or show the value.
 - Something of AWS is signed with `aws.sign_v4` of blood-aws and the keys of `seroni.aws.Credentials`. Give it a query that is not
   encoded yet. The dependency is pinned to a commit: read what changed before you move it.
-- A page of your own is `site.answer(call, title, content)` with `content` from `http.HtmlBuf`: `elem` and `text` escape,
+- Make pages with `seroni.kit.Html` and its components (`page_header`, `data_table`, `field`, `button`, ..): see `kit/*.blood` for the
+  props, and `logres-workflows/admin_pages.blood` for whole pages. `finish()?` fails when something refused was put in. Add `WithKit`,
+  and `seroni.kit.STYLE` to `Site.styles`. Use only classes that are in `kit.css`, and icons that are in the sprite.
+- A page of your own is `site.answer(call, title, content)`; without the kit `content` is from `http.HtmlBuf`: `elem` and `text` escape,
   so never put a value in `raw`. To keep it up to date add `b.safe(site.listener(id, path, topics, ticket_path)?)`; the
   topics need a rule, or the ticket is refused and the page only asks every 15 seconds.
 - To act on a bounce, read `delivery.mail_outcome()` on the endpoint `mail-outcomes`, in a `run_once`. An outcome is `Done`

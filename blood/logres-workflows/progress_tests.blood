@@ -20,6 +20,6 @@ test "the milestones before the current one are done, and all of them at the end
 }
 
 test "a label is text, and a failure is said" {
-    let html = progress_html(run_at("FAILED", .Some("b")), "Payment").into_str()
-    assert html.contains("Checked &lt;b&gt; (failed)") && html.contains("role=\"alert\"") && html.contains("data-state=\"failed\"")
+    let html = progress_html(run_at("FAILED", .Some("b")), "Payment")?.into_str()
+    assert html.contains("Checked &lt;b&gt;<span class=\"fc-sr-only\"> (failed)</span>") && html.contains("role=\"alert\"") && html.contains("data-state=\"failed\"")
 }

@@ -5,9 +5,9 @@ name: blood
 on:
   push:
     branches: [main, "experiment/blood"]
-    paths: ["blood/**", "conformance/**", ".github/workflows/blood.yml"]
+    paths: ["blood/**", "conformance/**", "ui-kit/fixtures/**", "go/ui/assets/files/**", ".github/workflows/blood.yml"]
   pull_request:
-    paths: ["blood/**", "conformance/**", ".github/workflows/blood.yml"]
+    paths: ["blood/**", "conformance/**", "ui-kit/fixtures/**", "go/ui/assets/files/**", ".github/workflows/blood.yml"]
 
 permissions:
   contents: read
