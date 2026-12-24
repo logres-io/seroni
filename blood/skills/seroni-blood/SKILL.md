@@ -77,7 +77,7 @@ Use one for work that waits for people, for other services or for days. For one 
 - Use `s.now`, not the clock. Keep personal data out of attributes, error codes and messages: people see them.
 - A system without an account answers a wait by `Webhooks.url(..)` (`courierLink` in `api.blood`). Never log the address, and never
   use it for a person's approval.
-- Operators use `WithAdmin` (`/api/admin/workflows`). `operators_signal: true` on a `Flow` lets them answer its waits by hand; leave it
+- Operators use `WithAdmin` (`/api/admin/workflows`) and `WithAdminPages` (`/admin/workflows`). `operators_signal: true` on a `Flow` lets them answer its waits by hand; leave it
   off where a person's approval counts.
 - `fail seroni.workflow.failed(..)` tries again, `fatal(..)` does not.
 - A run in flight continues with new code after a deploy. Keep the states it may be in, and what their data decodes into.

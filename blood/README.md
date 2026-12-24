@@ -288,6 +288,9 @@ diagram, read their payloads, retry, cancel, wake, and answer a wait whose `Flow
 example has `support`. A platform operator sees every client. Each act writes an audit row except a wake, and so does
 reading a payload: when that row cannot be written, the payload is not shown.
 
+`WithAdminPages` adds pages for the same, `/admin/workflows`, with the same permissions. They are plain HTML for your
+`Site.styles`, their forms need no script, and an open run follows its pushes when a topic rule lets the reader listen to it.
+
 ## Mail
 
 A plan may carry mails: `Plan.new(event).mail(seroni.mail.Message { kind: CONFIRMATION, to: [..], subject: .., text: .. })`.
@@ -439,7 +442,7 @@ A test provides `seroni.trace.Spans.None`.
   `std.tasks.scope_cancelled()`.
 - **Old partitions of the workflows are not dropped.** `prepare` and the repair make those of this week and the next four.
   Detach and drop old ones yourself, once no run in them is active.
-- **Of workflows, these are not built:** the admin pages, which the operators' API is there for, and the progress display.
+- **Of workflows, the progress display is not built.** The operators' pages show the diagram as its Mermaid text, and have only English.
   Pages can listen to `seroni.workflow.topic_pattern`, which gets a push at every change.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
 - **A push holds 16384 bytes of data at most.** `push.max-data-bytes` is ignored, with a warning.

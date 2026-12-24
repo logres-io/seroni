@@ -387,7 +387,7 @@ try:
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 2: parcel-sent, mail-outcomes" in said), (0, [], True))
     code, said = sync()
     check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "resources"]))
-    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
+    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
     check("so agents can get tokens", "so no agent gets a token" in said, False)
     check("and the address that agents get tokens for", synced[8][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
@@ -566,6 +566,27 @@ try:
     back = admin(f"/{run}/retry", operator("retry"), {"reason": "fixed"})[1]
     check("a retry", (back["state"], "errorCode" in back, "finishedAt" in back, [t["outcome"] for t in admin("/" + run)[1]["transitions"]][-1]), ("RUNNING", False, False, "OPERATOR_RETRY"))
     check("and it waits again", (wake(stuck)[0], runs(stuck, "state")), (200, "WAITING"))
+    # The same by the pages, whose forms work without a script.
+    def page(path="", bearer=operator("view"), **form):
+        r = raw("POST" if form else "GET", "/admin/workflows" + path, urlencode(form) if form else None, Authorization=bearer, Content_Type="application/x-www-form-urlencoded")
+        return r.status, r.headers["Location"], r.text
+    listed = page(f"?attr=order_id={stuck}")
+    check("the page lists runs", (listed[0], f'<a href="/admin/workflows/{run}">' in listed[2], f'value="order_id={stuck}"' in listed[2], page(bearer=other)[0]), (200, True, True, 403))
+    newest = page("?workflow=chase-parcel&limit=1")[2]
+    older = newest.split('rel="next"')[0].split('href="/admin/workflows')[-1].split('"')[0].replace("&amp;", "&")
+    check("and the older ones by a link with its filters", ("workflow=chase-parcel" in older, "limit=1" in older, runs(stuck, "r.id") in newest, runs(stuck, "r.id") in page(older)[2]), (True, True, False, True))
+    viewed = page("/" + run)[2]
+    check("a page shows what its reader may do", ("WAITING at await-parcel" in viewed, "OPERATOR_RETRY" in viewed, "<button>" in viewed, "<fc-push" in viewed), (True, True, False, True))
+    everything = operator("view", "inspect-payload", "retry", "cancel", "signal")
+    offered = page("/" + run, everything)[2]
+    check("and an operator's has the forms", [f'action="/admin/workflows/{run}/{a}"' in offered for a in ("retry", "wake", "cancel", "payload", "signal")], [False, True, True, True, True])
+    check("a form needs its permission too", page(f"/{run}/cancel", reason="x")[0], 403)
+    check("the payloads by a form are written down", ("{&quot;orderId&quot;" in page(f"/{run}/payload", everything, x="1")[2], len(audits("InspectWorkflowPayload"))), (True, 2))
+    bad = page(f"/{run}/signal", everything, token="parcel:" + stuck, payload="{no", reason="<b>why</b>")
+    check("a mistake is said on the page", (bad[0], "The answer must be valid JSON." in bad[2], runs(stuck, "state")), (400, True, "WAITING"))
+    check("a cancel by a form leads back to the run", page(f"/{run}/cancel", everything, reason="<script>x</script>")[:2], (303, "/admin/workflows/" + run))
+    check("what somebody typed is only text", ("&lt;script&gt;x" in page("/" + run)[2], "<script>x" in page("/" + run)[2]), (True, False))
+    check("another client's page is not there", page("/" + run, abroad)[0], 404)
     trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
     joined = raw("POST", "/orders", json.dumps({"customer": "Traced", "quantity": 1}), Authorization=other, Content_Type="application/json", traceparent=f"00-{trace}-{span}-01", tracestate="vendor=a")
     _, same, step, flags = joined.headers["traceparent"].split("-")

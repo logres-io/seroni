@@ -39,7 +39,9 @@ priv fn answer_signal(links: seroni.workflow.Webhooks, w: seroni.workflow.Workfl
 /// The body when it is JSON that PostgreSQL can keep; an empty one is `{}`.
 priv fn json_of(body: std.bytes.Bytes) -> Option<str> {
     if body.len() == 0 { return .Some("{}") }
-    let text = std.text.from_utf8_slice(body.view_of()) catch { _ => return .None }
+    json_text(std.text.from_utf8_slice(body.view_of()) catch { _ => return .None })
+}
+priv fn json_text(text: str) -> Option<str> {
     let _ = std.json.decode<std.json.Value>(text) catch { _ => return .None }
     // `jsonb` has no NUL.
     if text.replace("\\\\", "").contains("\\u0000") { return .None }
