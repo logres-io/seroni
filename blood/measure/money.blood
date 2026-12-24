@@ -1,0 +1,96 @@
+/// Currencies, money and exchange rates (measure contract, section 2).
+namespace seroni.measure
+
+/// An ISO 4217 currency.
+@derive(Eq)
+pub struct Currency { priv code: str, priv minor: i64 }
+
+/// `Currency.of("ZAR")`. A code that there is none of is `CURRENCY_UNKNOWN`.
+pub fn Currency.of(code: str) -> Currency fails { seroni.Error } {
+    match minor_units(code) { .Some(minor) => Currency { code: code.clone(), minor }, .None => fail wrong("CURRENCY_UNKNOWN", "There is no such currency.") }
+}
+pub fn Currency.code(c: Currency) -> str { c.code.clone() }
+/// How many digits after the point it has: 2 for ZAR, 0 for JPY.
+pub fn Currency.minor_units(c: Currency) -> i64 { c.minor }
+impl std.Show for Currency { fn show(x: Self, mut s: str) { s.push(x.code) } }
+
+/// An amount in a currency. Nothing rounds it unless you ask.
+@derive(Eq, std.Json, seroni.http.Described)
+@std.Json(deny_unknown_fields)
+pub struct Money { pub amount: Decimal, pub currency: Currency }
+
+/// `Money.of("12.50", "ZAR")`.
+pub fn Money.of(amount: str, currency: str) -> Money fails { seroni.Error } { Money { amount: Decimal.parse(amount)?, currency: Currency.of(currency)? } }
+pub fn Money.zero(currency: Currency) -> Money { Money { amount: Decimal.of(0, currency.minor), currency: currency.clone() } }
+impl std.Show for Money { fn show(x: Self, mut s: str) { s.push("${x.amount} ${x.currency}") } }
+
+priv fn Money.with(m: Money, move amount: Decimal) -> Money { Money { amount: move amount, currency: m.currency.clone() } }
+priv fn Money.like(a: Money, b: Money) fails { seroni.Error } { if a.currency != b.currency { fail wrong("CURRENCY_MISMATCH", "The amounts are in different currencies.") } }
+
+pub fn Money.plus(a: Money, b: Money) -> Money fails { seroni.Error } { a.like(b)?; a.with(a.amount.plus(b.amount)) }
+pub fn Money.minus(a: Money, b: Money) -> Money fails { seroni.Error } { a.like(b)?; a.with(a.amount.minus(b.amount)) }
+pub fn Money.negate(m: Money) -> Money { m.with(m.amount.negate()) }
+pub fn Money.abs(m: Money) -> Money { m.with(m.amount.abs()) }
+/// Not rounded.
+pub fn Money.times(m: Money, factor: Decimal) -> Money { m.with(m.amount.times(factor)) }
+pub fn Money.compare(a: Money, b: Money) -> std.Ordering fails { seroni.Error } { a.like(b)?; std.Ord.cmp(a.amount, b.amount) }
+pub fn Money.is_zero(m: Money) -> bool { m.amount.is_zero() }
+pub fn Money.sign(m: Money) -> i64 { m.amount.sign() }
+/// To the currency's own digits, as it can be paid.
+pub fn Money.round(m: Money, how: Rounding) -> Money { m.with(m.amount.round(m.currency.minor, how)) }
+pub fn Money.round_to(m: Money, scale: i64, how: Rounding) -> Money requires scale >= 0 && scale <= 1000 { m.with(m.amount.round(scale, how)) }
+
+/// Of at least one amount: the sum of none has no currency (`SUM_EMPTY`).
+pub fn Money.sum(all: [Money]) -> Money fails { seroni.Error } {
+    if all.is_empty() { fail wrong("SUM_EMPTY", "The sum of no amounts has no currency.") }
+    let total = all[0].clone()
+    for i in 1..all.len() { total = total.plus(all[i])? }
+    total
+}
+
+/// Splits it by the ratios, so that the parts add up to the amount, rounded to what can be paid. What is left over goes to the
+/// first parts, one of the smallest unit each. A part with the ratio 0 gets nothing.
+pub fn Money.allocate(m: Money, ratios: [Decimal], how: Rounding) -> Vec<Money> fails { seroni.Error } {
+    let total = Decimal.whole(0)
+    for r in ratios {
+        if r.sign() < 0 { fail wrong("ALLOCATION_INVALID", "A ratio is negative.") }
+        total = total.plus(r)
+    }
+    if total.is_zero() { fail wrong("ALLOCATION_INVALID", "An amount needs a ratio above zero to be split by.") }
+    let rounded = m.amount.round(m.currency.minor, how)
+    let coins = Decimal { unscaled: rounded.unscaled.abs(), scale: 0 }
+    let left = coins.clone()
+    let parts: Vec<Decimal> = []
+    for r in ratios {
+        let p = coins.times(r).divide(total, 0, .Floor)?
+        left = left.minus(p)
+        parts.push(move p)
+    }
+    let out: Vec<Money> = []
+    for i in 0..parts.len() {
+        let coin = parts[i].clone()
+        if left.sign() > 0 && ratios[i].sign() > 0 {
+            coin = coin.plus(Decimal.whole(1))
+            left = left.minus(Decimal.whole(1))
+        }
+        let amount = Decimal { unscaled: coin.unscaled.clone(), scale: m.currency.minor }
+        out.push(m.with(if rounded.sign() < 0 { amount.negate() } else { amount.clone() }))
+    }
+    out
+}
+
+/// So many of `to` for one of `from`, at a time. Where rates come from is the application's: keep the one you used with
+/// what it made.
+@derive(Eq, Show)
+pub struct ExchangeRate { pub from: Currency, pub to: Currency, priv rate: Decimal, pub as_of: std.time.Timestamp }
+
+pub fn ExchangeRate.new(from: Currency, to: Currency, rate: Decimal, as_of: std.time.Timestamp) -> ExchangeRate fails { seroni.Error } {
+    if rate.sign() <= 0 { fail wrong("RATE_INVALID", "An exchange rate is above zero.") }
+    ExchangeRate { from: from.clone(), to: to.clone(), rate: rate.clone(), as_of }
+}
+pub fn ExchangeRate.rate(r: ExchangeRate) -> Decimal { r.rate.clone() }
+/// Rounded to the digits of the new currency.
+pub fn ExchangeRate.convert(r: ExchangeRate, m: Money, how: Rounding) -> Money fails { seroni.Error } {
+    if m.currency != r.from { fail wrong("CURRENCY_MISMATCH", "The amount is not in the currency that the rate is from.") }
+    Money { amount: m.amount.times(r.rate).round(r.to.minor, how), currency: r.to.clone() }
+}

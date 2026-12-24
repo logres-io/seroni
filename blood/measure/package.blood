@@ -1,0 +1,11 @@
+/// Exact numbers for trade: decimals, money in a currency, quantities in units, packaging, and prices per unit.
+Package {
+    name: "seroni.measure"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
+    ]
+}

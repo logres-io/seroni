@@ -1,0 +1,55 @@
+/// The values as JSON and in the service's document (measure contract, section 5): amounts are texts, never numbers, and a
+/// wrong one is refused with the contract's code.
+namespace seroni.measure
+
+priv const DECIMAL: str = "decimal"
+priv fn text_at(bytes: [u8], mut at: u64) -> str fails { std.json.Bad } { std.Json.from_json(bytes, mut at)? }
+priv fn refused(at: u64, e: seroni.Error) -> std.json.Bad { seroni.http.bad_value(at, e.code, e.message) }
+
+impl std.Json for Decimal {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.text(), mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        let text = text_at(bytes, mut at)?
+        Decimal.parse(text) catch { e => fail refused(at, e) }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Self fails { std.json.Bad } { Decimal.from_json(bytes, mut at)? }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a decimal number", found: .Missing } }
+}
+impl seroni.http.Described for Decimal { fn describe(_probe: Option<Self>, mut _out: seroni.http.Shapes) -> seroni.http.Schema { seroni.http.text_schema(DECIMAL) } }
+
+impl std.Json for Currency {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.code(), mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        let text = text_at(bytes, mut at)?
+        Currency.of(text) catch { e => fail refused(at, e) }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Self fails { std.json.Bad } { Currency.from_json(bytes, mut at)? }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a currency", found: .Missing } }
+}
+impl seroni.http.Described for Currency {
+    fn describe(_probe: Option<Self>, mut _out: seroni.http.Shapes) -> seroni.http.Schema { seroni.http.Schema { kind: "string", pattern: "^[A-Z]{3}$$" } }
+}
+
+impl std.Json for Unit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.code(), mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        let text = text_at(bytes, mut at)?
+        Unit.parse(text) catch { e => fail refused(at, e) }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Self fails { std.json.Bad } { Unit.from_json(bytes, mut at)? }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a unit", found: .Missing } }
+}
+impl seroni.http.Described for Unit { fn describe(_probe: Option<Self>, mut _out: seroni.http.Shapes) -> seroni.http.Schema { seroni.http.text_schema("") } }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Priced { price: Money, per: Unit }
+impl std.Json for UnitPrice {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(Priced { price: x.price(), per: x.per() }, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { UnitPrice.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let p: Priced = std.Json.from_json_at(bytes, mut at, depth)?
+        UnitPrice.new(p.price, p.per) catch { e => fail refused(at, e) }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a price per unit", found: .Missing } }
+}

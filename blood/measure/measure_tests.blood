@@ -1,0 +1,212 @@
+/// The vectors that every language compares (`conformance/measure`), and the values in a request.
+namespace seroni.measure
+
+priv fn vectors(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("../conformance/measure/$name.json")? }
+priv fn text(c: std.json.Cursor, name: str) -> str fails { std.json.Bad } { c.field(name)?.as_str()? }
+priv fn how(c: std.json.Cursor) -> Rounding fails { std.json.Bad } { Rounding.parse(text(c, "mode")?) ?? .Up }
+priv fn dec(c: std.json.Cursor, name: str) -> Decimal fails { std.json.Bad, seroni.Error } { Decimal.parse(text(c, name)?)? }
+priv fn money(c: std.json.Cursor) -> Money fails { std.json.Bad, seroni.Error } { Money.of(text(c, "amount")?, text(c, "currency")?)? }
+priv fn moneys(c: std.json.Cursor, name: str) -> Vec<Money> fails { std.json.Bad, seroni.Error } {
+    let all = c.field(name)?
+    let out: Vec<Money> = []
+    while all.next_elem()? is .Some(m) { out.push(money(m)?) }
+    out
+}
+priv fn quantity(c: std.json.Cursor) -> Quantity fails { std.json.Bad, seroni.Error } { Quantity.parse(text(c, "value")?, text(c, "unit")?)? }
+priv fn packaging(c: std.json.Cursor) -> Packaging fails { std.json.Bad, seroni.Error } {
+    let levels = c.field("levels")?.decode<Vec<str>>()?
+    let counts = c.field("counts")?.decode<Vec<str>>()?
+    let p = Packaging.of(Unit.parse(levels[0])?)?
+    for i in 1..levels.len() { p = p.level(Unit.parse(levels[i])?, std.text.parse_i64(counts[i]) ?? 0)? }
+    p
+}
+priv fn order(o: std.Ordering) -> str { match o { .Less => "-1", .Equal => "0", .Greater => "1" } }
+priv fn shown(all: Vec<Quantity>) -> str { std.text.join(["$q" for q in all], ", ") }
+
+/// What an operation gives, as text.
+priv fn run(op: str, c: std.json.Cursor) -> str fails { std.json.Bad, seroni.Error } {
+    match op {
+        "decimal.parse" => { let d = dec(c, "input")?; "$d ${d.scale()}" }
+        "add" => dec(c, "a")?.plus(dec(c, "b")?).text()
+        "subtract" => dec(c, "a")?.minus(dec(c, "b")?).text()
+        "multiply" => dec(c, "a")?.times(dec(c, "b")?).text()
+        "compare" => order(std.Ord.cmp(dec(c, "a")?, dec(c, "b")?))
+        "round" => dec(c, "value")?.round(c.field("scale")?.as_i64()?, how(c)?).text()
+        "divide" | "decimal.divide" => dec(c, "a")?.divide(dec(c, "b")?, c.i64_or("scale", 0)?, if c.opt_field("mode")? is .Some(_) { how(c)? } else { .Up })?.text()
+        "currency.of" => "${Currency.of(text(c, "code")?)?.minor_units()}"
+        "money.plus" => "${money(c.field("a")?)?.plus(money(c.field("b")?)?)?}"
+        "money.minus" => "${money(c.field("a")?)?.minus(money(c.field("b")?)?)?}"
+        "money.compare" => order(money(c.field("a")?)?.compare(money(c.field("b")?)?)?)
+        "money.times" => "${money(c.field("a")?)?.times(dec(c, "factor")?)}"
+        "money.round" => { let m = money(c.field("a")?)?; "${if c.opt_i64("scale")? is .Some(n) { m.round_to(n, how(c)?) } else { m.round(how(c)?) }}" }
+        "money.sum" => "${Money.sum(moneys(c, "values")?)?}"
+        "money.allocate" => {
+            let ratios: Vec<Decimal> = []
+            for r in c.field("ratios")?.decode<Vec<str>>()? { ratios.push(Decimal.parse(r)?) }
+            std.text.join(["$m" for m in money(c.field("amount")?)?.allocate(ratios, if c.opt_field("mode")? is .Some(_) { how(c)? } else { .Up })?], ", ")
+        }
+        "exchange.new" => {
+            let r = ExchangeRate.new(Currency.of(text(c, "from")?)?, Currency.of(text(c, "to")?)?, dec(c, "rate")?, std.time.Timestamp { ns: 0 })?
+            if c.opt_field("amount")? is .Some(m) { "${r.convert(money(m)?, how(c)?)?}" } else { "ok" }
+        }
+        "unit.of" => Unit.parse(text(c, "input")?)?.code()
+        "quantity.to" => "${quantity(c.field("quantity")?)?.to(Unit.parse(text(c, "to")?)?, 12, .HalfEven)?}"
+        "quantity.toExact" => "${quantity(c.field("quantity")?)?.to_exact(Unit.parse(text(c, "to")?)?)?}"
+        "quantity.plus" => "${quantity(c.field("a")?)?.plus(quantity(c.field("b")?)?)?}"
+        "quantity.minus" => "${quantity(c.field("a")?)?.minus(quantity(c.field("b")?)?)?}"
+        "quantity.compare" => order(quantity(c.field("a")?)?.compare(quantity(c.field("b")?)?)?)
+        "quantity.times" => "${quantity(c.opt_field("quantity")? ?? c.field("a")?)?.times(dec(c, "factor")?)?}"
+        "a.to" => "${quantity(c.field("a")?)?.to(Unit.parse(text(c, "to")?)?, 12, .HalfEven)?}"
+        "convert" => Quantity.parse(text(c, "value")?, text(c, "from")?)?.to(Unit.parse(text(c, "to")?)?, 12, .HalfEven)?.value.text()
+        "convertExact" => Quantity.parse(text(c, "value")?, text(c, "from")?)?.to_exact(Unit.parse(text(c, "to")?)?)?.value.text()
+        "packaging.new" => { let _ = packaging(c)?; "ok" }
+        "packaging.convert" => packaging(c)?.convert(quantity(c.field("quantity")?)?, Unit.parse(text(c, "to")?)?, 6, .HalfEven)?.value.text()
+        "packaging.convertExact" => packaging(c)?.convert_exact(quantity(c.field("quantity")?)?, Unit.parse(text(c, "to")?)?)?.value.text()
+        "breakdown" => shown(packaging(c)?.breakdown(quantity(c.field("quantity")?)?)?)
+        "unitPrice.new" => "${UnitPrice.new(money(c.field("price")?)?, Unit.parse(text(c, "per")?)?)?}"
+        "unitPrice" => "${UnitPrice.new(money(c.field("price")?)?, Unit.parse(text(c, "per")?)?)?.times(quantity(c.field("quantity")?)?, c.field("scale")?.as_i64()?, how(c)?)?}"
+        "unitPriceExact" => "${UnitPrice.new(money(c.field("price")?)?, Unit.parse(text(c, "per")?)?)?.times_exact(quantity(c.field("quantity")?)?)?}"
+        "chargeable" => {
+            let f = c.field("factor")?
+            let factor = if text(f, "kind")? == "divisor" { DensityFactor.divisor(dec(f, "value")?)? } else { DensityFactor.kg_per_cubic_metre(dec(f, "value")?)? }
+            "${chargeable_weight(quantity(c.field("actual")?)?, quantity(c.field("volume")?)?, factor, c.field("scale")?.as_i64()?, how(c)?)?}"
+        }
+        _ => "there is no operation $op"
+    }
+}
+/// The same, or the code of the error.
+priv fn said(op: str, c: std.json.Cursor) -> str {
+    try { run(op, c)? } catch { std.json.Bad { expected, .. } => "a vector that cannot be read: $expected", seroni.Error { code, .. } => code.clone() }
+}
+/// What a vector expects, written as `run` writes it.
+priv fn wanted(c: std.json.Cursor, name: str, error: str) -> str fails { std.json.Bad } {
+    for code in [error.clone(), "error"] { if c.opt_field(code)? is .Some(e) { return e.as_str()? } }
+    value(c.field(name)?)?
+}
+priv fn value(v: std.json.Cursor) -> str fails { std.json.Bad } {
+    match v.kind()? {
+        .Object => if v.opt_str("amount")? is .Some(a) { "$a ${text(v, "currency")?}" } else { "${text(v, "value")?} ${text(v, "unit")?}" }
+        .Array => {
+            let all = v
+            let out: Vec<str> = []
+            while all.next_elem()? is .Some(e) { out.push(value(e)?) }
+            std.text.join(out, ", ")
+        }
+        .Number => "${v.as_i64()?}"
+        _ => v.as_str()?
+    }
+}
+/// Compares every case of a list. It gives how many there were, or the first one that differs.
+priv fn all_of(file: std.json.Cursor, list: str, op: str, name: str = "expect", error: str = "error") -> str fails { std.json.Bad } {
+    let cases = file.field(list)?
+    let n: u64 = 0
+    while cases.next_elem()? is .Some(c) {
+        let of = if op.is_empty() { text(c, "op")? } else if op.ends_with(".") { "$op${text(c, "op")?}" } else { op.clone() }
+        let got = said(of, c)
+        let want = if op == "decimal.parse" && c.opt_field("error")? is .None { "${text(c, "expect")?} ${c.field("scale")?.as_i64()?}" } else if list == "cases" { text(c, "error")? } else { wanted(c, name, error)? }
+        if got != want { return "$of ${std.text.from_utf8_lossy(c.raw()?)} gave $got, not $want" }
+        n += 1
+    }
+    "$n"
+}
+test "decimals: every vector" {
+    provide { std.sys.Host } {
+        let (d, r) = (vectors("decimal")?, vectors("rounding")?)
+        let (decimals, rounding) = (std.json.Cursor.new(d), std.json.Cursor.new(r))
+        assert all_of(decimals, "parse", "decimal.parse")? == "33"
+        assert all_of(decimals, "arithmetic", "")? == "432"
+        assert all_of(decimals, "compare", "compare")? == "9"
+        assert all_of(rounding, "round", "round")? == "1064"
+        assert all_of(rounding, "divide", "divide")? == "980"
+    }
+}
+test "money: every vector" {
+    provide { std.sys.Host } {
+        let file = vectors("money")?
+        let m = std.json.Cursor.new(file)
+        for (list, op, n) in [("currency", "currency.of", 15u64), ("plus", "money.plus", 7), ("minus", "money.minus", 7), ("compare", "money.compare", 7), ("times", "money.times", 5), ("round", "money.round", 231),
+            ("sum", "money.sum", 4), ("allocate", "money.allocate", 728), ("exchange", "exchange.new", 27)] { assert (list.clone(), all_of(m, list, op)?) == (list.clone(), "$n") }
+    }
+}
+test "quantities, packaging and prices: every vector" {
+    provide { std.sys.Host } {
+        let (a, b, c, d) = (vectors("conversions")?, vectors("packaging")?, vectors("pricing")?, vectors("errors")?)
+        let (conversions, packs, prices, errors) = (std.json.Cursor.new(a), std.json.Cursor.new(b), std.json.Cursor.new(c), std.json.Cursor.new(d))
+        assert all_of(conversions, "parse", "unit.of")? == "95"
+        assert all_of(conversions, "convert", "convert", "round12", "roundError")? == "952"
+        assert all_of(conversions, "convert", "convertExact", "exact", "exactError")? == "952"
+        assert all_of(conversions, "arithmetic", "quantity.")? == "45"
+        assert all_of(conversions, "times", "quantity.times")? == "4"
+        assert all_of(conversions, "to", "a.to")? == "6"
+        assert all_of(packs, "new", "packaging.new")? == "12"
+        assert all_of(packs, "convert", "packaging.convert", "round6")? == "391"
+        assert all_of(packs, "breakdown", "breakdown")? == "131"
+        assert all_of(packs, "convert", "packaging.convertExact", "exact", "exactError")? == "391"
+        assert all_of(prices, "unitPrice", "unitPrice")? == "84"
+        assert all_of(prices, "unitPrice", "unitPriceExact", "exact", "exactError")? == "84"
+        assert all_of(prices, "chargeable", "chargeable")? == "60"
+        assert all_of(errors, "cases", "")? == "17"
+    }
+}
+
+test "the tables are the shared files'" {
+    provide { std.sys.Host } {
+        let (a, b) = (vectors("iso4217")?, vectors("units")?)
+        let n: u64 = 0
+        let currencies = std.json.Cursor.new(a).field("currencies")?
+        while currencies.next_elem()? is .Some(c) { assert minor_units(text(c, "code")?) == c.opt_i64("minorUnits")?; n += 1 }
+        assert n == 218
+        n = 0
+        let units = std.json.Cursor.new(b).field("units")?
+        while units.next_elem()? is .Some(u) {
+            let .Some(s) = shape_of(text(u, "code")?) else { assert false; return }
+            assert s.symbol == text(u, "symbol")? && std.text.ascii_lower_str("${s.dimension}").ends_with(text(u, "dimension")?)
+            if u.opt_field("factor")? is .Some(f) && f.kind()? == .Object { assert (s.p.clone(), s.q.clone(), s.offset.clone()) == (text(f, "p")?, text(f, "q")?, text(u, "offset")?) } else { assert s.dimension == .Packaging }
+            for name in u.field("aliases")?.decode<Vec<str>>()? { assert Unit.parse(name)?.code == text(u, "code")? }
+            n += 1
+        }
+        assert n == 42
+    }
+}
+
+test "a partner's own names for units" {
+    let names = (UnitNames {}).with("Kilo", KGM)?
+    assert names.parse("KILO")? == KGM && names.parse("px")? == XPX && (try names.parse("stone")) is .Err(_) && (try Unit.parse("kilo")) is .Err(_)
+    for taken in ["kg", "KGM", " "] { assert (try names.with(taken, GRM)) is .Err(_) }
+}
+
+@derive(std.Json, seroni.http.Described)
+priv struct Offer { price: UnitPrice, weight: Quantity, total: Option<Money>, discount: Option<Decimal> }
+
+test "values in a request and an answer" {
+    let price = r#"{"price":{"amount":"0.40","currency":"ZAR"},"per":"KGM"}"#
+    let whole = "{\"price\":$price,\"weight\":{\"value\":\"7831.20\",\"unit\":\"kg\"},\"total\":{\"amount\":\"-3.10\",\"currency\":\"JPY\"},\"discount\":\"0.050\"}"
+    let o: Offer = seroni.http.decode<Offer>(whole)?
+    assert std.json.encode(o) == whole.replace("\"kg\"", "\"KGM\"")
+    // What is wrong is said with the contract's code, at the member, and without the value.
+    for (body, field, code) in [
+        ("{\"price\":$price,\"weight\":{\"value\":\"1e3\",\"unit\":\"KGM\"}}", "weight.value", "DECIMAL_INVALID"), ("{\"price\":$price,\"weight\":{\"value\":\"1\",\"unit\":\"furlong\"}}", "weight.unit", "UNIT_UNKNOWN"),
+        ("{\"price\":{\"price\":{\"amount\":\"1\",\"currency\":\"zar\"},\"per\":\"KGM\"},\"weight\":{\"value\":\"1\",\"unit\":\"KGM\"}}", "price.price.currency", "CURRENCY_UNKNOWN"),
+        ("{\"price\":{\"price\":{\"amount\":\"1\",\"currency\":\"ZAR\"},\"per\":\"XPX\"},\"weight\":{\"value\":\"1\",\"unit\":\"KGM\"}}", "price", "NO_CONVERSION"),
+        ("{\"price\":$price,\"weight\":{\"value\":1,\"unit\":\"KGM\"}}", "weight.value", "INVALID_JSON"), ("{\"price\":$price,\"weight\":{\"value\":\"1\"}}", "weight.unit", "INVALID_JSON"),
+        ("{\"price\":$price,\"weight\":{\"value\":\"1\",\"unit\":\"KGM\",\"x\":1}}", "weight.x", "INVALID_JSON"), ("{\"price\":$price,\"weight\":{\"value\":\"${"9".repeat(1001)}\",\"unit\":\"KGM\"}}", "weight.value", "DECIMAL_INVALID"),
+    ] {
+        let .Err(e) = try seroni.http.decode<Offer>(body) else { assert body == "refused"; return }
+        assert "${e.status} ${e.details[0].key} ${e.details[0].value.split(":")[0]}" == "400 $field $code"
+        assert !e.details[0].value.contains("furlong")
+    }
+    let m = seroni.http.model<Offer>()
+    let .Some(money) = m.shapes.find("Money") else { assert false; return }
+    assert money.properties[0].schema.format == "decimal" && money.properties[1].schema.pattern == "^[A-Z]{3}$$" && money.properties[0].required && m.shapes.find("Quantity") is .Some(_) && m.shapes.find("UnitPrice") is .Some(_)
+}
+
+test "freight, as the README has it" {
+    let rate = UnitPrice.new(Money.of("0.40", "ZAR")?, KGM)?
+    let load = Quantity.of("7.8312", TNE)?
+    assert "${rate.times(load, 2, .HalfEven)?}" == "3132.48 ZAR"
+    let packed = Packaging.of(C62)?.level(XCT, 24)?.level(XPX, 40)?
+    assert shown(packed.breakdown(Quantity.of("1000", C62)?)?) == "1 XPX, 1 XCT, 16 C62"
+    let parts = Money.of("100", "ZAR")?.allocate([Decimal.whole(1), Decimal.whole(1), Decimal.whole(1)], .HalfEven)?
+    assert std.text.join(["$p" for p in parts], ", ") == "33.34 ZAR, 33.33 ZAR, 33.33 ZAR"
+    assert load.compare(Quantity.of("7831.2", KGM)?)? == .Equal && load != Quantity.of("7831.2", KGM)?
+}

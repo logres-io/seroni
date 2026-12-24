@@ -112,6 +112,14 @@ decision. For work on this service's own database, started by its own use case, 
 - Every meter goes in one place, the definitions' `meters`, and from there into `metering_of`. Never change the code or the unit of one in
   use: declare another. Run `sync` before the first record, or the platform refuses it and it is lost to the bill.
 
+## Money, units and packaging
+
+- Money, weights and quantities are `seroni.measure` values, never an `f64`, an `i64` of cents or a text that is added up by hand.
+- Compute unrounded and round once, at the end, with a `Rounding` that the task names; ask when it does not. Split an amount with
+  `allocate`, never by dividing.
+- `requires scale <= 1000`: never pass a number of digits from a request without checking it.
+- What a pallet holds comes from the product's `Packaging`. Two columns per value in the database, bound as `.bind(m.amount).bind(m.currency)`.
+
 ## Long-running operations
 
 Use one when a request starts work that takes longer than it may, and somebody waits for the result. When it waits for people or

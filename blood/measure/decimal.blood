@@ -1,0 +1,174 @@
+/// Decimal numbers that are exact (measure contract, section 1). Every failure of this package is a validation error with a
+/// code of the contract.
+namespace seroni.measure
+
+/// `unscaled` × 10^-`scale`. `2.0` equals `2.00`, and each is written as it came.
+pub struct Decimal { priv unscaled: std.bigint.BigInt, priv scale: i64 }
+
+/// What becomes of the digits that do not fit.
+@derive(Copy, Eq, Show)
+pub enum Rounding {
+    /// Away from zero.
+    Up,
+    /// Towards zero.
+    Down,
+    Ceiling,
+    Floor,
+    HalfUp,
+    HalfDown,
+    /// To the nearest, and to the even one of two: what banks do.
+    HalfEven,
+}
+
+/// `HALF_EVEN` and its like, as configuration and the other languages write them.
+pub fn Rounding.parse(name: str) -> Option<Rounding> {
+    match name {
+        "UP" => .Some(.Up)
+        "DOWN" => .Some(.Down)
+        "CEILING" => .Some(.Ceiling)
+        "FLOOR" => .Some(.Floor)
+        "HALF_UP" => .Some(.HalfUp)
+        "HALF_DOWN" => .Some(.HalfDown)
+        "HALF_EVEN" => .Some(.HalfEven)
+        _ => .None
+    }
+}
+
+fn wrong(code: str, message: str) -> seroni.Error { seroni.validation(code, message) }
+
+/// Longer numbers are refused, so that nobody can send one that takes seconds to read.
+priv const MOST_DIGITS: u64 = 1000
+
+/// Plain digits, with a minus and a fraction when there are any: `-12.50`. Anything else is `DECIMAL_INVALID`.
+pub fn Decimal.parse(text: str) -> Decimal fails { seroni.Error } {
+    let bad = wrong("DECIMAL_INVALID", "This is not a plain decimal number.")
+    let from: u64 = if text.starts_with("-") { 1 } else { 0 }
+    let point: Option<u64> = .None
+    if text.len() == from || text.len() > MOST_DIGITS { fail bad.clone() }
+    for i in from..text.len() {
+        let b = text.byte(i)
+        if b == '.' {
+            if point is .Some(_) || i == from || i + 1 == text.len() { fail bad.clone() }
+            point = .Some(i)
+        } else if b < '0' || b > '9' { fail bad.clone() }
+    }
+    let scale = match point { .Some(i) => (text.len() - i - 1).to_i64(), .None => 0i64 }
+    Decimal { unscaled: std.bigint.BigInt.parse_radix(text.replace(".", ""), 10) catch { _ => fail bad.clone() }, scale }
+}
+pub fn Decimal.whole(n: i64) -> Decimal { Decimal { unscaled: std.bigint.BigInt.from_i64(n), scale: 0 } }
+/// `Decimal.of(1250, 2)` is `12.50`.
+pub fn Decimal.of(unscaled: i64, scale: i64) -> Decimal requires scale >= 0 && scale <= 1000 { Decimal { unscaled: std.bigint.BigInt.from_i64(unscaled), scale } }
+
+pub fn Decimal.scale(d: Decimal) -> i64 { d.scale }
+/// -1, 0 or 1.
+pub fn Decimal.sign(d: Decimal) -> i64 { if d.unscaled.is_zero() { 0 } else if d.unscaled.is_neg() { -1 } else { 1 } }
+pub fn Decimal.is_zero(d: Decimal) -> bool { d.unscaled.is_zero() }
+pub fn Decimal.negate(d: Decimal) -> Decimal { Decimal { unscaled: d.unscaled.neg(), scale: d.scale } }
+pub fn Decimal.abs(d: Decimal) -> Decimal { Decimal { unscaled: d.unscaled.abs(), scale: d.scale } }
+
+priv fn ten_to(n: i64) -> std.bigint.BigInt { std.bigint.BigInt.from_i64(10).pow(n.to_u32()) }
+/// Both numbers with the larger scale.
+priv fn aligned(a: Decimal, b: Decimal) -> (std.bigint.BigInt, std.bigint.BigInt) {
+    if a.scale == b.scale { (a.unscaled.clone(), b.unscaled.clone()) }
+    else if a.scale < b.scale { (a.unscaled.mul(ten_to(b.scale - a.scale)), b.unscaled.clone()) }
+    else { (a.unscaled.clone(), b.unscaled.mul(ten_to(a.scale - b.scale))) }
+}
+/// The larger scale of the two.
+pub fn Decimal.plus(a: Decimal, b: Decimal) -> Decimal {
+    let (x, y) = aligned(a, b)
+    Decimal { unscaled: x.add(y), scale: std.num.max(a.scale, b.scale) }
+}
+pub fn Decimal.minus(a: Decimal, b: Decimal) -> Decimal { a.plus(b.negate()) }
+/// Exact: the scales add up.
+pub fn Decimal.times(a: Decimal, b: Decimal) -> Decimal { Decimal { unscaled: a.unscaled.mul(b.unscaled), scale: a.scale + b.scale } }
+
+/// With exactly `scale` digits after the point; more digits than before are zeros.
+pub fn Decimal.round(d: Decimal, scale: i64, how: Rounding) -> Decimal requires scale >= 0 && scale <= 1000 {
+    if scale >= d.scale { return Decimal { unscaled: if scale == d.scale { d.unscaled.clone() } else { d.unscaled.mul(ten_to(scale - d.scale)) }, scale } }
+    Decimal { unscaled: divided(d.unscaled, ten_to(d.scale - scale), how) ?? std.bigint.BigInt.zero(), scale }
+}
+
+priv fn by_zero() -> seroni.Error { wrong("DIVISION_BY_ZERO", "A number cannot be divided by zero.") }
+/// `a / b` with `scale` digits. There is no division that rounds silently.
+pub fn Decimal.divide(a: Decimal, b: Decimal, scale: i64, how: Rounding) -> Decimal fails { seroni.Error } requires scale >= 0 && scale <= 1000 {
+    let more = scale + b.scale - a.scale
+    let (top, bottom) = if more >= 0 { (a.unscaled.mul(ten_to(more)), b.unscaled.clone()) } else { (a.unscaled.clone(), b.unscaled.mul(ten_to(-more))) }
+    Decimal { unscaled: divided(top, bottom, how) catch { _ => fail by_zero() }, scale }
+}
+
+/// `a / b` with as many digits as it needs, or `CONVERSION_INEXACT` when no number of digits is enough.
+pub fn Decimal.divide_exact(a: Decimal, b: Decimal) -> Decimal fails { seroni.Error } {
+    if b.is_zero() { fail by_zero() }
+    if a.is_zero() { return Decimal.whole(0) }
+    let top = a.unscaled.mul(ten_to(b.scale))
+    let bottom = b.unscaled.mul(ten_to(a.scale))
+    let shared = common(top.abs(), bottom.abs()) catch { _ => fail by_zero() }
+    top = top.div(shared) catch { _ => fail by_zero() }
+    bottom = bottom.div(shared) catch { _ => fail by_zero() }
+    if bottom.is_neg() { top = top.neg(); bottom = bottom.neg() }
+    // It ends when what is below has no other factor than 2 and 5.
+    let (rest, twos) = without(bottom, 2) catch { _ => fail by_zero() }
+    let (last, fives) = without(rest, 5) catch { _ => fail by_zero() }
+    if last != std.bigint.BigInt.one() { fail wrong("CONVERSION_INEXACT", "The exact result has no end; round it.") }
+    let scale = std.num.max(twos, fives)
+    Decimal { unscaled: top.mul(ten_to(scale)).div(bottom) catch { _ => fail by_zero() }, scale }
+}
+priv fn common(move a: std.bigint.BigInt, move b: std.bigint.BigInt) -> std.bigint.BigInt fails { std.DivByZero } {
+    while !b.is_zero() {
+        let r = a.rem(b)?
+        a = b.clone()
+        b = move r
+    }
+    a
+}
+/// `n` without its factors `f`, and how many there were.
+priv fn without(n: std.bigint.BigInt, f: i64) -> (std.bigint.BigInt, i64) fails { std.DivByZero } {
+    let by = std.bigint.BigInt.from_i64(f)
+    let left = n.clone()
+    let times: i64 = 0
+    loop {
+        let (q, r) = left.div_rem(by)?
+        if !r.is_zero() { return (left.clone(), times) }
+        left = q.clone()
+        times += 1
+    }
+}
+
+priv fn divided(top: std.bigint.BigInt, bottom: std.bigint.BigInt, how: Rounding) -> std.bigint.BigInt fails { std.DivByZero } {
+    let (q, r) = top.div_rem(bottom)?
+    if r.is_zero() { return q.clone() }
+    let negative = top.is_neg() != bottom.is_neg()
+    let half = std.Ord.cmp(r.abs().shl(1), bottom.abs())
+    let away = match how {
+        .Up => true
+        .Down => false
+        .Ceiling => !negative
+        .Floor => negative
+        .HalfUp => half != .Less
+        .HalfDown => half == .Greater
+        .HalfEven => half == .Greater || (half == .Equal && q.to_u64_wrapping() % 2 == 1)
+    }
+    if !away { return q.clone() }
+    if negative { q.sub(std.bigint.BigInt.one()) } else { q.add(std.bigint.BigInt.one()) }
+}
+
+/// As it is written everywhere: plain, with all its digits after the point.
+pub fn Decimal.text(d: Decimal) -> str {
+    if d.scale == 0 { return d.unscaled.to_str() }
+    let digits = d.unscaled.abs().to_str()
+    let scale = d.scale.to_u64()
+    if digits.len() <= scale { digits = "${"0".repeat(scale - digits.len() + 1)}$digits" }
+    let at = digits.len() - scale
+    "${if d.unscaled.is_neg() { "-" } else { "" }}${digits[..at]}.${digits[at..]}"
+}
+
+/// So that it can be bound to a statement for a `NUMERIC` column. Read one with `Decimal.parse(row.text(n)?)`.
+impl std.Show for Decimal { fn show(x: Self, mut s: str) { s.push(x.text()) } }
+impl std.Ord for Decimal {
+    fn cmp(a: Self, b: Self) -> std.Ordering {
+        let (x, y) = aligned(a, b)
+        std.Ord.cmp(x, y)
+    }
+    fn unordered(_v: Self) -> bool { false }
+}
+impl std.Eq for Decimal { fn eq(a: Self, b: Self) -> bool { std.Ord.cmp(a, b) == .Equal } }

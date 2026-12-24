@@ -30,6 +30,7 @@ writes, because the port is not released.
 | `logres-workflows` (`seroni.logres.workflows`) | the routes of the platform's wake-ups and of signed webhook links, the operators' API, and the repair beside the server |
 | `process` (`seroni.process`) | process managers: flows that events of many systems move on; the graph, its diagram and the decisions |
 | `metering` (`seroni.metering`) | what each client uses: records written with the change, and quota checks before the work |
+| `measure` (`seroni.measure`) | exact decimals, money in a currency, quantities in units, packaging, prices per unit |
 | `longrun` (`seroni.longrun`) | long-running operations: work that a request starts and a person waits for, in steps, with progress, a cancel and a result |
 | `logres-longruns` (`seroni.logres.longruns`) | the route of the platform's jobs for them, and a run on a page |
 | `mcp` (`seroni.mcp`) | chosen routes as tools for AI agents, over the Model Context Protocol |
@@ -590,6 +591,33 @@ Provide `seroni.metering.Steps(meters)` after the other layers of steps, `seroni
 `fw_usage_refused_total`. With `metering.driver` `log`, for your own machine only, it logs what is recorded instead of sending it, and
 every check is allowed.
 
+## Money, units and packaging
+
+`seroni.measure` has numbers that are exact, and nothing is rounded unless the code says how (`docs/contracts/measure.md`). Never use
+an `f64` for money or a weight.
+
+```blood
+let rate = UnitPrice.new(Money.of("0.40", "ZAR")?, KGM)?
+rate.times(Quantity.of("7.8312", TNE)?, 2, .HalfEven)?                       // 3132.48 ZAR
+let packed = Packaging.of(C62)?.level(XCT, 24)?.level(XPX, 40)?              // 24 in a carton, 40 cartons on a pallet
+packed.breakdown(Quantity.of("1000", C62)?)?                                 // 1 XPX, 1 XCT, 16 C62
+Money.of("100", "ZAR")?.allocate(ratios, .HalfEven)?                         // parts that add up to the amount
+```
+
+- `round`, `divide` and `to` take the digits and a `Rounding`; `to_exact`, `times_exact` and `divide_exact` never round, and fail with
+  `CONVERSION_INEXACT` when the result has no end. Keep the unrounded amount while computing, and round once at the end. The digits
+  must be 0 to 1000: a number of digits that a caller sent has to be checked first, because a failed `requires` ends the process.
+- `==` compares a value and its unit; `compare` says that 1 `TNE` is as much as 1000 `KGM`. Different currencies never add up.
+- What a carton or a pallet holds is known only to a product's `Packaging`, and temperatures cannot be added.
+- Units are constants with their UN/ECE codes (`KGM`, `MTR`, `C62`, `XPX`); `Unit.parse` also reads `kg` and `m3`, and `UnitNames` holds a
+  partner's own names.
+- `Money`, `Quantity`, `UnitPrice`, `Decimal`, `Currency` and `Unit` can be fields of a request or an answer. Amounts travel as texts
+  (`{"amount": "3132.48", "currency": "ZAR"}`), and a wrong one is a `400` with the contract's code at its path, such as `weight.unit`.
+- In the database keep two columns, `<field>_amount NUMERIC` and `<field>_currency CHAR(3)`, or `<field>_value NUMERIC` and `<field>_unit VARCHAR(8)`.
+  Bind the parts (`.bind(m.amount).bind(m.currency)`), and read them with `Money.of(row.text(0)?, row.text(1)?)`.
+
+A value type of your own can do the same: in its `std.Json`, fail with `seroni.http.bad_value(at, code, message)`.
+
 ## Long-running operations
 
 An export or an import takes longer than a request may, and somebody waits for it. A route starts it, answers `202` with where to
@@ -975,6 +1003,7 @@ A test provides `seroni.trace.Spans.None`.
 | `workflows/failures.json` | all 11 runs | where another language's handler panics, this one fails |
 | `process/*` | the four diagrams and graphs byte for byte, and the list of problems | |
 | `outbox/outbox-usage.json` | the three payloads, and the refused meters, quantities and clients | a record's id and instant are never the caller's, a context always has a correlation id, and no record has a message group |
+| `measure/*.json` | every case, and the two tables | |
 | `partitions/bounds.json` | every case | |
 | `document-links/links.json` | every case | |
 | `filesign/fcsig-v1.json`, `zip-v1.json` | all 21 cases, 8 with another result | the policies `hybrid` and `pq` accept nothing without ML-DSA-65, so four genuine and four wrong files are refused with `policy_not_met`. The wrong ones are refused for the right reason under `classical` |

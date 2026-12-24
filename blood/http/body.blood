@@ -7,11 +7,11 @@ pub fn decode<T: std.Json + Described>(bytes: [u8]) -> T fails { Refused } {
     // A `null` document is an object with no members.
     let empty = "{}"
     let m = model<T>()
-    let sent: [u8] = if is_null(bytes) { empty } else { bytes }
+    let sent: [u8] = if is_null(bytes) { empty } else { without_space(bytes) }
     let has_null = (std.text.from_utf8_slice(sent) ?? "").contains("null")
     let bare = if has_null { without_nulls(m.schema, m.shapes, std.json.Cursor.new(sent)) catch { _ => "" } } else { "" }
     let json: [u8] = if bare.is_empty() { sent } else { bare }
-    let value: T = std.json.decode_bytes<T>(json) catch { e => fail not_json(e.path() ?? failed_member(json)) }
+    let value: T = std.json.decode_bytes<T>(json) catch { e => fail unread(e, path_of(e, json)) }
     let c = Checks.new()
     walk(m.schema, m.shapes, .Some(std.json.Cursor.new(json)), "", mut c)?
     c.done()?
@@ -128,6 +128,12 @@ priv fn bounds(s: Schema) -> str {
     if s.max.is_empty() { "must be at least ${s.min}" } else if s.min.is_empty() { "must be at most ${s.max}" } else { "must be between ${s.min} and ${s.max}" }
 }
 
+priv fn without_space(bytes: [u8]) -> [u8] {
+    let from: u64 = 0
+    while from < bytes.len && std.text.is_ascii_space(bytes[from]) { from += 1 }
+    bytes[from..]
+}
+
 priv fn is_null(bytes: [u8]) -> bool {
     let text = std.text.from_utf8_slice(bytes) catch { _ => return false }
     text.trim() == "null"
@@ -141,6 +147,45 @@ priv fn failed_member(bytes: [u8]) -> str {
 }
 
 priv fn not_json(field: str) -> Refused { invalid(field, "INVALID_JSON", "cannot be read") }
+
+/// For the `std.Json` of a value type: why its text is refused, with a code of the type's own. A caller of a route reads
+/// `CODE: message` at the member. `at` is where reading the value has come to.
+pub fn bad_value(at: u64, code: str, message: str) -> std.json.Bad { std.json.Bad { at: std.num.max(at, 1) - 1, expected: "$VALUE$code: $message", found: .Other } }
+priv const VALUE: str = "value "
+
+priv fn unread(e: std.json.Bad, field: str) -> Refused {
+    let said = e.expected.strip_prefix(VALUE) ?? ""
+    match (try said.split_once(": ")) { .Ok(p) => invalid(field, p.before, p.after), .Err(_) => not_json(field) }
+}
+
+/// The whole path of the member that `e` is about, such as `lines[0].sku`. JSON that ends too soon has only a member's name.
+priv fn path_of(e: std.json.Bad, bytes: [u8]) -> str {
+    let named = match e.path() { .Some(f) => f.clone(), .None => failed_member(bytes) }
+    let within = path_at(bytes, e.at, "") catch { _ => return named }
+    // What is missing is told at the start of its object.
+    if e.found == .Missing && e.field is .Some(f) { joined(within, f) } else if within.is_empty() { named } else { within }
+}
+priv fn joined(path: str, name: str) -> str { if path.is_empty() { name.clone() } else { "$path.$name" } }
+/// The path of the innermost value of `bytes` that `at` is in.
+priv fn path_at(bytes: [u8], at: u64, path: str) -> str fails { std.json.Bad } {
+    if at == 0 { return path.clone() }
+    let inside = std.json.Cursor.new(bytes)
+    let list = inside.kind()? == .Array
+    if !list && inside.kind()? != .Object { return path.clone() }
+    let n: u64 = 0
+    loop {
+        let (name, len) = if list {
+            match inside.next_elem()? { .Some(v) => ("$path[$n]", v.raw()?.len), .None => return path.clone() }
+        } else {
+            match inside.next_field()? { .Some(f) => (joined(path, f.key_str()?), f.value.raw()?.len), .None => return path.clone() }
+        }
+        // A cursor is at the end of what it gave last.
+        let end = inside.offset()
+        // Before the value is its name: an unknown member is told there.
+        if at < end { return path_at(bytes[end - len..end], std.num.max(at, end - len) - (end - len), name)? }
+        n += 1
+    }
+}
 
 /// Walks the members of the document's object, leaving in `at` the one it was reading when it failed.
 priv fn read_members(bytes: [u8], mut at: str) fails { std.json.Bad } {

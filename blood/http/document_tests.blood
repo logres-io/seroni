@@ -246,5 +246,8 @@ test "a body is checked against the schema that the document shows, at every dep
     assert refusal(good.replace("\"ratio\"", "\"x\":null,\"ratio\"")) == "x INVALID_JSON"
     assert refusal(good.replace("\"quantity\":1}],", "\"quantity\":null}],")) == "lines[0].quantity OUT_OF_RANGE"
     assert refusal(good.replace("1.5", "\"1.5\"")) == "ratio INVALID_JSON"
+    // The whole path, also of a member that has the wrong type further down, and with white space around.
+    assert refusal("\n  ${good.replace("\"lines\":[$line]", "\"lines\": [ $line, {\"sku\": 5,\"quantity\":1}]")}") == "lines[1].sku INVALID_JSON"
+    assert refusal(" ${good.replace("\"lines\":[$line]", "\"lines\":[$line,$line,{\"sku\":\"a\",\"quantity\":{}}]")}") == "lines[2].quantity INVALID_JSON"
     assert refusal("{}") == "first.sku NOT_BLANK, first.quantity OUT_OF_RANGE, tags SIZE, code PATTERN, ratio OUT_OF_RANGE"
 }

@@ -1,0 +1,196 @@
+/// Units, quantities, packaging, and prices per unit (measure contract, sections 3 and 4).
+namespace seroni.measure
+
+@derive(Copy, Eq, Show)
+pub enum Dimension { Mass, Length, Area, Volume, Count, Temperature, Packaging }
+
+/// A unit by its code of UN/ECE Recommendation 20, such as `KGM`. The built-in ones are constants: `seroni.measure.KGM`.
+@derive(Eq)
+pub struct Unit { priv code: str }
+impl std.Show for Unit { fn show(x: Self, mut s: str) { s.push(x.code) } }
+
+/// What a unit is: its base unit is (value + `offset`) × `p` / `q`.
+struct Shape { symbol: str, dimension: Dimension, p: str = "1", q: str = "1", offset: str = "0" }
+
+priv fn no_unit() -> seroni.Error { wrong("UNIT_UNKNOWN", "There is no such unit.") }
+/// Its code, or one of its other names in any case: `KGM`, `kg`, `m3`, `PX`.
+pub fn Unit.parse(text: str) -> Unit fails { seroni.Error } {
+    if shape_of(text) is .Some(_) { return Unit { code: text.clone() } }
+    if text.len() <= 32 && code_of(std.text.ascii_lower_str(text)) is .Some(code) { return Unit { code: code.clone() } }
+    fail no_unit()
+}
+/// What travels.
+pub fn Unit.code(u: Unit) -> str { u.code.clone() }
+priv fn Unit.shape(u: Unit) -> Shape { shape_of(u.code) ?? Shape { symbol: "", dimension: .Packaging } }
+/// What people read: `kg`, `m³`.
+pub fn Unit.symbol(u: Unit) -> str { u.shape().symbol.clone() }
+pub fn Unit.dimension(u: Unit) -> Dimension { u.shape().dimension }
+
+/// The names that a partner has for units, besides the built-in ones, which nobody can change.
+@derive(Eq, Show)
+pub struct UnitNames { priv own: Map<str, Unit> = Map.new() }
+/// One more name, in any case.
+pub fn UnitNames.with(n: UnitNames, name: str, unit: Unit) -> UnitNames fails { seroni.Error } {
+    let key = std.text.ascii_lower_str(name)
+    if name.trim().is_empty() || (try Unit.parse(name)) is .Ok(_) { fail wrong("UNIT_UNKNOWN", "The name is empty, or it is a built-in one.") }
+    let own = n.own.clone()
+    own.insert(key, unit.clone())
+    UnitNames { own: move own }
+}
+pub fn UnitNames.parse(n: UnitNames, text: str) -> Unit fails { seroni.Error } {
+    if (try Unit.parse(text)) is .Ok(u) { return u.clone() }
+    match n.own.lookup(std.text.ascii_lower_str(text)) { .Some(u) => u.clone(), .None => fail no_unit() }
+}
+
+/// An exact value as a fraction, so that it is rounded once.
+priv struct Fraction { top: Decimal, bottom: Decimal }
+priv fn Fraction.times(f: Fraction, by: Decimal) -> Fraction { Fraction { top: f.top.times(by), bottom: f.bottom.clone() } }
+priv fn Fraction.over(f: Fraction, by: Decimal) -> Fraction { Fraction { top: f.top.clone(), bottom: f.bottom.times(by) } }
+/// What is below is never negative.
+priv fn Fraction.compare(a: Fraction, b: Fraction) -> std.Ordering { std.Ord.cmp(a.top.times(b.bottom), b.top.times(a.bottom)) }
+
+/// A value in a unit. `1000 GRM` does not equal `1 KGM`, but `compare` says that they are as much.
+@derive(Eq, std.Json, seroni.http.Described)
+@std.Json(deny_unknown_fields)
+pub struct Quantity { pub value: Decimal, pub unit: Unit }
+impl std.Show for Quantity { fn show(x: Self, mut s: str) { s.push("${x.value} ${x.unit}") } }
+
+/// `Quantity.of("7.5", KGM)`.
+pub fn Quantity.of(value: str, unit: Unit) -> Quantity fails { seroni.Error } { Quantity { value: Decimal.parse(value)?, unit: unit.clone() } }
+pub fn Quantity.parse(value: str, unit: str) -> Quantity fails { seroni.Error } { Quantity { value: Decimal.parse(value)?, unit: Unit.parse(unit)? } }
+
+priv fn Quantity.fraction_in(q: Quantity, to: Unit) -> Fraction fails { seroni.Error } {
+    let (f, t) = (q.unit.shape(), to.shape())
+    if f.dimension == .Packaging || t.dimension == .Packaging { fail wrong("NO_CONVERSION", "What a pallet or a carton holds is known only to a product's packaging.") }
+    if f.dimension != t.dimension { fail wrong("DIMENSION_MISMATCH", "The units measure different things.") }
+    let (tp, tq, fq) = (Decimal.parse(t.p)?, Decimal.parse(t.q)?, Decimal.parse(f.q)?)
+    let top = q.value.plus(Decimal.parse(f.offset)?).times(Decimal.parse(f.p)?).times(tq).minus(Decimal.parse(t.offset)?.times(fq).times(tp))
+    Fraction { top, bottom: fq.times(tp) }
+}
+/// In another unit of the same dimension, computed exactly and rounded once.
+pub fn Quantity.to(q: Quantity, unit: Unit, scale: i64, how: Rounding) -> Quantity fails { seroni.Error } requires scale >= 0 && scale <= 1000 {
+    let f = q.fraction_in(unit)?
+    Quantity { value: f.top.divide(f.bottom, scale, how)?, unit: unit.clone() }
+}
+/// Not rounded: `CONVERSION_INEXACT` when it has no end, as for kilograms in pounds.
+pub fn Quantity.to_exact(q: Quantity, unit: Unit) -> Quantity fails { seroni.Error } {
+    let f = q.fraction_in(unit)?
+    Quantity { value: f.top.divide_exact(f.bottom)?, unit: unit.clone() }
+}
+priv fn additive(u: Unit) fails { seroni.Error } { if u.dimension() == .Temperature { fail wrong("TEMPERATURE_NOT_ADDITIVE", "Temperatures cannot be added or multiplied.") } }
+priv fn Quantity.other(a: Quantity, b: Quantity) -> Decimal fails { seroni.Error } {
+    additive(a.unit)?
+    additive(b.unit)?
+    if a.unit == b.unit { b.value.clone() } else { b.to_exact(a.unit)?.value.clone() }
+}
+/// In the unit of `a`; `b` must convert to it exactly.
+pub fn Quantity.plus(a: Quantity, b: Quantity) -> Quantity fails { seroni.Error } { Quantity { value: a.value.plus(a.other(b)?), unit: a.unit.clone() } }
+pub fn Quantity.minus(a: Quantity, b: Quantity) -> Quantity fails { seroni.Error } { Quantity { value: a.value.minus(a.other(b)?), unit: a.unit.clone() } }
+pub fn Quantity.times(q: Quantity, factor: Decimal) -> Quantity fails { seroni.Error } {
+    additive(q.unit)?
+    Quantity { value: q.value.times(factor), unit: q.unit.clone() }
+}
+/// Which is more, whatever their units of one dimension are. Of a packaging unit, only two of the same can be compared.
+pub fn Quantity.compare(a: Quantity, b: Quantity) -> std.Ordering fails { seroni.Error } {
+    if a.unit == b.unit { return std.Ord.cmp(a.value, b.value) }
+    a.fraction_in(b.unit)?.compare(Fraction { top: b.value.clone(), bottom: Decimal.whole(1) })
+}
+pub fn Quantity.is_zero(q: Quantity) -> bool { q.value.is_zero() }
+pub fn Quantity.sign(q: Quantity) -> i64 { q.value.sign() }
+
+// ---- packaging ----
+
+/// How one product is packed: `Packaging.of(C62)?.level(XCT, 24)?.level(XPX, 40)?` has 24 in a carton and 40 cartons on a pallet.
+@derive(Eq, Show)
+pub struct Packaging {
+    priv levels: Vec<Unit>,
+    /// How many of the smallest unit each holds.
+    priv sizes: Vec<Decimal>,
+}
+
+priv fn badly_packed(why: str) -> seroni.Error { wrong("PACKAGING_INVALID", why) }
+/// From its smallest unit on, a count or a mass.
+pub fn Packaging.of(first: Unit) -> Packaging fails { seroni.Error } {
+    let d = first.dimension()
+    if d != .Count && d != .Mass { fail badly_packed("The first unit must be a count or a mass.") }
+    Packaging { levels: [first.clone()], sizes: [Decimal.whole(1)] }
+}
+/// One level up: how many of the one below it holds.
+pub fn Packaging.level(p: Packaging, unit: Unit, holds: i64) -> Packaging fails { seroni.Error } {
+    if unit.dimension() != .Packaging { fail badly_packed("A level above the first must be a packaging unit.") }
+    if p.levels.contains(unit) { fail badly_packed("A unit is there twice.") }
+    if holds <= 0 { fail badly_packed("A level holds at least one of the level below.") }
+    let out = p.clone()
+    out.levels.push(unit.clone())
+    out.sizes.push(p.sizes[p.sizes.len() - 1].times(Decimal.whole(holds)))
+    out
+}
+/// From the smallest up.
+pub fn Packaging.levels(p: Packaging) -> Vec<Unit> { p.levels.clone() }
+priv fn Packaging.size(p: Packaging, unit: Unit) -> Decimal fails { seroni.Error } {
+    for i in 0..p.levels.len() { if p.levels[i] == unit { return p.sizes[i].clone() } }
+    fail wrong("UNIT_NOT_IN_PACKAGING", "The product is not packed in this unit.")
+}
+pub fn Packaging.convert(p: Packaging, q: Quantity, to: Unit, scale: i64, how: Rounding) -> Quantity fails { seroni.Error } requires scale >= 0 && scale <= 1000 {
+    let top = q.value.times(p.size(q.unit)?)
+    Quantity { value: top.divide(p.size(to)?, scale, how)?, unit: to.clone() }
+}
+pub fn Packaging.convert_exact(p: Packaging, q: Quantity, to: Unit) -> Quantity fails { seroni.Error } {
+    let top = q.value.times(p.size(q.unit)?)
+    Quantity { value: top.divide_exact(p.size(to)?)?, unit: to.clone() }
+}
+/// Whole units from the largest down, zeros too, with what is left at the smallest: 1000 are 1 pallet, 1 carton and 16.
+pub fn Packaging.breakdown(p: Packaging, q: Quantity) -> Vec<Quantity> fails { seroni.Error } {
+    let rest = q.value.abs().times(p.size(q.unit)?)
+    let out: Vec<Quantity> = []
+    let at = p.levels.len()
+    while at > 0 {
+        at -= 1
+        let n = if at == 0 { rest.clone() } else { rest.divide(p.sizes[at], 0, .Floor)? }
+        rest = rest.minus(n.times(p.sizes[at]))
+        out.push(Quantity { value: if q.sign() < 0 { n.negate() } else { n.clone() }, unit: p.levels[at].clone() })
+    }
+    out
+}
+
+// ---- prices and freight ----
+
+/// A price for one of a unit, such as 0.40 ZAR for each kilogram.
+@derive(Eq, seroni.http.Described)
+pub struct UnitPrice { priv price: Money, priv per: Unit }
+impl std.Show for UnitPrice { fn show(x: Self, mut s: str) { s.push("${x.price}/${x.per}") } }
+
+pub fn UnitPrice.new(price: Money, per: Unit) -> UnitPrice fails { seroni.Error } {
+    if per.dimension() == .Packaging { fail wrong("NO_CONVERSION", "A price for a pallet or a carton cannot be converted; give one for what is in it.") }
+    additive(per)?
+    UnitPrice { price: price.clone(), per: per.clone() }
+}
+pub fn UnitPrice.price(p: UnitPrice) -> Money { p.price.clone() }
+pub fn UnitPrice.per(p: UnitPrice) -> Unit { p.per.clone() }
+/// What the quantity costs, whatever its unit of that dimension is: computed exactly, and rounded once.
+pub fn UnitPrice.times(p: UnitPrice, q: Quantity, scale: i64, how: Rounding) -> Money fails { seroni.Error } requires scale >= 0 && scale <= 1000 {
+    let f = q.fraction_in(p.per)?.times(p.price.amount)
+    Money { amount: f.top.divide(f.bottom, scale, how)?, currency: p.price.currency.clone() }
+}
+pub fn UnitPrice.times_exact(p: UnitPrice, q: Quantity) -> Money fails { seroni.Error } { p.price.times(q.to_exact(p.per)?.value) }
+
+/// What a carrier reckons a volume to weigh.
+@derive(Eq, Show)
+pub struct DensityFactor { priv kilograms: Decimal, priv cubic_metres: Decimal }
+priv fn density(kilograms: Decimal, cubic_metres: Decimal) -> DensityFactor fails { seroni.Error } {
+    if kilograms.sign() <= 0 || cubic_metres.sign() <= 0 { fail wrong("RATE_INVALID", "The factor is above zero.") }
+    DensityFactor { kilograms: kilograms.clone(), cubic_metres: cubic_metres.clone() }
+}
+/// 167 for air, 333 for road.
+pub fn DensityFactor.kg_per_cubic_metre(kg: Decimal) -> DensityFactor fails { seroni.Error } { density(kg, Decimal.whole(1))? }
+/// So many cubic centimetres for each kilogram, such as 6000.
+pub fn DensityFactor.divisor(cubic_centimetres: Decimal) -> DensityFactor fails { seroni.Error } { density(Decimal.whole(1000000), cubic_centimetres)? }
+
+/// What freight is paid for: the weight, or what the volume counts for when that is more. In kilograms, rounded once.
+pub fn chargeable_weight(actual: Quantity, volume: Quantity, factor: DensityFactor, scale: i64, how: Rounding) -> Quantity fails { seroni.Error } requires scale >= 0 && scale <= 1000 {
+    if actual.unit.dimension() != .Mass || volume.unit.dimension() != .Volume { fail wrong("DIMENSION_MISMATCH", "It takes a weight and a volume.") }
+    let weight = actual.fraction_in(KGM)?
+    let counted = volume.fraction_in(MTQ)?.times(factor.kilograms).over(factor.cubic_metres)
+    let more = if weight.compare(counted) == .Less { counted } else { weight }
+    Quantity { value: more.top.divide(more.bottom, scale, how)?, unit: KGM.clone() }
+}
