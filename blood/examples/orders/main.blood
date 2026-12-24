@@ -113,7 +113,7 @@ priv fn start(args: [str]) -> u8 needs {
     // The platform's address as a browser reaches it. Here it is the one that signs people in.
     let live = seroni.pages.gateway_of("$issuer/api", local) catch { e => { problems.push(e.why); seroni.pages.Found {} } }
     if live.warning is .Some(w) { seroni.http.RequestLog.line("warning $w") }
-    let site = seroni.pages.Site { gateway: live.gateway, styles: [seroni.kit.STYLE] }
+    let site = seroni.pages.Site { gateway: live.gateway, styles: [seroni.kit.STYLE], sign_in: "/auth/login" }
     for p in site.problems() { problems.push(p.clone()) }
     let words = texts() catch { e => fail not_started("a catalog is wrong: ${e.why}") }
     let flags = seroni.flags.all_of([photos_wanted()])

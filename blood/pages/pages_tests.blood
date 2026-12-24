@@ -117,7 +117,8 @@ test "a page, its content for an open one, and the scripts" {
         }
         let still = ask(seroni.pages.Site {}, "/board")?
         assert !still.body.contains("fc-push") && still.header("content-security-policy").contains("connect-src 'self';")
-        assert seroni.pages.Site { prefix: "/", styles: ["//x"] }.problems().len() == 2
+        assert seroni.pages.Site { prefix: "/", styles: ["//x"], sign_in: "/a'b" }.problems().len() == 3 && seroni.pages.Site { sign_in: "//x" }.problems().len() == 1
+        assert ask(seroni.pages.Site { sign_in: "/auth/login" }, "/board")?.body.contains("location.assign(&#39;/auth/login?returnTo=&#39; + encodeURIComponent(") && !still.body.contains("datastar-fetch")
     }
 }
 

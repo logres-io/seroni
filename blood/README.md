@@ -273,7 +273,8 @@ only a signal, and shows nothing of the push. While the gateway cannot be used t
 `gateway_of(url, local)` takes the platform's address as a browser reaches it, with `/api` behind it, and `Site` puts it in the
 page's policy. Without a gateway `listener` is empty and the page does not update by itself. An operator adds the service's
 origin to the platform's allowed origins. `WithPages(site)` serves the scripts. The policy allows no `<style>`, so name your
-own style sheets in `Site.styles`. The page of an order in the example is `/orders/{id}/page`.
+own style sheets in `Site.styles`. With `sign_in: "/auth/login"` a page that is open when its session ends goes to the sign-in at its next
+fetch, and comes back. The page of an order in the example is `/orders/{id}/page`.
 
 ### Components
 
@@ -724,7 +725,7 @@ A test provides `seroni.trace.Spans.None`.
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
 - **Of pages, these are not built:** a theme of the application or of
-  a client, the redirect of an open page whose session ended, streams that the service holds
+  a client, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores:** the routes behind the
   links of a store in memory or in a folder hold the whole body, so a value or a part has 64 MiB at most there unless the store
