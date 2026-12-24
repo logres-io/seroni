@@ -6,8 +6,8 @@ require (
 	github.com/a-h/templ v0.3.1118
 	github.com/andybalholm/brotli v1.3.0
 	golang.org/x/net v0.62.0
-	seroni.logres.io/go v0.22.0
-	seroni.logres.io/go/ui v0.14.1
+	seroni.logres.io/go v0.25.0
+	seroni.logres.io/go/ui v0.14.2
 )
 
 require (
@@ -33,7 +33,6 @@ require (
 	github.com/xi2/xz v0.0.0-20171230120015-48954b6210f8 // indirect
 	github.com/yuin/goldmark v1.8.7 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
-	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
