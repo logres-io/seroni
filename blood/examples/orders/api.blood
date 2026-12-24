@@ -27,6 +27,7 @@ pub fn routes() -> Vec<seroni.http.Route> {
         seroni.http.get("health", "/health", .Public),
         orders.get("listOrders", "").describe("List orders")
             .query(seroni.http.int32("limit").or("100")).answers(200, seroni.http.model<OrderList>()),
+        seroni.http.get("orderPage", "/orders/{id}/page", .Permission(READ)),
         order.get("getOrder", "").describe("Read an order").answers(200, seroni.http.model<OrderView>()),
         orders.post("placeOrder", "", .Permission(PLACE)).describe("Place an order")
             .takes(seroni.http.model<NewOrder>()).answers(201, seroni.http.model<OrderView>())
@@ -41,7 +42,7 @@ priv fn view_of(o: Order) -> OrderView {
     OrderView { id: o.id.clone(), version: o.version, customer: o.customer.clone(), quantity: o.quantity, status: o.status.clone() }
 }
 
-pub layer OrdersApi(pool: sql.pg.Pool, platform: str): seroni.http.Api needs {
+pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site): seroni.http.Api needs {
     seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
     seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
@@ -65,6 +66,10 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str): seroni.http.Api needs {
                 http.Response.json(200, OrderList { items: views })
             }
             "getOrder" => http.Response.json(200, view_of(one(mut lease.conn, call.param("id")?, cx)?))
+            "orderPage" => {
+                let o = one(mut lease.conn, call.param("id")?, cx)?
+                site.answer(call, "Order ${o.id}", order_html(site, o)?)
+            }
             "placeOrder" => {
                 let body: NewOrder = call.json()?
                 let id = seroni.new_id("ord")

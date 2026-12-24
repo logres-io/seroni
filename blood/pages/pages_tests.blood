@@ -1,0 +1,117 @@
+/// The shared fixtures of `<fc-push>`, what may not be in one, and the scripts.
+namespace seroni.pages.pages_test
+
+priv fn text(c: std.json.Cursor, name: str) -> Option<str> fails { std.json.Bad } {
+    if c.get_field(name)? is .Some(v) { .Some(v.as_str()?) } else { .None }
+}
+
+test "the listener's fixtures" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        let wrong: Vec<str> = []
+        for name in ["default", "event", "event-refresh", "gateway-path", "longest-topic", "loopback", "loopback-https", "loopback-ip", "topics"] {
+            let at = "../ui-kit/fixtures/push-listener/$name"
+            let p = std.json.Cursor.new(std.sys.Fs.read_text("$at.json")?).field("props")?
+            let topics: Vec<str> = []
+            let list = p.field("topics")?
+            while list.next_elem()? is .Some(t) { topics.push(t.as_str()?) }
+            let found = seroni.pages.gateway_of(p.field("gateway")?.as_str()?, p.get_field("allowLoopback")? is .Some(_))?
+            let gateway = match found.gateway { .Some(g) => g, .None => fail seroni.pages.BadGateway { why: "$name has no gateway" } }
+            let l = seroni.pages.Listener { id: p.field("id")?.as_str()?, gateway, topics, ticket_path: p.field("ticketUrl")?.as_str()?, refresh: text(p, "refresh")?, event: text(p, "event")? ?? "fc-push" }
+            if l.html()?.as_str() != std.sys.Fs.read_text("$at.html")?.trim() { wrong.push(name.clone()) }
+            count += 1
+        }
+        let files: u64 = 0
+        for e in std.sys.Fs.list("../ui-kit/fixtures/push-listener")? { if e.name.ends_with(".json") { files += 1 } }
+        assert wrong == [] && count == files
+    }
+}
+
+priv fn gateway() -> seroni.pages.Gateway fails { seroni.pages.BadGateway } {
+    match seroni.pages.gateway_of("https://platform.example.com/api", false)?.gateway { .Some(g) => g, .None => fail seroni.pages.BadGateway { why: "none" } }
+}
+
+test "a gateway that a page may not call" {
+    let taken: Vec<str> = []
+    for url in ["https://p.example.com/api/", "https://*.example.com", "https://P.example.com", "https://u@p.example.com", "https://p.example.com:0", "https://p.example.com:65536", "https://p.example.com/a?b", "wss://p.example.com", "http://[::1]:8080/api", "https://p.example.com\n", "http://localhost:99999"] {
+        for local in [true, false] { if (try seroni.pages.gateway_of(url, local)) is .Ok(_) { taken.push(url.clone()) } }
+    }
+    assert taken == []
+    assert (try seroni.pages.gateway_of("http://localhost:8080/api", false)) is .Err(_)
+    assert (try seroni.pages.gateway_of("http://platform:8080/api", false)) is .Err(_)
+    let inside = seroni.pages.gateway_of("http://platform:8080/api", true)?
+    assert inside.gateway is .None && inside.warning is .Some(_)
+    assert seroni.pages.gateway_of("", false)? == seroni.pages.Found {}
+}
+
+test "what may not be in a listener" {
+    let good = seroni.pages.Listener { id: "a", gateway: gateway()?, topics: ["orders:board"] }
+    assert (try good.html()) is .Ok(_)
+    let g = gateway()?
+    let many = ["orders:t$i" for i in 0..101]
+    let wrong: Vec<seroni.pages.Listener> = [
+        seroni.pages.Listener { id: "1a", gateway: g.clone(), topics: ["orders:board"] },
+        seroni.pages.Listener { id: "a\" x=\"", gateway: g.clone(), topics: ["orders:board"] },
+        seroni.pages.Listener { id: "a", gateway: g.clone(), topics: [] },
+        seroni.pages.Listener { id: "a", gateway: g.clone(), topics: many },
+        seroni.pages.Listener { id: "a", gateway: g.clone(), topics: ["orders:{id}"] },
+        seroni.pages.Listener { id: "a", gateway: g.clone(), topics: ["orders:*"] },
+        seroni.pages.Listener { id: "a", gateway: g.clone(), topics: ["orders:board", "orders:board"] },
+        seroni.pages.Listener { id: "a", gateway: g.clone(), topics: ["orders:board"], refresh: .Some("//evil.example.com") },
+        seroni.pages.Listener { id: "a", gateway: g.clone(), topics: ["orders:board"], refresh: .Some("/a?b=c") },
+        seroni.pages.Listener { id: "a", gateway: g.clone(), topics: ["orders:board"], ticket_path: "https://evil.example.com" },
+        seroni.pages.Listener { id: "a", gateway: g.clone(), topics: ["orders:board"], event: "click" },
+        seroni.pages.Listener { id: "a", gateway: g.clone(), topics: ["orders:board"], event: "datastar-fetch" },
+    ]
+    let taken: Vec<u64> = []
+    for i in 0..wrong.len() { if (try wrong[i].html()) is .Ok(_) { taken.push(i) } }
+    assert taken == []
+}
+
+priv layer Board(site: seroni.pages.Site): seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("board", "/board", .Public)] }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        let b = http.HtmlBuf.new()
+        b.elem("p", [], "2 < 3\nand more")
+        b.safe(site.listener("live", "/board", ["orders:board"])?)
+        site.answer(call, "Board & more", b.finish())
+    }
+}
+
+priv fn ask(site: seroni.pages.Site, path: str, more: str = "") -> seroni.http.Answer needs { std.sys.Clock, std.sys.Random } fails { http.RouteConflict } {
+    let wire = ""
+    provide { seroni.Ids.Live, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet } {
+        provide { Board(site) } { provide { seroni.pages.WithPages(site) } { wire = seroni.http.send("GET $path HTTP/1.1\r\nHost: a\r\n$more\r\n")? } }
+    }
+    seroni.http.read_answer(wire)
+}
+
+test "a page, its content for an open one, and the scripts" {
+    provide { std.sys.Host } {
+        let site = seroni.pages.Site { gateway: .Some(gateway()?), styles: ["/own.css"] }
+        assert site.problems().is_empty()
+        let page = ask(site, "/board")?
+        assert page.status == 200 && page.body.starts_with("<!doctype html>") && page.body.contains("<title>Board &amp; more</title>")
+        assert page.body.contains("<main id=\"fw-page\"><p>2 &lt; 3\nand more</p><fc-push id=\"live\" hidden ")
+        assert page.header("content-security-policy").contains("connect-src 'self' https://platform.example.com;")
+        let open = ask(site, "/board", "Datastar-Request: true\r\n")?
+        assert open.header("content-type") == "text/event-stream"
+        assert open.body.starts_with("event: datastar-patch-elements\ndata: elements <main id=\"fw-page\"><p>2 &lt; 3\ndata: elements and more</p>") && open.body.ends_with("</main>\n\n")
+        for name in ["datastar.js", "fc-push.js"] {
+            let from = page.body.split("src=\"")
+            let src = ""
+            for f in from { if f.contains("/$name\"") { src = f.split("\"")[0].clone() } }
+            assert !src.is_empty()
+            let js = ask(site, src)?
+            let shared = std.sys.Fs.read_text("../go/ui/assets/files/$name")?
+            assert js.status == 200 && js.body == shared
+            assert js.header("cache-control").contains("immutable")
+            // It fails after a change of the shared file: run tools/embed_files.py.
+            assert src.contains(std.enc.hex_str(std.crypto.sha256(shared))[..16])
+            assert ask(site, "/ui/assets/0/$name")?.status == 404
+        }
+        let still = ask(seroni.pages.Site {}, "/board")?
+        assert !still.body.contains("fc-push") && still.header("content-security-policy").contains("connect-src 'self';")
+        assert seroni.pages.Site { prefix: "/", styles: ["//x"], lang: "\"" }.problems().len() == 3
+    }
+}

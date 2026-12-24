@@ -91,6 +91,11 @@ priv fn start(args: [str]) -> u8 needs {
     if traced is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
     for p in seroni.metrics.problems(families()) { problems.push(p.clone()) }
     for p in cors.problems() { problems.push(p.clone()) }
+    // The platform's address as a browser reaches it. Here it is the one that signs people in.
+    let live = seroni.pages.gateway_of("$issuer/api", local) catch { e => { problems.push(e.why); seroni.pages.Found {} } }
+    if live.warning is .Some(w) { seroni.http.RequestLog.line("warning $w") }
+    let site = seroni.pages.Site { gateway: live.gateway }
+    for p in site.problems() { problems.push(p.clone()) }
     if !problems.is_empty() { fail not_started(std.text.join(problems, "\n  ")) }
     let .Ok(topics) = move push else { fail not_started("the topics are wrong") }
     let .Ok(mail_set) = move mail else { fail not_started("the mail settings are wrong") }
@@ -128,9 +133,9 @@ priv fn start(args: [str]) -> u8 needs {
         provide { http.ClientFetch(client) } {
             provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), seroni.auth.database.FieldReplay(pool), seroni.auth.FieldPermissions.ByMode(field_grants()), Parcels(pool), Jobs(pool), seroni.locks.database.Store(pool), seroni.logres.JobQueue.Memory(100) } {
                 provide { seroni.auth.Keys.Remote, seroni.logres.ServiceAccount.Remote(own_id, own_secret) } {
-                    provide { OrdersApi(pool, issuer.clone()), seroni.auth.Browser(sign_in, "orders") } {
+                    provide { OrdersApi(pool, issuer.clone(), site), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
-                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()) } {
+                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()) } {
                             // The platform is not needed to serve: a sync that fails is only said.
                             if on_boot && seroni.logres.sync(issuer, definitions(), "orders", reach, false, .Some(topics.clone())) != 0 {
                                 seroni.http.RequestLog.line("warning the definitions were not all sent at start-up; the service continues")

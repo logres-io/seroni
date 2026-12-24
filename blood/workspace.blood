@@ -1,5 +1,5 @@
 Workspace {
-    members: ["core", "config", "metrics", "trace", "trace-export", "mail", "mail-senders", "data", "http", "http-settings", "auth", "auth-database", "idempotency-database", "locks", "locks-database", "workflow", "redis", "logres", "logres-settings", "logres-workflows", "examples/orders"]
+    members: ["core", "config", "metrics", "trace", "trace-export", "mail", "mail-senders", "data", "http", "http-settings", "auth", "auth-database", "idempotency-database", "locks", "locks-database", "workflow", "redis", "pages", "logres", "logres-settings", "logres-workflows", "examples/orders"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
     ]

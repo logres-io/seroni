@@ -21,6 +21,7 @@ writes, because the port is not released.
 | `logres-settings` (`seroni.logres.settings`) | the `push.*` and `workflow.*` settings |
 | `workflow` (`seroni.workflow`) | durable workflows in PostgreSQL: the states, their diagram, the engine, the repair |
 | `logres-workflows` (`seroni.logres.workflows`) | the route that the platform's wake-ups come to, and the repair beside the server |
+| `pages` (`seroni.pages`) | pages that the service renders, and `<fc-push>`, which updates an open one |
 | `metrics` (`seroni.metrics`) | counters, gauges and timers, in the text that Prometheus reads |
 | `mail` (`seroni.mail`) | messages, and what is checked before one is sent |
 | `mail-senders` (`seroni.mail.senders`) | the platform, SMTP or printing as the way out, and the `mail.*` settings |
@@ -115,8 +116,7 @@ rules against other sites are the same and come first. The handler reads it with
 `all(name)` and `files`. A form that cannot be read is a `400 INVALID_FORM`. A file's name and type are what the browser
 said, and nothing has checked them. The whole body is in memory, so set `.limit(bytes)` on a route that takes files.
 
-A form's fields are not in the OpenAPI document, and `.takes(..)` still describes JSON. Rendering pages, and the message
-after a redirect, are not built.
+A form's fields are not in the OpenAPI document, and `.takes(..)` still describes JSON. The message after a redirect is not built.
 
 ## Deliveries from the platform
 
@@ -157,6 +157,20 @@ API.
 
 `push.ticket.key` is `{kid}:{base64url of a 32-byte Ed25519 seed}`. To change it, put the new key first and the old one after a
 comma, and run `sync`.
+
+## Pages that show a change at once
+
+`seroni.pages` is for pages that the service renders itself. `site.answer(call, title, content)` answers with a whole
+document or, to a request from a page that is open, with only its content; Datastar puts that in place. `content` is made
+with `http.HtmlBuf`, which escapes texts. `site.listener("order-live", path, [topic], "/api/push/ticket")` in it is an
+`<fc-push>` element: a push on the topic makes the page ask for `path` again, through the usual checks of that route. It is
+only a signal, and shows nothing of the push. While the gateway cannot be used the page asks every 15 seconds instead.
+
+`gateway_of(url, local)` takes the platform's address as a browser reaches it, with `/api` behind it, and `Site` puts it in the
+page's policy. Without a gateway `listener` is empty and the page does not update by itself. An operator adds the service's
+origin to the platform's allowed origins. `WithPages(site)` serves the scripts. The policy allows no `<style>`, so name your
+own style sheets in `Site.styles`. The page of an order in the example is `/orders/{id}/page`.
+
 
 ## Dispatch jobs
 
@@ -352,4 +366,6 @@ A test provides `seroni.trace.Spans.None`.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- Not built: MCP tools for AI agents (`mcp`), pages that listen to pushes (`<fc-push>`).
+- **Of pages, these are not built:** the kit's components and its style sheet, translations, streams that the service holds
+  itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
+- Not built: MCP tools for AI agents (`mcp`).

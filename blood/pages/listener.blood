@@ -1,0 +1,86 @@
+/// The element that listens at the platform's push gateway (server-rendered-ui contract, section 21). A push is only
+/// the signal: the page then asks the service again, and what it shows went through the usual checks.
+namespace seroni.pages
+
+/// A gateway that a page may listen at: made by `gateway_of` only.
+@derive(Eq, Show)
+pub struct Gateway { priv url: str, priv origin: str }
+
+/// What the configured address gives. Without a gateway pages do not update by themselves; `warning` says why.
+@derive(Eq, Show)
+pub struct Found { pub gateway: Option<Gateway> = .None, pub warning: Option<str> = .None }
+
+@derive(Eq, Show)
+pub struct BadGateway { pub why: str }
+
+/// The gateway at `url`, which is the platform's address as a browser reaches it with `/api` behind it. An empty one is
+/// no gateway. `local` also takes plain http on `localhost` and `127.0.0.1`, and is for APP_ENV `local` and `test` only.
+pub fn gateway_of(url: str, local: bool) -> Found fails { BadGateway } {
+    if url.is_empty() { return Found {} }
+    if origin_of("https://[a-z0-9-]+(\\.[a-z0-9-]+)*", url) is .Some(o) { return Found { gateway: .Some(Gateway { url: url.clone(), origin: o }) } }
+    if origin_of("http://(localhost|127\\.0\\.0\\.1)", url) is .Some(o) {
+        if local { return Found { gateway: .Some(Gateway { url: url.clone(), origin: o }) } }
+        fail BadGateway { why: "a push gateway with plain http is for APP_ENV local and test only" }
+    }
+    // The address inside a container network, which no browser reaches.
+    if local && origin_of("http://[a-z0-9-]+(\\.[a-z0-9-]+)*", url) is .Some(_) {
+        return Found { warning: .Some("the push gateway is plain http on a host that is not localhost or 127.0.0.1, which a page may not call; pages do not update by themselves") }
+    }
+    fail BadGateway { why: "the push gateway must be https://host[:port] and then path segments, for example https://platform.example.com/api" }
+}
+
+/// The origin of a URL made of `host`, a port and path segments.
+priv fn origin_of(host: str, url: str) -> Option<str> {
+    if !is("$host(:[1-9][0-9]{0,4})?(/[A-Za-z0-9_-]+)*", url) { return .None }
+    let parts = url.split("/")
+    let origin = "${parts[0]}//${parts[2]}"
+    let port = parts[2].split(":")
+    if port.len() == 2 && (std.text.parse_u64(port[1]) ?? 0) > 65535 { return .None }
+    .Some(origin)
+}
+
+/// `<fc-push>`: it listens to `topics` and dispatches the event `event`, at once when a push arrives and every
+/// 15 seconds while the gateway cannot be used.
+pub struct Listener {
+    pub id: str,
+    pub gateway: Gateway,
+    /// 1 to 100, never a pattern. The ticket route checks each of them for whoever is signed in.
+    pub topics: Vec<str>,
+    /// The page's own path, usually. Without it the element only dispatches its event.
+    pub refresh: Option<str> = .None,
+    pub ticket_path: str = "/ui/push/ticket",
+    pub event: str = "fc-push",
+}
+
+/// The element. A value that may not be in a page is a mistake of the program: the page is then a 500.
+pub fn Listener.html(l: Listener) -> http.SafeHtml fails { seroni.Error } {
+    if !is("[A-Za-z][A-Za-z0-9_-]*", l.id) { fail wrong("the id", l.id) }
+    if l.topics.is_empty() || l.topics.len() > 100 { fail wrong("the number of topics", "${l.topics.len()}") }
+    let seen: Vec<str> = []
+    for t in l.topics {
+        if t.len() > 255 || !is("[a-z][a-z0-9-]*(:[0-9A-Za-z_.-]+)+", t) || seen.contains(t) { fail wrong("the topic", t) }
+        seen.push(t.clone())
+    }
+    if !is_path(l.ticket_path) { fail wrong("the ticket path", l.ticket_path) }
+    if l.event.len() > 64 || !is("[a-z][a-z0-9]*(-[a-z0-9]+)+", l.event) || l.event.starts_with("datastar-") { fail wrong("the event", l.event) }
+    let refresh = match l.refresh {
+        .Some(p) => {
+            if !is_path(p) { fail wrong("the path to refresh", p) }
+            " data-refresh-url=\"$p\" data-on:${l.event}=\"@get(el.dataset.refreshUrl)\""
+        }
+        .None => ""
+    }
+    // Every value matched a pattern without a character that HTML gives a meaning.
+    http.SafeHtml.raw_trusted("<fc-push id=\"${l.id}\" hidden data-gateway=\"${l.gateway.url}\" data-topics=\"${std.text.join(l.topics, " ")}\" data-ticket-url=\"${l.ticket_path}\" data-event=\"${l.event}\"$refresh></fc-push>")
+}
+
+priv fn wrong(what: str, value: str) -> seroni.Error { seroni.internal("PAGE", "$what of a push listener cannot be '$value'") }
+
+/// A path of this service, without a query.
+priv fn is_path(p: str) -> bool { !p.starts_with("//") && is("/[A-Za-z0-9/_-]*", p) }
+
+/// Whether the whole of `text` matches `pattern`.
+priv fn is(pattern: str, text: str) -> bool {
+    let m = regex.Matcher.compile("^(?:$pattern)$$", budget: .Runtime) catch { _ => return false }
+    regex.is_match(m, text)
+}

@@ -1,0 +1,94 @@
+/// Documents, the changes sent to an open one, and the two scripts they load.
+namespace seroni.pages
+
+/// How the service's pages are made.
+pub struct Site {
+    pub gateway: Option<Gateway> = .None,
+    /// Where the scripts are: `{prefix}/assets/..`.
+    pub prefix: str = "/ui",
+    /// Paths of the service's own style sheets. The policy allows no `<style>` in a page.
+    pub styles: Vec<str> = [],
+    pub lang: str = "en",
+}
+
+/// Everything wrong with it. A service does not start with any.
+pub fn Site.problems(s: Site) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.prefix.len() < 2 || s.prefix.ends_with("/") || !is_path(s.prefix) { out.push("the prefix '${s.prefix}' of the pages must be like /ui") }
+    for x in s.styles { if !is("/[A-Za-z0-9/_.-]*", x) || x.starts_with("//") { out.push("the style sheet '$x' must be a path of this service") } }
+    if !is("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*", s.lang) { out.push("the language '${s.lang}' of the pages must be like en or en-GB") }
+    out
+}
+
+/// What a page may load and call: this service, and the gateway. Datastar compiles the expressions of `data-*`
+/// attributes, so 'unsafe-eval' has to be allowed: never write what a user typed without escaping it.
+pub fn Site.policy(s: Site) -> str {
+    let gateway = match s.gateway { .Some(g) => " ${g.origin}", .None => "" }
+    "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'$gateway; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+}
+
+/// The element that refreshes the page at `path` when one of the topics gets a push, or nothing without a gateway.
+pub fn Site.listener(s: Site, id: str, path: str, topics: Vec<str>, ticket_path: str = "/ui/push/ticket") -> http.SafeHtml fails { seroni.Error } {
+    match s.gateway {
+        .Some(g) => Listener { id: id.clone(), gateway: g.clone(), topics: topics.clone(), refresh: .Some(path.clone()), ticket_path: ticket_path.clone() }.html()?
+        .None => http.SafeHtml.raw_trusted("")
+    }
+}
+
+/// The page, or only its content when the request came from an open one. `content` is written with
+/// `http.HtmlBuf`, which escapes texts.
+pub fn Site.answer(s: Site, call: seroni.http.Call, title: str, content: http.SafeHtml) -> http.Response {
+    let m = http.HtmlBuf.new()
+    m.raw("<main id=\"fw-page\">")
+    m.safe(content)
+    m.raw("</main>")
+    let main = m.finish()
+    if from_open_page(call.head) { return patch(move main) }
+    let b = http.HtmlBuf.new()
+    b.raw("<!doctype html><html lang=\"${s.lang}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+    b.elem("title", [], title)
+    for x in s.styles { b.raw("<link rel=\"stylesheet\" href=\"$x\">") }
+    b.raw("<script type=\"module\" src=\"${s.prefix}/assets/$DATASTAR_VERSION/datastar.js\"></script>")
+    if s.gateway is .Some(_) { b.raw("<script defer src=\"${s.prefix}/assets/$FC_PUSH_VERSION/fc-push.js\"></script>") }
+    b.raw("</head><body>")
+    b.safe(main)
+    b.raw("</body></html>")
+    http.Response.html(200, b.finish()).with_header("Content-Security-Policy", s.policy()).with_header("Referrer-Policy", "same-origin").with_header("Cache-Control", "no-store")
+}
+
+/// Whether Datastar sent the request, from a page that is open.
+pub fn from_open_page(head: seroni.http.Head) -> bool { head.header("datastar-request") == .Some("true") }
+
+/// Replaces the element with the same id in an open page. What did not change stays as it is.
+pub fn patch(move html: http.SafeHtml) -> http.Response {
+    let text = "event: datastar-patch-elements\n"
+    let whole = html.into_str()
+    for line in std.text.replace(std.text.replace(whole, "\r\n", "\n"), "\r", "\n").split("\n") { text.push("data: elements $line\n") }
+    text.push("\n")
+    http.Response.text(200, text).with_content_type("text/event-stream").with_header("Cache-Control", "no-store")
+}
+
+/// Serves the scripts of the pages. Everybody may read them.
+pub layer WithPages(site: Site): seroni.http.Api needs { seroni.http.Api } {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = inner_routes()
+        all.push(seroni.http.get(SCRIPT, "${site.prefix}/assets/{version}/{name}", .Public))
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != SCRIPT { return inner_handle(call)? }
+        let (version, body) = match call.param("name")? {
+            "datastar.js" => (DATASTAR_VERSION, datastar())
+            "fc-push.js" => (FC_PUSH_VERSION, fc_push())
+            _ => fail no_script()
+        }
+        // The version is in the path, so a browser never has to ask again.
+        if call.param("version")? != version { fail no_script() }
+        http.Response.text(200, body).with_content_type("text/javascript; charset=utf-8").with_header("Cache-Control", "public, max-age=31536000, immutable")
+    }
+}
+
+priv fn no_script() -> seroni.http.Refused { seroni.http.Refused.new(404, "NOT_FOUND", "no route for this path") }
+priv const SCRIPT: str = "pages.script"
+priv fn inner_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn inner_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }
