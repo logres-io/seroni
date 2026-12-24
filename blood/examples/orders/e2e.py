@@ -587,6 +587,9 @@ try:
     check("a cancel by a form leads back to the run", page(f"/{run}/cancel", everything, reason="<script>x</script>")[:2], (303, "/admin/workflows/" + run))
     check("what somebody typed is only text", ("&lt;script&gt;x" in page("/" + run)[2], "<script>x" in page("/" + run)[2]), (True, False))
     check("another client's page is not there", page("/" + run, abroad)[0], 404)
+    def delivery(order): return raw("GET", f"/orders/{order}/page", Authorization=other).text
+    check("an order's page says how far its delivery is", ('<li class="fw-current" aria-current="step">Waiting for the parcel</li>' in delivery(stuck), 'data-state="waiting"' in delivery(stuck), "orders:workflow:" + run in delivery(stuck)), (True, True, True))
+    check("and when it is over", 'data-state="completed"' in delivery(by_courier), True)
     trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
     joined = raw("POST", "/orders", json.dumps({"customer": "Traced", "quantity": 1}), Authorization=other, Content_Type="application/json", traceparent=f"00-{trace}-{span}-01", tracestate="vendor=a")
     _, same, step, flags = joined.headers["traceparent"].split("-")

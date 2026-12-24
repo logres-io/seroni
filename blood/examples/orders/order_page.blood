@@ -1,11 +1,16 @@
 /// The page of one order. It shows a change as soon as the push about it arrives.
 namespace orders
 
-priv fn order_html(site: seroni.pages.Site, o: Order) -> http.SafeHtml fails { seroni.Error } {
+priv fn order_html(site: seroni.pages.Site, o: Order, chased: Option<seroni.logres.workflows.AdminRun>) -> http.SafeHtml fails { seroni.Error } {
     let b = http.HtmlBuf.new()
     b.elem("h1", [], "Order ${o.id}")
     b.elem("p", [], "${o.quantity} for ${o.customer}")
     b.raw("<p role=\"status\">${o.status}</p>")
-    b.safe(site.listener("order-live", "/orders/${o.id}/page", ["orders:order:${o.id}"], "/api/push/ticket")?)
+    let topics: Vec<str> = ["orders:order:${o.id}"]
+    if chased is .Some(run) {
+        b.safe(seroni.logres.workflows.progress_html(run, "Delivery"))
+        topics.push(run.topic.clone())
+    }
+    b.safe(site.listener("order-live", "/orders/${o.id}/page", topics, "/api/push/ticket")?)
     b.finish()
 }

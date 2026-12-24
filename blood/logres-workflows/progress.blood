@@ -1,0 +1,55 @@
+/// How far a run is, for the people it is for (workflows contract, section 10). It goes into a page of the
+/// application, whose route says who may see it.
+namespace seroni.logres.workflows
+
+@derive(Copy, Eq, Show)
+pub enum Reached { Done, Current, Failed, Pending }
+
+@derive(Eq, Show)
+pub struct Milestone { pub label: str, pub reached: Reached }
+
+/// The newest run of a workflow with this attribute, in the caller's client. It uses the page's own connection.
+pub fn latest_run(w: seroni.workflow.Workflows, mut db: pg.Conn, cx: seroni.Context, flow: str, attribute: str, value: str) -> Option<AdminRun>
+    needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let page = list_with(w, mut db, cx, false, RunFilter { flow: flow.clone(), attribute: attribute.clone(), value: value.clone(), limit: 1 })?
+    if page.items.is_empty() { return .None }
+    .Some(page.items[0].clone())
+}
+
+/// The stages that the workflow declares, and how far the run is in them.
+pub fn milestones(r: AdminRun) -> Vec<Milestone> {
+    let stages = r.stages.clone() ?? []
+    let here = stages.len()
+    for i in 0..stages.len() { if r.stage == .Some(stages[i].key.clone()) { here = i } }
+    let out: Vec<Milestone> = []
+    for i in 0..stages.len() {
+        let reached: Reached = if r.state == "COMPLETED" || (here < stages.len() && i < here) { .Done } else if i != here { .Pending } else if r.state == "FAILED" { .Failed } else { .Current }
+        out.push(Milestone { label: stages[i].label.clone(), reached })
+    }
+    out
+}
+
+/// The run as a list of its milestones, with what it waits for. Let the page listen to `r.topic`, so that it follows.
+pub fn progress_html(r: AdminRun, title: str) -> http.SafeHtml {
+    let b = http.HtmlBuf.new()
+    b.open("section", [("class", "fw-workflow"), ("aria-label", title.clone()), ("data-state", std.text.ascii_lower_str(r.state))])
+    b.elem("h2", [], title)
+    b.raw("<ol>")
+    for m in milestones(r) {
+        let word = match m.reached { .Done => "done", .Current => "current", .Failed => "failed", .Pending => "pending" }
+        b.raw(if m.reached == .Current { "<li class=\"fw-$word\" aria-current=\"step\">" } else { "<li class=\"fw-$word\">" })
+        b.text(m.label)
+        // Not by its colour alone.
+        b.raw(match m.reached { .Done => " (done)</li>", .Failed => " (failed)</li>", _ => "</li>" })
+    }
+    b.raw("</ol>")
+    if r.state == "WAITING" {
+        for x in r.activeWaits.clone() ?? [] {
+            if x.waiting && x.label is .Some(label) { b.elem("p", [], label); break }
+        }
+    }
+    if r.state == "FAILED" { b.elem("p", [("role", "alert")], r.errorMessage.clone() ?? "This did not succeed.") }
+    if r.state == "CANCELLED" { b.elem("p", [], "Cancelled.") }
+    b.raw("</section>")
+    b.finish()
+}

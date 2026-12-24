@@ -1,0 +1,25 @@
+/// How far a run is, as people see it.
+namespace seroni.logres.workflows
+
+priv fn run_at(state: str, stage: Option<str>) -> AdminRun {
+    AdminRun {
+        id: "wfr_1", clientId: "acme", workflow: "f", version: 1, state: state.clone(), currentState: "b", stage: stage.clone(),
+        stages: .Some([StageView { key: "a", label: "Asked" }, StageView { key: "b", label: "Checked <b>" }, StageView { key: "c", label: "Paid" }]),
+        startedBy: .None, correlationId: "c", transitions: 1, stateAttempts: 0, wakeAt: .None, createdAt: "", startedAt: .None, updatedAt: "", finishedAt: .None, deadlineAt: .None,
+        cancelRequested: false, cancelReason: .None, purgeWhenFinished: false, purged: false, errorCode: .None, errorStep: .None, errorMessage: .None, attributes: .None, activeWaits: .None, topic: "t",
+    }
+}
+priv fn reached(r: AdminRun) -> Vec<Reached> { [m.reached for m in milestones(r)] }
+
+test "the milestones before the current one are done, and all of them at the end" {
+    let b: Option<str> = .Some("b")
+    assert reached(run_at("RUNNING", b)) == [Reached.Done, Reached.Current, Reached.Pending]
+    assert reached(run_at("FAILED", b)) == [Reached.Done, Reached.Failed, Reached.Pending]
+    assert reached(run_at("COMPLETED", b)) == [Reached.Done, Reached.Done, Reached.Done]
+    assert reached(run_at("QUEUED", .None)) == [Reached.Pending, Reached.Pending, Reached.Pending]
+}
+
+test "a label is text, and a failure is said" {
+    let html = progress_html(run_at("FAILED", .Some("b")), "Payment").into_str()
+    assert html.contains("Checked &lt;b&gt; (failed)") && html.contains("role=\"alert\"") && html.contains("data-state=\"failed\"")
+}

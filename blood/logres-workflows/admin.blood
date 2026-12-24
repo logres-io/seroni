@@ -226,6 +226,13 @@ priv fn asked(mut db: pg.Conn, cx: seroni.Context, s: seroni.data.Statement) -> 
 /// The runs of the caller's client, or with `any` those of every client, newest first.
 pub fn admin_list(w: seroni.workflow.Workflows, pool: sql.pg.Pool, cx: seroni.Context, any: bool, f: RunFilter) -> AdminRuns
     needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+    defer seroni.data.give(pool, move lease)
+    list_with(w, mut lease.conn, cx, any, f)?
+}
+
+priv fn list_with(w: seroni.workflow.Workflows, mut db: pg.Conn, cx: seroni.Context, any: bool, f: RunFilter) -> AdminRuns
+    needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
     let limit = std.num.min(if f.limit < 1 { 25 } else { f.limit }, 200)
     let c = Conditions {}
     if !any { c.add("r.client_id = ", cx.client) } else if !f.client.is_empty() { c.add("r.client_id = ", f.client) }
@@ -242,9 +249,7 @@ pub fn admin_list(w: seroni.workflow.Workflows, pool: sql.pg.Pool, cx: seroni.Co
     }
     let s = seroni.data.Statement.new("SELECT $COLUMNS FROM fw_workflow_runs r${c.text} ORDER BY r.id DESC LIMIT ${limit + 1}")
     for v in c.values { s = s.bind(v) }
-    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
-    defer seroni.data.give(pool, move lease)
-    let items = runs_of(w, mut lease.conn, cx, s)?
+    let items = runs_of(w, mut db, cx, s)?
     let next: Option<str> = .None
     if items.len() > limit.to_u64() {
         let _ = try items.pop()
