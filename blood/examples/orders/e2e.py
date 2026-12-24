@@ -511,6 +511,20 @@ try:
     rows(f"UPDATE fw_workflow_runs SET wake_at = now() - interval '1 second' WHERE id = '{runs(unsent, 'r.id')}'")
     check("an order that waits too long is reported", (wake(unsent)[0], runs(unsent, "state || ' ' || output"), rows(f"SELECT count(*) FROM outbox_messages WHERE type = 'EVENT' AND payload LIKE '%order:late%{unsent}%'")), (200, 'COMPLETED {"status": "LATE"}', "1"))
     check("the log says how a run ended, and nothing of its data", (f"{runs(unsent, 'r.id')} chase-parcel ended: COMPLETED" in open(log.name).read(), unsent in open(log.name).read()), (True, False))
+    # A courier without an account reports the parcel by a signed address.
+    by_courier = json.loads(place("courier-1").text)["id"]
+    wake(by_courier)
+    def courier(order, bearer=other): return raw("POST", f"/orders/{order}/courier-link", Authorization=bearer)
+    def report(url, body='{"status": "SHIPPED"}', method="POST"): return raw(method, url[len(APP):], body, Content_Type="application/json")
+    address = json.loads(courier(by_courier).text)["url"]
+    check("the courier's address", (address.startswith(APP + "/workflow-webhooks/"), courier(order).status), (True, 404))
+    check("one that was changed answers nothing", (report(address[:-3] + ("AAA" if address[-3:] != "AAA" else "BBB")).status, report(address, "{nonsense").status, report(address, '"\\u0000"').status, runs(by_courier, "state")), (403, 400, 400, "WAITING"))
+    check("nor does a GET", report(address, None, "GET").status, 405)
+    told = report(address)
+    check("the courier's report is stored", (told.status, told.text, told.headers["Cache-Control"], rows(f"SELECT resumed_by FROM fw_workflow_resumes WHERE run_id = '{runs(by_courier, 'r.id')}'")), (202, "", "no-store", "svc_workflow_webhook"))
+    check("and ends the wait", (wake(by_courier)[0], runs(by_courier, "state || ' ' || output")), (200, 'COMPLETED {"status": "SHIPPED"}'))
+    check("a second report finds no wait", report(address).status, 404)
+    check("no log line has the address", address.split("/")[-1][:40] in open(log.name).read(), False)
     trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
     joined = raw("POST", "/orders", json.dumps({"customer": "Traced", "quantity": 1}), Authorization=other, Content_Type="application/json", traceparent=f"00-{trace}-{span}-01", tracestate="vendor=a")
     _, same, step, flags = joined.headers["traceparent"].split("-")

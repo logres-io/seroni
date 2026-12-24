@@ -1,0 +1,83 @@
+/// Signed addresses that let a system of somebody else answer a wait (workflows contract, section 8). People do not
+/// approve with them: that is a route of the service, with a permission.
+namespace seroni.workflow
+
+/// The signer. It has no `Show`, because it holds the key.
+pub struct Webhooks {
+    /// Where others reach the service, without `/` at its end.
+    pub base: str,
+    pub key: str,
+    pub prefix: str = "/workflow-webhooks",
+}
+
+/// An address with its own right in it. Whoever has it can answer the wait, so it has no `Show`: only `reveal` gives it.
+pub struct WebhookUrl { priv raw: str }
+pub fn WebhookUrl.reveal(u: WebhookUrl) -> str { u.raw.clone() }
+
+@derive(Eq, Show)
+pub struct Signalled { pub client: str, pub token: str }
+
+/// The names are those of every language.
+@derive(std.Json)
+priv struct Claims { c: str, t: str, e: i64 }
+
+/// Everything wrong with it.
+pub fn Webhooks.problems(h: Webhooks) -> Vec<str> {
+    let out: Vec<str> = []
+    let host = h.base.strip_prefix("https://") ?? (h.base.strip_prefix("http://") ?? "")
+    if host.is_empty() || host.starts_with("/") || host.contains("@") || host.contains("?") || host.contains("#") || host.ends_with("/") {
+        out.push("workflow.webhook-public-base-url must be an absolute http(s) URL with a host and no user info, and no '/' at its end")
+    }
+    if h.key.is_empty() { out.push("workflow.webhook-signing-key is needed for webhook links") }
+    let good = h.prefix.len() > 1 && h.prefix.starts_with("/") && !h.prefix.ends_with("/") && !h.prefix.contains("//")
+    for i in 0..h.prefix.len() {
+        let b = h.prefix.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' || b == '-' || b == '_') { good = false }
+    }
+    if !good { out.push("the prefix of the webhook links must be a literal path") }
+    out
+}
+
+priv const NINETY_DAYS: i64 = 7776000
+
+/// An address that answers `token` of the caller's client for `seconds`, at most 90 days. It is taken with `POST` and
+/// a JSON body, which is the signal's payload.
+pub fn Webhooks.url(h: Webhooks, cx: seroni.Context, token: str, seconds: i64) -> WebhookUrl needs { std.sys.Clock } fails { seroni.Error } {
+    if !is_token(token) { fail misuse("a token is 1 to 255 characters") }
+    if seconds < 1 || seconds > NINETY_DAYS { fail misuse("a webhook link lasts from 1 second to 90 days") }
+    let claims = Claims { c: cx.client.clone(), t: token.trim(), e: std.sys.Clock.wall().ns / 1000000000 + seconds }
+    let payload = std.enc.base64_str(std.json.encode(claims), .UrlNoPad)
+    WebhookUrl { raw: "${h.base}${h.prefix}/$payload.${std.enc.base64_str(std.crypto.hmac_sha256(h.key, payload), .UrlNoPad)}" }
+}
+
+/// What a signed last segment allows, or nothing: why is not said, for it would help to forge one.
+pub fn Webhooks.check(h: Webhooks, signed: str) -> Option<Signalled> needs { std.sys.Clock } {
+    if h.key.is_empty() { return .None }
+    let dot = signed.find(".") catch { _ => return .None }
+    let payload = signed[0..dot].clone()
+    let sent = std.enc.base64_decode_vec(signed[dot + 1..], .UrlNoPad) catch { _ => return .None }
+    if !std.crypto.ct_eq(sent.view_of(), std.crypto.hmac_sha256(h.key, payload)) { return .None }
+    let raw = std.enc.base64_decode_vec(payload, .UrlNoPad) catch { _ => return .None }
+    let claims = std.json.decode<Claims>(std.text.from_utf8_slice(raw.view_of()) catch { _ => return .None }) catch { _ => return .None }
+    if std.sys.Clock.wall().ns / 1000000000 > claims.e || !seroni.is_client_id(claims.c) || !is_token(claims.t) { return .None }
+    .Some(Signalled { client: claims.c.clone(), token: claims.t.clone() })
+}
+
+/// Stores the signal in a transaction of its own and wakes the run. `false` when no active run owns the token.
+/// `payload` must be JSON.
+pub fn signal_run(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, token: str, payload: str) -> bool
+    needs { seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.trace.Spans } fails { seroni.Error } {
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("WORKFLOW", "$e") }
+    defer seroni.data.give(pool, move lease)
+    let _ = seroni.data.command_in(mut lease.conn, cx, "BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail broken(e) }
+    let open = true
+    defer { if open { let _ = try seroni.data.command_in(mut lease.conn, cx, "ROLLBACK") } }
+    let stored = try signal(w, mut lease.conn, cx, Resume { token: token.clone(), payload: payload.clone(), required: true })
+    if stored is .Err(e) {
+        if e.code == WAIT_NOT_FOUND { return false }
+        fail e.clone()
+    }
+    commit(mut lease.conn, cx)?
+    open = false
+    true
+}

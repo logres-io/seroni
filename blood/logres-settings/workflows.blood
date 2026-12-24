@@ -11,6 +11,8 @@ pub fn workflows() -> Vec<seroni.config.Declared> {
         seroni.config.text("workflow.dispatch-pool-code", "The same by its code; not both."),
         seroni.config.duration("workflow.repair-interval", "How often runs are looked for whose wake-up was lost; 0s is never.").or(.Duration(300000000000)),
         seroni.config.duration("workflow.repair-grace", "How late a wake-up must be before the repair does its work.").or(.Duration(120000000000)),
+        seroni.config.text("workflow.webhook-public-base-url", "Where other systems reach the service, for the signed links that answer a wait. Needed for them unless APP_ENV is local or test."),
+        seroni.config.secret("workflow.webhook-signing-key", "The key that signs those links. Needed for them unless APP_ENV is local or test."),
     ]
     [seroni.config.Declared { module: "workflow", setting: s.clone() } for s in all]
 }
@@ -27,4 +29,13 @@ pub fn workflows_of(values: seroni.config.Values, application: str, target_url: 
     if (try values.text("workflow.dispatch-pool-id")) is .Ok(id) { w.pool_id = .Some(id.clone()) }
     if (try values.text("workflow.dispatch-pool-code")) is .Ok(code) { w.pool_code = .Some(code.clone()) }
     (w, seroni.logres.workflows.Repairs { every_ms: values.duration("workflow.repair-interval")? / 1000000 })
+}
+
+/// The signer of webhook links. Where APP_ENV is local or test, `base` and a known key stand in for what is not set.
+/// `Webhooks.problems` says what is missing.
+pub fn webhooks_of(values: seroni.config.Values, base: str) -> seroni.workflow.Webhooks {
+    let local = values.environment == "local" || values.environment == "test"
+    let at = values.text("workflow.webhook-public-base-url") ?? (if local { base.clone() } else { "" })
+    let key = match (try values.secret("workflow.webhook-signing-key")) { .Ok(s) => s.reveal(), .Err(_) => if local { "local-dev-workflow-webhook-signing-key" } else { "" } }
+    seroni.workflow.Webhooks { base: at.strip_suffix("/") ?? at.clone(), key }
 }

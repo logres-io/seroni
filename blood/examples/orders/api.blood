@@ -24,6 +24,9 @@ priv struct NewPhoto {
 /// Send exactly the announced bytes to `url`, with this content type, before `expiresAt`.
 @derive(std.Json, seroni.http.Described)
 priv struct UploadView { method: str, url: str, contentType: str, expiresAt: str }
+/// The courier posts `{"status": "SHIPPED"}` to `url` before `expiresAt`. Whoever has the address can do so.
+@derive(std.Json, seroni.http.Described)
+priv struct CourierView { url: str, expiresAt: str }
 @derive(std.Json, seroni.http.Described)
 priv struct OrderList { items: Vec<OrderView> }
 
@@ -44,6 +47,8 @@ pub fn routes() -> Vec<seroni.http.Route> {
         order.post("addPhoto", "/photo", .Permission(PLACE)).describe("Get a link to upload the parcel's photo")
             .takes(seroni.http.model<NewPhoto>()).answers(201, seroni.http.model<UploadView>()),
         seroni.http.get("photo", "/orders/{id}/photo", .Permission(READ)),
+        order.post("courierLink", "/courier-link", .Permission(PLACE)).describe("Get the address where the courier reports the parcel")
+            .answers(201, seroni.http.model<CourierView>()),
         order.post("cancelOrder", "/cancel", .Permission(CANCEL)).describe("Cancel an order")
             .takes(seroni.http.model<Cancel>()).answers(200, seroni.http.model<OrderView>())
             .error(409, "ORDER_SHIPPED", "a shipped order cannot be cancelled").once(),
@@ -54,7 +59,7 @@ priv fn view_of(o: Order) -> OrderView {
     OrderView { id: o.id.clone(), version: o.version, customer: o.customer.clone(), quantity: o.quantity, status: o.status.clone() }
 }
 
-pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site): seroni.http.Api needs {
+pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, webhooks: seroni.workflow.Webhooks): seroni.http.Api needs {
     seroni.objectstore.Objects, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
     seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
@@ -93,6 +98,13 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site): 
                 let o = one(mut lease.conn, call.param("id")?, cx)?
                 let link = seroni.objectstore.Objects.read_url(photo_key(o), seroni.objectstore.Link { seconds: 60 }) catch { e => fail e.error() }
                 http.Response.empty(302).with_header("Location", link.url).with_header("Cache-Control", "no-store")
+            }
+            // The courier has no account here: the address is its right to end the wait, for as long as the wait lasts.
+            "courierLink" => {
+                let o = one(mut lease.conn, call.param("id")?, cx)?
+                let link = webhooks.url(cx, "parcel:${o.id}", TWO_DAYS_MS / 1000)?
+                let until = std.time.Timestamp { ns: std.sys.Clock.wall().ns + TWO_DAYS_MS * 1000000 }
+                http.Response.json(201, CourierView { url: link.reveal(), expiresAt: std.time.format_rfc3339(until) }).with_header("Cache-Control", "no-store")
             }
             "placeOrder" => {
                 let body: NewOrder = call.json()?

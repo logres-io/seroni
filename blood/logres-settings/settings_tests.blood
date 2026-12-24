@@ -52,6 +52,23 @@ test "push settings: hosting is refused, and what only a host reads is named onc
     }
 }
 
+test "webhook links: a known key only where the service is developed" {
+    provide { std.sys.Host } {
+        let none: Map<str, str> = Map.new()
+        let here = seroni.config.load(seroni.config.Sources { env: none }, seroni.logres.settings.workflows(), seroni.config.Rules {})?
+        assert seroni.logres.settings.webhooks_of(here, "http://127.0.0.1:8080").problems().is_empty()
+        let env: Map<str, str> = Map.new()
+        env.insert("APP_ENV", "production")
+        let bare = seroni.config.load(seroni.config.Sources { env: env.clone() }, seroni.logres.settings.workflows(), seroni.config.Rules {})?
+        assert seroni.logres.settings.webhooks_of(bare, "http://127.0.0.1:8080").problems().len() == 2
+        env.insert("WORKFLOW_WEBHOOK_PUBLIC_BASE_URL", "https://orders.example.com/")
+        env.insert("WORKFLOW_WEBHOOK_SIGNING_KEY", "from the store")
+        let set = seroni.config.load(seroni.config.Sources { env }, seroni.logres.settings.workflows(), seroni.config.Rules {})?
+        let links = seroni.logres.settings.webhooks_of(set, "http://127.0.0.1:8080")
+        assert links.problems().is_empty() && links.base == "https://orders.example.com" && links.key == "from the store"
+    }
+}
+
 test "the logres settings are those of the vector, and are read under both names" {
     provide { std.sys.Host } {
         let vector = std.sys.Fs.read_text("../conformance/config/logres-keys.json")?

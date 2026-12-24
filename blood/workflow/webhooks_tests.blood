@@ -1,0 +1,38 @@
+/// The signed addresses of webhooks: what they allow, and for how long.
+namespace seroni.workflow.test
+
+test "a webhook link allows its own wait, until its time is over" {
+    provide { std.sys.Host } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } {
+        let links = seroni.workflow.Webhooks { base: "https://orders.example.com", key: "one" }
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        let raw = links.url(cx, "parcel:ord_1", 60)?.reveal()
+        let .Ok(signed) = (try raw.strip_prefix("https://orders.example.com/workflow-webhooks/")) else { assert false; return }
+        let own = seroni.workflow.Signalled { client: "acme", token: "parcel:ord_1" }
+        assert links.check(signed) == .Some(own.clone())
+        assert seroni.workflow.Webhooks { base: links.base.clone(), key: "two" }.check(signed) is .None
+        assert seroni.workflow.Webhooks { base: links.base.clone(), key: "" }.check(signed) is .None
+        for bad in ["", ".", "x", "x.y", "$signed.", "A$signed"] { assert links.check(bad) is .None }
+        seroni.http.Hands.turn(60000)
+        assert links.check(signed) == .Some(own)
+        seroni.http.Hands.turn(1000)
+        assert links.check(signed) is .None
+        for s in [0i64, 7776001] { assert (try links.url(cx, "t", s)) is .Err(_) }
+        assert (try links.url(cx, " ", 60)) is .Err(_)
+    } }
+}
+
+test "a link that Go signed" {
+    provide { std.sys.Host } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } {
+        let links = seroni.workflow.Webhooks { base: "https://orders.example.com", key: "shared" }
+        assert links.check("eyJjIjoiYWNtZSIsInQiOiJwYXJjZWw6PG9yZF8xPiIsImUiOjQxMDI0NDQ4MDB9.gMPMKFAyy-xeMiqe37udGDZh4xLFpchcNANi7hASa5M") == .Some(seroni.workflow.Signalled { client: "acme", token: "parcel:<ord_1>" })
+    } }
+}
+
+test "what is wrong with the settings of webhook links" {
+    let ok = seroni.workflow.Webhooks { base: "https://a.example.com", key: "k" }
+    assert ok.problems().is_empty()
+    for base in ["", "a.example.com", "https://", "https://u@a.example.com", "https://a.example.com/", "ftp://a"] {
+        assert seroni.workflow.Webhooks { base: base.clone(), key: "k" }.problems().len() == 1
+    }
+    for prefix in ["", "/", "hooks", "/hooks/", "/{x}"] { assert seroni.workflow.Webhooks { base: "https://a", key: "k", prefix: prefix.clone() }.problems().len() == 1 }
+}

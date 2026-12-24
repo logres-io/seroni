@@ -75,6 +75,8 @@ Use one for work that waits for people, for other services or for days. For one 
 - `call` may run twice, at the same time too. Send `s.key()` with every call, and ask `std.tasks.scope_cancelled()`.
 - `wait` is asked again at every visit: its tokens must follow from the run's data.
 - Use `s.now`, not the clock. Keep personal data out of attributes, error codes and messages: people see them.
+- A system without an account answers a wait by `Webhooks.url(..)` (`courierLink` in `api.blood`). Never log the address, and never
+  use it for a person's approval.
 - `fail seroni.workflow.failed(..)` tries again, `fatal(..)` does not.
 - A run in flight continues with new code after a deploy. Keep the states it may be in, and what their data decodes into.
 - Test the rules as pure functions, and the graph with `flow.problems() == []`.

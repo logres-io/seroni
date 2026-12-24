@@ -82,6 +82,10 @@ priv fn start(args: [str]) -> u8 needs {
     let reach = seroni.logres.Reach { jobs: true, base: .Some(base.clone()) }
     let (chasing, repairs) = seroni.logres.settings.workflows_of(values, "orders", seroni.logres.workflows.target(base, receivers), flows()) catch { e => fail not_started("$e") }
     for p in chasing.problems() { problems.push(p.clone()) }
+    let webhooks = seroni.logres.settings.webhooks_of(values, sign_in.base_url)
+    for p in webhooks.problems() { problems.push(p.clone()) }
+    // Any courier's address may come from the same proxy, so all of them share this.
+    let couriers = seroni.http.Limit { name: "workflow-webhooks", policy: seroni.http.per_minute(120), by: .Everyone }
     if args.len() > 0 { for p in definitions().problems("orders", reach) { problems.push(p.clone()) } }
     if seroni.logres.settings.push_warning(values) is .Some(w) { seroni.http.RequestLog.line("warning $w") }
     let push = try seroni.logres.settings.topics_of(values, "orders", topics())
@@ -148,9 +152,9 @@ priv fn start(args: [str]) -> u8 needs {
             provide { seroni.auth.Platform.Remote(issuer.clone()), seroni.auth.Permissions.ByRole(grants()), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), seroni.auth.database.FieldReplay(pool), seroni.auth.FieldPermissions.ByMode(field_grants()), Parcels(pool), Jobs(pool), seroni.locks.database.Store(pool), seroni.logres.JobQueue.Memory(100) } {
                 provide { seroni.auth.Keys.Remote, seroni.logres.ServiceAccount.Remote(own_id, own_secret) } {
                     // Photos are forgotten with the process here. A real service keeps them in S3: seroni.objectstore.s3.Objects(bucket).
-                    provide { seroni.objectstore.Objects.Memory(photo_links), OrdersApi(pool, issuer.clone(), site), seroni.auth.Browser(sign_in, "orders") } {
+                    provide { seroni.objectstore.Objects.Memory(photo_links), OrdersApi(pool, issuer.clone(), site, webhooks), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
-                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.mcp.WithTools(tools, endpoint) } {
+                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.mcp.WithTools(tools, endpoint) } {
                             // The platform is not needed to serve: a sync that fails is only said.
                             if on_boot && seroni.logres.sync(issuer, told, "orders", reach, false, .Some(topics.clone())) != 0 {
                                 seroni.http.RequestLog.line("warning the definitions were not all sent at start-up; the service continues")

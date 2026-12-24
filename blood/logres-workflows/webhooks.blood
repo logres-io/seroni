@@ -1,0 +1,47 @@
+/// The route behind the signed links of `seroni.workflow.Webhooks`.
+namespace seroni.logres.workflows
+
+priv const SIGNAL: str = "workflow.webhook"
+
+/// Adds `POST {prefix}/{signed}`. The signature is the only credential, so a limit is required: usually by `.Address`.
+pub layer WithWebhooks(links: seroni.workflow.Webhooks, w: seroni.workflow.Workflows, pool: sql.pg.Pool, limit: seroni.http.Limit): seroni.http.Api needs {
+    seroni.http.Api, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = own_routes()
+        all.push(seroni.http.post(SIGNAL, "${links.prefix}/{signed}", .Public).limit(w.max_payload_bytes.to_u64()).rate(limit.clone()))
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != SIGNAL { return own_handle(call)? }
+        answer_signal(links, w, pool, call)?
+    }
+}
+
+/// The answers are the contract's: 202, or 403, 400 and 404 without a body.
+priv fn answer_signal(links: seroni.workflow.Webhooks, w: seroni.workflow.Workflows, pool: sql.pg.Pool, call: seroni.http.Call) -> http.Response needs {
+    seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error, seroni.http.Refused } {
+    let status: u16 = 202
+    match links.check(call.param("signed")?) {
+        .None => { status = 403 }
+        .Some(to) => match json_of(call.body) {
+            .None => { status = 400 }
+            .Some(payload) => {
+                let cx = seroni.Context { client: to.client.clone(), correlation: call.correlation.clone(), principal: .Some("svc_workflow_webhook"), kind: "SERVICE", trace: .Some(call.trace.clone()) }
+                if !seroni.workflow.signal_run(w, pool, cx, to.token, payload)? { status = 404 }
+            }
+        }
+    }
+    http.Response.empty(status).with_header("Cache-Control", "no-store")
+}
+
+/// The body when it is JSON that PostgreSQL can keep; an empty one is `{}`.
+priv fn json_of(body: std.bytes.Bytes) -> Option<str> {
+    if body.len() == 0 { return .Some("{}") }
+    let text = std.text.from_utf8_slice(body.view_of()) catch { _ => return .None }
+    let _ = std.json.decode<std.json.Value>(text) catch { _ => return .None }
+    // `jsonb` has no NUL.
+    if text.replace("\\\\", "").contains("\\u0000") { return .None }
+    .Some(text.clone())
+}

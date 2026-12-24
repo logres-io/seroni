@@ -20,7 +20,7 @@ writes, because the port is not released.
 | `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account; topics and tickets for push |
 | `logres-settings` (`seroni.logres.settings`) | the `push.*` and `workflow.*` settings |
 | `workflow` (`seroni.workflow`) | durable workflows in PostgreSQL: the states, their diagram, the engine, the repair |
-| `logres-workflows` (`seroni.logres.workflows`) | the route that the platform's wake-ups come to, and the repair beside the server |
+| `logres-workflows` (`seroni.logres.workflows`) | the routes of the platform's wake-ups and of signed webhook links, and the repair beside the server |
 | `mcp` (`seroni.mcp`) | chosen routes as tools for AI agents, over the Model Context Protocol |
 | `objectstore` (`seroni.objectstore`) | named values by key: in memory, in a folder, and the links with which a browser reads or writes one |
 | `objectstore-s3` (`seroni.objectstore.s3`) | the same store in Amazon S3, on [blood-aws](https://github.com/adonm/blood-aws) (Apache-2.0) |
@@ -276,6 +276,12 @@ To set it up: `seroni.workflow.migrations()`, then `prepare` for the partitions;
 `States` and `seroni.logres.workflows.Logged`; add `WithWorkflows`; and serve with `seroni.logres.workflows.serve`, which
 looks every 5 minutes for runs whose wake-up was lost. The settings are the `workflow.*` ones of the other languages.
 
+A system that has no account here can answer a wait by a signed address: `Webhooks.url(cx, token, seconds)` makes it, for 90
+days at most, and `WithWebhooks` serves it, with a rate limit that you choose. The other side posts JSON, which becomes the
+signal's payload: treat it as input from outside. Whoever has the address can use it, so keep it out of logs and events. Never
+use it for the approval of a person; that is a route with a permission. `workflow.webhook-public-base-url` and
+`workflow.webhook-signing-key` are needed outside `local` and `test`. The example's `courierLink` shows it.
+
 ## Mail
 
 A plan may carry mails: `Plan.new(event).mail(seroni.mail.Message { kind: CONFIRMATION, to: [..], subject: .., text: .. })`.
@@ -427,7 +433,7 @@ A test provides `seroni.trace.Spans.None`.
   `std.tasks.scope_cancelled()`.
 - **Old partitions of the workflows are not dropped.** `prepare` and the repair make those of this week and the next four.
   Detach and drop old ones yourself, once no run in them is active.
-- **Of workflows, these are not built:** the admin pages, signed webhook links for signals, and the progress display.
+- **Of workflows, these are not built:** the admin pages and the progress display.
   Pages can listen to `seroni.workflow.topic_pattern`, which gets a push at every change.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
 - **A push holds 16384 bytes of data at most.** `push.max-data-bytes` is ignored, with a warning.

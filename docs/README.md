@@ -16,7 +16,7 @@ This folder holds what the framework is built from and how its work is tracked:
 - [`go/`](go/design.md), [`rust/`](rust/design.md) and [`typescript/`](typescript/design.md): the
   design of each implementation. Rust and TypeScript are parked; the Rust usage notes are in
   [`rust/guide/`](rust/guide/index.md).
-- [`../blood/`](../blood/README.md): an experimental port to Blood, on the branch `experiment/blood` only. Its README is all
+- [`../blood/`](../blood/README.md): an experimental port to Blood. Its README is all
   of its documentation; it is not on the docs site.
 - [`ui/`](ui/u0.md): results of the shared UI package's build steps.
 - History of the first applications built on the framework:
