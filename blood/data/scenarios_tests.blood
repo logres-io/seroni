@@ -294,7 +294,7 @@ priv fn run_one(mut db: pg.Conn, mut others: pg.Conn, s: Scenario) -> str
     let extra = if s.expect.followUp is .Some(f) { f.events } else { 0 }
     let events = seroni.data.testdb.lines(mut others, "SELECT payload::jsonb->>'type' FROM outbox_messages WHERE type = 'EVENT' ORDER BY id")?
     let audits = seroni.data.testdb.lines(mut others, "SELECT payload::jsonb->>'entityType', payload::jsonb->>'entityId', payload::jsonb->>'operation' FROM outbox_messages WHERE type = 'AUDIT_LOG' ORDER BY id")?
-    if events.len() != want_events.len() + extra || audits.len() != want_audits.len() + extra { why.push(" outbox $events $audits") }
+    if events.len() != want_events.len() + extra || audits.len() != want_audits.len() + extra { why.push(" outbox $events $audits"); return why }
     for i in 0..want_events.len() { if events[i] != want_events[i] { why.push(" event ${events[i]}") } }
     for i in 0..want_audits.len() { if audits[i] != want_audits[i] { why.push(" audit ${audits[i]}") } }
     why
