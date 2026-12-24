@@ -103,6 +103,8 @@ Use one for work that waits for people, for other services or for days. For one 
 - Files go into `seroni.objectstore.Objects`, never into the database. Build a key from what was read (the order's id), never
   from the request, and put the client's id in it when you list by client. Check the caller, then sign a link; say the size and
   the type of an upload, and refuse types that you do not want. Do not log a link or keep it.
+- `fork` nothing before the server runs, unless a `std.sys.Signals` watcher for `.Term` and `.Int` is open first. Otherwise Linux
+  kills the service on SIGTERM, although it stops well on macOS.
 - A client's password or key goes into `seroni.secrets`, never into a table or a setting: store the reference, and call
   `seroni.secrets.need(cx.client, at)` at the moment of use. Take the client from the context. Do not keep, log or show the value.
 - Something of AWS is signed with `aws.sign_v4` of blood-aws and the keys of `seroni.aws.Credentials`. Give it a query that is not

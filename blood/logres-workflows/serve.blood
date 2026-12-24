@@ -19,6 +19,9 @@ pub fn serve(at: seroni.http.Listen, times: seroni.logres.JobTimes, w: seroni.wo
     let problems = w.problems()
     if repairs.every_ms < 0 || repairs.every_ms > 86400000 { problems.push("workflow.repair-interval must be 0 to 24 hours") }
     if !problems.is_empty() { fail seroni.http.NoDocument { problems } }
+    // Linux ends the process when a thread that does not block the signal gets it, and a thread blocks what its maker did.
+    let held = std.sys.Signals.open([.Term, .Int]) catch { e => fail seroni.http.NoDocument { problems: [std.text.show(e)] } }
+    defer { std.sys.Signals.close(move held) ?? () }
     let stop = std.sync.WaitFlag.new()
     let ended: std.Result<(), seroni.http.NoDocument> = .Ok(())
     scope {

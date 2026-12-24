@@ -213,6 +213,9 @@ pub fn serve_with_jobs(at: seroni.http.Listen, times: JobTimes)
     let problems = job_problems(JobHandlers.jobs())
     for p in times.problems() { problems.push(p.clone()) }
     if !problems.is_empty() { fail seroni.http.NoDocument { problems } }
+    // Linux ends the process when a thread that does not block the signal gets it, and a thread blocks what its maker did.
+    let held = std.sys.Signals.open([.Term, .Int]) catch { e => fail seroni.http.NoDocument { problems: [std.text.show(e)] } }
+    defer { std.sys.Signals.close(move held) ?? () }
     scope {
         let working = fork { let _ = std.tasks.run_workers<bool>(times.workers, |_k: u64| -> bool { work(times); true }) }
         problems = serve_then_stop(at)

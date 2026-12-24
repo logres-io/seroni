@@ -46,6 +46,7 @@ priv const LOOK_MS: u64 = 100
 
 /// Sends the spans that are kept until it is told to stop, and then what is left. Fork it beside the server, and tell it
 /// to stop after the server has returned, so that the last requests are sent too.
+/// Open `std.sys.Signals` for `.Term` and `.Int` before the `fork`, or Linux ends the process on SIGTERM.
 pub fn keep_sending(target: Target, stop: std.sync.WaitFlag)
     needs { seroni.trace.Outbound, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks } {
     match target {

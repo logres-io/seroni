@@ -349,7 +349,8 @@ No value goes into a span: a statement's text has `?` for each one, an error is 
 message. Keep it so with `seroni.trace.Spans.set`: ids are fine, names, addresses and amounts are not.
 
 `main` provides `Outbound.Memory(tracing.room)` and `Spans.Recorded(tracing.rules)` from `seroni.trace.export.configured`,
-and forks `keep_sending(tracing.target, stop)` beside the server; see [`examples/orders/main.blood`](examples/orders/main.blood).
+and forks `keep_sending(tracing.target, stop)` beside the server. It opens a `std.sys.Signals` watcher for `.Term` and `.Int`
+before that, as you must before any `fork` of your own: otherwise SIGTERM ends the process at once on Linux. See [`examples/orders/main.blood`](examples/orders/main.blood).
 Sending never holds a request up. A batch gets three tries; what is lost is counted in `fw_tracing_spans_total`.
 A test provides `seroni.trace.Spans.None`.
 

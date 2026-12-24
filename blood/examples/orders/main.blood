@@ -156,6 +156,9 @@ priv fn start(args: [str]) -> u8 needs {
                                 seroni.http.RequestLog.line("warning the definitions were not all sent at start-up; the service continues")
                             }
                             // The spans that are kept are sent meanwhile, and the last of them after the server stopped.
+                            // Before the fork: Linux ends the process when SIGTERM reaches a thread that was started without this.
+                            let held = std.sys.Signals.open([.Term, .Int]) catch { e => fail not_started("$e") }
+                            defer { std.sys.Signals.close(move held) ?? () }
                             let stop = std.sync.WaitFlag.new()
                             let ended: Result<(), seroni.http.NoDocument> = .Ok(())
                             scope {
