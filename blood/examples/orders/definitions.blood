@@ -17,6 +17,8 @@ priv fn definitions() -> seroni.logres.Definitions {
             seroni.logres.EventTypeDef { code: "orders:sales:order:phone-recorded", name: "Phone number recorded" },
             seroni.logres.EventTypeDef { code: "orders:sales:order:receipt-mailed", name: "Receipt mailed" },
             seroni.logres.EventTypeDef { code: "orders:admin:colours:changed", name: "Colours changed" },
+            seroni.logres.EventTypeDef { code: "orders:sales:archive:asked", name: "Archive asked for" },
+            seroni.logres.longruns.ended("orders"),
             seroni.logres.EventTypeDef { code: seroni.workflow.ended_type("orders"), name: "Workflow run ended" },
         ],
         mail_types: [seroni.logres.MailTypeDef { code: CONFIRMATION, name: "Order confirmation", description: .Some("Says that an order was placed.") }, seroni.logres.MailTypeDef { code: RECEIPT, name: "Receipt", description: .Some("Has a link to the receipt of an order.") }],
@@ -38,4 +40,8 @@ priv fn role(name: str, shown: str, about: str) -> seroni.logres.RoleDef {
 const CONFIRMATION: str = "orders:sales:order:confirmation"
 
 /// Who may listen to which topic.
-priv fn topics() -> Vec<seroni.logres.TopicRule> { [seroni.logres.topic("orders:order:{id}").with_permission(READ), seroni.logres.topic(DESK_TOPIC).with_permission(READ), seroni.logres.topic(seroni.workflow.topic_pattern("orders")).with_permission(READ)] }
+priv fn topics() -> Vec<seroni.logres.TopicRule> {
+    let all = seroni.logres.longruns.topics("orders", .None)
+    for pattern in ["orders:order:{id}", DESK_TOPIC, seroni.workflow.topic_pattern("orders")] { all.push(seroni.logres.topic(pattern).with_permission(READ)) }
+    all
+}

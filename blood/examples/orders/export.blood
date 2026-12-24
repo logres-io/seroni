@@ -10,10 +10,13 @@ fn csv_field(text: str) -> str {
     if safe.contains(",") || safe.contains("\"") || safe.contains("\n") || safe.contains("\r") { "\"${safe.replace("\"", "\"\"")}\"" } else { safe }
 }
 
+const CSV_HEAD: str = "id,customer,quantity,status\r\n"
+fn csv_line(o: Order) -> str { "${csv_field(o.id)},${csv_field(o.customer)},${o.quantity},${csv_field(o.status)}\r\n" }
+
 /// `base` is the address of the service, where the public keys are.
 fn signed_export(all: [Order], client: str, base: str) -> http.Response needs { seroni.filesign.Signer, std.sys.Clock } fails { seroni.Error } {
-    let text = "id,customer,quantity,status\r\n"
-    for o in all { text.push("${csv_field(o.id)},${csv_field(o.customer)},${o.quantity},${csv_field(o.status)}\r\n") }
+    let text = CSV_HEAD.clone()
+    for o in all { text.push(csv_line(o)) }
     let kind = "text/csv; charset=utf-8"
     let done: Result<http.Response, seroni.filesign.Refusal> = try {
         let file = seroni.filesign.digest("orders.csv", std.bytes.of_str(text), kind)?

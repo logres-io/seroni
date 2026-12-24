@@ -1,0 +1,46 @@
+/// The work and the timers of runs, as the platform delivers them (long-running operations contract, section 7).
+namespace seroni.logres.longruns
+
+priv const ROUTE: str = "logres.dispatch/long-runs"
+
+/// Where the platform reaches the runs: the `target_url` of `seroni.longrun.LongRuns`.
+pub fn target(base: str, receivers: seroni.logres.Receivers) -> str { "${base.strip_suffix("/") ?? base.clone()}${receivers.prefix}/dispatch/long-runs" }
+
+/// Adds `POST {prefix}/dispatch/long-runs` to the service's own routes. The platform's signature lets a call in.
+pub layer WithDeliveries(receivers: seroni.logres.Receivers, r: seroni.longrun.LongRuns, pool: sql.pg.Pool): seroni.http.Api needs {
+    seroni.http.Api, seroni.longrun.Work, seroni.longrun.Journal, seroni.logres.ServiceAccount, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = own_routes()
+        if !r.kinds.is_empty() { all.push(seroni.http.post(ROUTE, "${receivers.prefix}/dispatch/long-runs", .Public)) }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != ROUTE { return own_handle(call)? }
+        provide { Jobs(r, pool) } { seroni.logres.dispatch(receivers, "long-runs", call.head, call.body, call.correlation, .Some(call.trace.clone()))? }
+    }
+}
+priv fn own_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn own_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }
+
+priv layer Jobs(r: seroni.longrun.LongRuns, pool: sql.pg.Pool): seroni.logres.Handlers needs {
+    seroni.longrun.Work, seroni.longrun.Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn patterns() -> Vec<str> { ["${r.application}:long-run:*"] }
+    fn receive(cx: seroni.Context, d: seroni.logres.Delivery) -> seroni.logres.Outcome fails { seroni.Error, seroni.logres.Reject } {
+        let wake = seroni.longrun.Wake.read(d.data ?? "")
+        let answer = seroni.longrun.deliver(r, pool, cx, wake ?? fail seroni.logres.reject("this is no job of a long run"))?
+        if answer.retry_ms > 0 { .Later { ms: answer.retry_ms } } else { .Done }
+    }
+}
+
+/// The event about the end of a run, for `Definitions.event_types`.
+pub fn ended(application: str) -> seroni.logres.EventTypeDef { seroni.logres.EventTypeDef { code: seroni.longrun.ended_type(application), name: "Long run ended" } }
+
+/// Who may listen to a run: whoever started it, and `read_all` to the runs of others. For the topics of the service.
+pub fn topics(application: str, read_all: Option<str>) -> Vec<seroni.logres.TopicRule> {
+    let all: Vec<seroni.logres.TopicRule> = [seroni.logres.topic(seroni.longrun.own_topics(application))]
+    if read_all is .Some(p) { all.push(seroni.logres.topic(seroni.longrun.any_topics(application)).with_permission(p)) }
+    all
+}

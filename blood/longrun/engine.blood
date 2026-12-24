@@ -1,0 +1,283 @@
+/// Moves a run on for one delivery of its job (contract, sections 6 to 10a). Every step is one transaction under the run's
+/// lock. Only this file changes a run's state.
+namespace seroni.longrun
+
+/// The answer to a delivery: done, or deliver it again after a while.
+@derive(Copy, Eq, Show)
+pub struct Answer { pub retry_ms: i64 = 0 }
+
+priv const BUSY_MS: i64 = 2000
+priv const UNKNOWN_KIND_MS: i64 = 30000
+priv const MOST_MS: i64 = 300000
+priv const SAID_FAILED: str = "This could not be completed. Try again, and contact support if it keeps failing."
+priv const SAID_LATE: str = "This took longer than it is allowed to and was stopped."
+
+/// What one transaction of a delivery came to.
+priv enum Turn {
+    /// There is more to do in this delivery.
+    On,
+    Stop { retry_ms: i64, ended: bool },
+    /// The step failed. Nothing of its transaction is kept.
+    Broke { run: Run, attempts: i64, why: Failed },
+}
+priv fn stay() -> Turn { .Stop { retry_ms: 0, ended: false } }
+priv fn again_in(ms: i64) -> Turn { .Stop { retry_ms: std.num.min(std.num.max(ms, 1000), MOST_MS), ended: false } }
+
+/// What to count and to say once the transaction is committed.
+priv struct Notes { counts: Vec<(str, Vec<str>)> = [], steps: Vec<(i64, str)> = [], lines: Vec<str> = [] }
+priv fn tell(n: Notes, cx: seroni.Context) needs { seroni.metrics.Metrics, seroni.trace.Spans, Journal } {
+    for (name, labels) in n.counts { seroni.metrics.Metrics.count(name, labels.clone(), 1) }
+    for (number, outcome) in n.steps { seroni.trace.Spans.event(cx.trace, "step", [seroni.trace.int("number", number), seroni.trace.text("outcome", outcome)]) }
+    for l in n.lines { Journal.line(l) }
+}
+priv fn stepped(mut n: Notes, run: Run, outcome: str) {
+    n.counts.push(("fw_longrun_steps_total", [run.kind.clone(), outcome.clone()]))
+    n.steps.push((run.steps, outcome.clone()))
+}
+
+/// Delivers a job. It fails when the database does; the platform then sends the job again.
+pub fn deliver(r: LongRuns, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake) -> Answer needs {
+    Work, Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let (retry_ms, _) = advance(r, pool, cx, wake)?
+    Answer { retry_ms }
+}
+
+/// The pause before the next delivery, and whether the run ended.
+priv fn advance(r: LongRuns, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake) -> (i64, bool) needs {
+    Work, Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.longrun.id", wake.run)])
+    let began = now()
+    loop {
+        let turn = visit(r, pool, cx, wake, began)?
+        if turn is .Broke { run, attempts, why } { turn = attempt_failed(r, pool, cx, run, attempts, why)? }
+        match turn {
+            .On => {}
+            .Stop { retry_ms, ended } => return (retry_ms, ended)
+            _ => return (0, false)
+        }
+    }
+}
+
+/// One transaction. It commits unless the step failed.
+priv fn visit(r: LongRuns, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake, began: std.time.Timestamp) -> Turn needs {
+    Work, Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("LONG_RUN", "$e") }
+    defer seroni.data.give(pool, move lease)
+    let _ = seroni.data.command_in(mut lease.conn, cx, "BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail broken(e) }
+    let open = true
+    defer { if open { let _ = try seroni.data.command_in(mut lease.conn, cx, "ROLLBACK") } }
+    let notes = Notes {}
+    let turn = under_lock(r, mut lease.conn, cx, wake, began, mut notes)?
+    if turn is .Broke { .. } { return turn }
+    commit(mut lease.conn, cx)?
+    open = false
+    tell(notes, cx)
+    turn
+}
+
+priv fn commit(mut tx: pg.Conn, cx: seroni.Context) needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
+    let done = seroni.data.command_in(mut tx, cx, "COMMIT") catch { e => fail broken(e) }
+    if done != "COMMIT" { fail seroni.internal("LONG_RUN", "the server answered $done to COMMIT") }
+}
+priv fn locked(mut tx: pg.Conn, cx: seroni.Context, run: str) -> bool needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
+    let found = rows(mut tx, cx, sql(LOCK_RUN).bind(run))?
+    found[0].bool(0) catch { e => fail seroni.data.bad_column(e) }
+}
+priv fn show_state(cx: seroni.Context, run: Run) needs { seroni.trace.Spans } {
+    seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.longrun.kind", run.kind), seroni.trace.text("fw.longrun.state", run.state)])
+}
+
+/// From the lock to the step, in the order of the contract's section 6.2.
+priv fn under_lock(r: LongRuns, mut tx: pg.Conn, cx: seroni.Context, wake: Wake, began: std.time.Timestamp, mut notes: Notes) -> Turn
+    needs { Work, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    if !locked(mut tx, cx, wake.run)? { return again_in(BUSY_MS) }
+    let run = match read_run(mut tx, cx, wake.run)? { .Some(x) => x.clone(), .None => {
+        notes.lines.push("warning long run=${wake.run} is none of client ${cx.client}'s; its job is acknowledged")
+        return stay()
+    } }
+    show_state(cx, run)
+    if is_ended(run.state) { return stay() }
+    let at = now()
+    let late = at.ns >= run.deadline.ns
+    if wake.deadline {
+        if !late { return again_in(ms_until(at, run.deadline)) }
+        return finish(r, mut tx, cx, mut run, "FAILED", TIMED_OUT, SAID_LATE, 0, at, mut notes)?
+    }
+    if wake.seq < run.seq { return stay() }
+    if wake.seq > run.seq {
+        notes.lines.push("error long run=${run.id} was sent job ${wake.seq}, and it counts ${run.seq}; acknowledged")
+        return stay()
+    }
+    if run.cancelled { return finish(r, mut tx, cx, mut run, "CANCELLED", "", "", 0, at, mut notes)? }
+    if late { return finish(r, mut tx, cx, mut run, "FAILED", TIMED_OUT, SAID_LATE, 0, at, mut notes)? }
+    if run.next_attempt is .Some(due) && at.ns < due.ns { return again_in(ms_until(at, due)) }
+    let kind = match kind_of(r, run.kind) { .Some(k) => k.clone(), .None => {
+        // During a deployment another instance may have it.
+        notes.lines.push("warning long run=${run.id}: this process has no kind ${run.kind}; deferred")
+        return again_in(UNKNOWN_KIND_MS)
+    } }
+    if run.state == "QUEUED" {
+        change_one(mut tx, cx, sql(MARK_RUNNING).bind(run.id).bind(run.client).bind(seroni.instant_text(at)))?
+        run.state = "RUNNING"
+        publish(r, mut tx, cx, run, at, true)?
+        show_state(cx, run)
+        notes.counts.push(("fw_longrun_started_total", [run.kind.clone()]))
+        return .On
+    }
+    let s = Step {
+        run: run.id.clone(), kind: run.kind.clone(), raw_params: run.params.clone(), raw_checkpoint: run.checkpoint.clone(), number: run.steps, attempt: run.failures + 1,
+        started_by: run.principal.clone(),
+    }
+    let made: Result<Next, Failed> = try worked(r, mut tx, cx, s)
+    let after = now()
+    seroni.metrics.Metrics.time("fw_longrun_step_duration_seconds", [run.kind.clone()], std.num.max(after.ns - at.ns, 0).to_u64())
+    let next = match made { .Ok(n) => n.clone(), .Err(why) => return .Broke { run, attempts: kind.step_attempts, why: why.clone() } }
+    match next.way {
+        .More { checkpoint, done, total, detail } => {
+            let hands_over = after.ns - began.ns >= r.budget_ms * 1000000
+            let seq = if hands_over { run.seq + 1 } else { run.seq }
+            if hands_over { send(mut tx, cx, [work_job(r, run.kind, run.id, seq, .None)], after)? }
+            change_one(mut tx, cx, guarded(SAVE_CHECKPOINT, run).bind(checkpoint).bind(done).bind(total).bind_opt(detail).bind(seq).bind(seroni.instant_text(after)))?
+            stepped(mut notes, run, "continued")
+            run.steps += 1
+            run.done = done
+            run.total = total
+            publish(r, mut tx, cx, run, after, false)?
+            if hands_over { stay() } else { .On }
+        }
+        .Done { result, object } => {
+            let o = object.clone()
+            let some = o is .Some(_)
+            let k = o ?? Kept { store: "", key: "" }
+            let size: Option<i64> = if some { .Some(k.bytes) } else { .None }
+            change_one(mut tx, cx, guarded(SAVE_SUCCESS, run).bind(result).bind_opt(some_text(k.store)).bind_opt(some_text(k.key)).bind_opt(some_text(k.content_type)).bind_opt(some_text(k.file_name))
+                .bind_opt(size).bind(seroni.instant_text(after)))?
+            stepped(mut notes, run, "succeeded")
+            run.state = "SUCCEEDED"
+            run.steps += 1
+            if run.total > 0 { run.done = run.total }
+            ending(r, mut tx, cx, run, "", after, mut notes)?
+        }
+        .Fail { code, message } => {
+            stepped(mut notes, run, "failed")
+            finish(r, mut tx, cx, mut run, "FAILED", code, message, 1, after, mut notes)?
+        }
+    }
+}
+
+/// The step of the application, and whether what it answers can be kept.
+priv fn worked(r: LongRuns, mut tx: pg.Conn, cx: seroni.Context, s: Step) -> Next needs { Work } fails { Failed } {
+    let next = try { Work.step(mut tx, cx, s)? } catch {
+        Failed { why, code } => fail Failed { why, code }
+        seroni.Error { kind, code, message, cause, details } => fail failed("${kind.text()} $code ${if cause.is_empty() { message } else { cause }}")
+    }
+    if !(tx.tx_status() is .InTx) { fail failed("a statement of the step failed or ended its transaction, and the step did not say so") }
+    fits(r, next)?
+    next
+}
+
+/// Ends a run without a result.
+priv fn finish(r: LongRuns, mut tx: pg.Conn, cx: seroni.Context, mut run: Run, state: str, code: str, message: str, taken: i64, at: std.time.Timestamp, mut notes: Notes) -> Turn
+    needs { seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    change_one(mut tx, cx, guarded(SAVE_END, run).bind(state).bind_opt(some_text(code)).bind_opt(some_text(message)).bind(taken).bind(seroni.instant_text(at)))?
+    run.state = state.clone()
+    run.steps += taken
+    ending(r, mut tx, cx, run, code, at, mut notes)?
+}
+
+/// What every ending writes. The guarded update changed the one row, so a run ends once and has one event.
+priv fn ending(r: LongRuns, mut tx: pg.Conn, cx: seroni.Context, run: Run, code: str, at: std.time.Timestamp, mut notes: Notes) -> Turn
+    needs { seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    publish(r, mut tx, cx, run, at, true)?
+    let own = cx.clone()
+    own.correlation = run.correlation.clone()
+    seroni.data.write_events(mut tx, own, [seroni.data.Event { kind: ended_type(r.application), subject_id: run.id.clone(), data: ended(run, code, at) }], [], at) catch { e => fail broken(e) }
+    show_state(cx, run)
+    notes.counts.push(("fw_longrun_finished_total", [run.kind.clone(), run.state.clone()]))
+    notes.lines.push("info long run finished run=${run.id} kind=${run.kind} state=${run.state} steps=${run.steps} took_ms=${(at.ns - run.created.ns) / 1000000}${if code.is_empty() { "" } else { " error_code=$code" }}")
+    .Stop { retry_ms: 0, ended: true }
+}
+
+/// The end as an event tells it: never the parameters, the result or a message.
+priv fn ended(run: Run, code: str, at: std.time.Timestamp) -> str {
+    let o = std.json.Writer.new()
+    o.object({ mut o =>
+        o.field_str("id", run.id)
+        o.field_str("kind", run.kind)
+        o.field_str("state", run.state)
+        if !code.is_empty() { o.field_str("errorCode", code) }
+        if run.principal is .Some(p) { o.field_str("startedBy", p) }
+        o.field_str("createdAt", seroni.instant_text(run.created))
+        if run.started is .Some(t) { o.field_str("startedAt", seroni.instant_text(t)) }
+        o.field_str("finishedAt", seroni.instant_text(at))
+    })
+    o.finish()
+}
+
+/// Records a failed attempt, in a transaction of its own: another one after a pause, or the end of the run.
+priv fn attempt_failed(r: LongRuns, pool: sql.pg.Pool, cx: seroni.Context, was: Run, attempts: i64, why: Failed) -> Turn needs {
+    Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let run = was.clone()
+    let failure = Notes {}
+    stepped(mut failure, run, "error")
+    tell(failure, cx)
+    let notes = Notes {}
+    let attempt = run.failures + 1
+    let code = why.code.clone() ?? (if attempt >= attempts { STEP_FAILED } else { "" })
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("LONG_RUN", "$e") }
+    defer seroni.data.give(pool, move lease)
+    let _ = seroni.data.command_in(mut lease.conn, cx, "BEGIN ISOLATION LEVEL READ COMMITTED") catch { e => fail broken(e) }
+    let open = true
+    defer { if open { let _ = try seroni.data.command_in(mut lease.conn, cx, "ROLLBACK") } }
+    // Another delivery may have taken the step up meanwhile. It decides then, and this failure is dropped.
+    let same = if locked(mut lease.conn, cx, run.id)? { match read_run(mut lease.conn, cx, run.id)? { .Some(x) => !is_ended(x.state) && x.steps == run.steps && x.seq == run.seq, .None => false } } else { false }
+    if !same { return stay() }
+    let at = now()
+    let line = "long run=${run.id} kind=${run.kind}: attempt $attempt of step ${run.steps} failed"
+    let turn = if code.is_empty() {
+        let due = later_by(at, pause_after(r.backoff_ms, run.failures))
+        change_one(mut lease.conn, cx, guarded(SAVE_RETRY, run).bind(seroni.instant_text(due)).bind(seroni.instant_text(at)))?
+        send(mut lease.conn, cx, [work_job(r, run.kind, run.id, run.seq + 1, .Some(due))], at)?
+        notes.lines.push("warning $line and is tried again in ${ms_until(at, due)} ms: ${why.why}")
+        stay()
+    } else {
+        notes.lines.push("error $line, so the run fails with $code: ${why.why}")
+        finish(r, mut lease.conn, cx, mut run, "FAILED", code, SAID_FAILED, 0, at, mut notes)?
+    }
+    commit(mut lease.conn, cx)?
+    open = false
+    tell(notes, cx)
+    turn
+}
+
+/// `first` doubled for each failure before this one, up to 5 minutes.
+priv fn pause_after(first: i64, failures: i64) -> i64 {
+    let pause = first
+    for _i in 0..failures {
+        if pause >= MOST_MS { break }
+        pause *= 2
+    }
+    std.num.min(pause, MOST_MS)
+}
+
+/// Tells the pages that show the run. Without `always` no more often than `progress_ms`.
+priv fn publish(r: LongRuns, mut tx: pg.Conn, cx: seroni.Context, run: Run, at: std.time.Timestamp, always: bool)
+    needs { seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let .Some(topic) = topic_of(r, run) else { return }
+    if !always && run.pushed is .Some(last) && at.ns - last.ns < r.progress_ms * 1000000 { return }
+    let o = std.json.Writer.new()
+    o.object({ mut o =>
+        o.field_str("id", run.id)
+        o.field_str("kind", run.kind)
+        o.field_str("state", run.state)
+        o.field_i64("done", run.done)
+        o.field_i64("total", run.total)
+        o.field_i64("steps", run.steps)
+    })
+    seroni.data.publish(mut tx, cx, [seroni.data.Push { topic, kind: "long-run.changed", data: o.finish() }])?
+    let _ = change(mut tx, cx, sql(r"UPDATE fw_long_runs SET progress_pushed_at = $3 WHERE id = $1 AND client_id = $2").bind(run.id).bind(run.client).bind(seroni.instant_text(at)))?
+}

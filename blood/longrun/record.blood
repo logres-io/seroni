@@ -1,0 +1,85 @@
+/// The rows of the runs, as the other languages write them (contract, section 3).
+namespace seroni.longrun
+
+@derive(Eq, Show)
+priv struct Run {
+    id: str, client: str, kind: str, state: str, principal: Option<str>, correlation: str,
+    created: std.time.Timestamp, updated: std.time.Timestamp, started: Option<std.time.Timestamp>, finished: Option<std.time.Timestamp>, deadline: std.time.Timestamp,
+    cancelled: bool, seq: i64, steps: i64, failures: i64, next_attempt: Option<std.time.Timestamp>,
+    done: i64, total: i64, detail: Option<str>, pushed: Option<std.time.Timestamp>,
+    params: str, checkpoint: Option<str>, result: Option<str>, object: Option<Kept>, code: Option<str>, message: Option<str>,
+}
+priv fn is_ended(state: str) -> bool { state == "SUCCEEDED" || state == "FAILED" || state == "CANCELLED" }
+
+priv const COLUMNS: str = r"id, client_id, kind, state, principal_id, correlation_id,
+    (extract(epoch FROM created_at) * 1000000)::bigint, (extract(epoch FROM updated_at) * 1000000)::bigint, (extract(epoch FROM started_at) * 1000000)::bigint,
+    (extract(epoch FROM finished_at) * 1000000)::bigint, (extract(epoch FROM deadline_at) * 1000000)::bigint, cancel_requested_at IS NOT NULL, dispatch_seq, steps, step_failures,
+    (extract(epoch FROM next_attempt_at) * 1000000)::bigint, progress_done, progress_total, progress_detail, (extract(epoch FROM progress_pushed_at) * 1000000)::bigint,
+    params, checkpoint, result, result_store, result_key, COALESCE(result_content_type, ''), COALESCE(result_filename, ''), COALESCE(result_bytes, 0), error_code, error_message"
+
+/// One delivery works on a run at a time. The lock never waits, and it is the one that Go takes.
+priv const LOCK_RUN: str = r"SELECT pg_try_advisory_xact_lock(hashtextextended('fw-long-run:' || $1, 0))"
+priv const MARK_RUNNING: str = r"UPDATE fw_long_runs SET state = 'RUNNING', started_at = $3, updated_at = $3 WHERE id = $1 AND client_id = $2 AND state = 'QUEUED'"
+priv const SAVE_CHECKPOINT: str = r"UPDATE fw_long_runs SET checkpoint = $5::jsonb, progress_done = $6, progress_total = $7, progress_detail = $8::jsonb,
+    steps = steps + 1, step_failures = 0, next_attempt_at = NULL, dispatch_seq = $9, updated_at = $10
+    WHERE id = $1 AND client_id = $2 AND state = 'RUNNING' AND steps = $3 AND dispatch_seq = $4"
+priv const SAVE_SUCCESS: str = r"UPDATE fw_long_runs SET state = 'SUCCEEDED', result = $5::jsonb, result_store = $6, result_key = $7, result_content_type = $8, result_filename = $9,
+    result_bytes = $10, steps = steps + 1, step_failures = 0, progress_done = CASE WHEN progress_total > 0 THEN progress_total ELSE progress_done END,
+    next_attempt_at = NULL, finished_at = $11, updated_at = $11
+    WHERE id = $1 AND client_id = $2 AND state = 'RUNNING' AND steps = $3 AND dispatch_seq = $4"
+priv const SAVE_END: str = r"UPDATE fw_long_runs SET state = $5, error_code = $6, error_message = $7, steps = steps + $8::int, next_attempt_at = NULL, finished_at = $9, updated_at = $9
+    WHERE id = $1 AND client_id = $2 AND state IN ('QUEUED', 'RUNNING') AND steps = $3 AND dispatch_seq = $4"
+priv const SAVE_RETRY: str = r"UPDATE fw_long_runs SET step_failures = step_failures + 1, next_attempt_at = $5, dispatch_seq = dispatch_seq + 1, updated_at = $6
+    WHERE id = $1 AND client_id = $2 AND state = 'RUNNING' AND steps = $3 AND dispatch_seq = $4"
+
+/// To PostgreSQL's precision, so that a moment read back is the one written.
+priv fn now() -> std.time.Timestamp needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    std.time.Timestamp { ns: t.ns - t.ns % 1000 }
+}
+priv fn later_by(t: std.time.Timestamp, ms: i64) -> std.time.Timestamp { std.time.Timestamp { ns: t.ns + ms * 1000000 } }
+/// Rounded up, so that who waits for it does not come too early.
+priv fn ms_until(from: std.time.Timestamp, to: std.time.Timestamp) -> i64 { (to.ns - from.ns + 999999) / 1000000 }
+priv fn some_text(s: str) -> Option<str> { if s.is_empty() { .None } else { .Some(s.clone()) } }
+priv fn sql(text: str) -> seroni.data.Statement { seroni.data.Statement.new(text) }
+
+priv fn broken(e: pg.Error) -> seroni.Error { seroni.internal("LONG_RUN", "$e") }
+priv fn rows(mut tx: pg.Conn, cx: seroni.Context, s: seroni.data.Statement) -> Vec<seroni.data.Row> needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
+    seroni.data.query_in(mut tx, cx, s) catch { e => fail broken(e) }
+}
+priv fn change(mut tx: pg.Conn, cx: seroni.Context, s: seroni.data.Statement) -> i64 needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
+    seroni.data.exec_in(mut tx, cx, s) catch { e => fail broken(e) }
+}
+/// A change of the run as it was read under its lock. No row means that somebody wrote it without the lock.
+priv fn change_one(mut tx: pg.Conn, cx: seroni.Context, s: seroni.data.Statement) needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
+    let n = change(mut tx, cx, s)?
+    if n != 1 { fail seroni.internal("LONG_RUN", "a guarded update of a run changed $n rows instead of 1") }
+}
+priv fn guarded(text: str, run: Run) -> seroni.data.Statement { sql(text).bind(run.id).bind(run.client).bind(run.steps).bind(run.seq) }
+
+priv fn at_of(r: seroni.data.Row, column: u64) -> Option<std.time.Timestamp> fails { seroni.data.BadColumn } {
+    let text = match r.opt_text(column)? { .Some(t) => t, .None => return .None }
+    let us = std.num.parse_i64(text) ?? fail seroni.data.BadColumn { column, wanted: "a moment" }
+    .Some(std.time.Timestamp { ns: us * 1000 })
+}
+
+priv fn read_run(mut tx: pg.Conn, cx: seroni.Context, id: str) -> Option<Run> needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
+    let found = rows(mut tx, cx, sql("SELECT $COLUMNS FROM fw_long_runs WHERE id = $$1 AND client_id = $$2").bind(id).bind(cx.client))?
+    if found.is_empty() { return .None }
+    .Some(run_of(found[0]) catch { e => fail seroni.data.bad_column(e) })
+}
+
+priv fn run_of(r: seroni.data.Row) -> Run fails { seroni.data.BadColumn } {
+    let missing = seroni.data.BadColumn { column: 6, wanted: "a moment" }
+    let object: Option<Kept> = .None
+    if r.opt_text(23)? is .Some(store) && r.opt_text(24)? is .Some(key) {
+        object = .Some(Kept { store: store.clone(), key: key.clone(), content_type: r.text(25)?, file_name: r.text(26)?, bytes: r.i64(27)? })
+    }
+    Run {
+        id: r.text(0)?, client: r.text(1)?, kind: r.text(2)?, state: r.text(3)?, principal: r.opt_text(4)?, correlation: r.text(5)?,
+        created: at_of(r, 6)? ?? fail missing.clone(), updated: at_of(r, 7)? ?? fail missing.clone(), started: at_of(r, 8)?, finished: at_of(r, 9)?, deadline: at_of(r, 10)? ?? fail missing.clone(),
+        cancelled: r.bool(11)?, seq: r.i64(12)?, steps: r.i64(13)?, failures: r.i64(14)?, next_attempt: at_of(r, 15)?,
+        done: r.i64(16)?, total: r.i64(17)?, detail: r.opt_text(18)?, pushed: at_of(r, 19)?,
+        params: r.text(20)?, checkpoint: r.opt_text(21)?, result: r.opt_text(22)?, object, code: r.opt_text(28)?, message: r.opt_text(29)?,
+    }
+}

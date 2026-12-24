@@ -1,0 +1,203 @@
+/// A service's kinds of long-running work and how they are run (long-running operations contract, sections 4 and 13).
+namespace seroni.longrun
+
+pub const LIMIT: str = "LONG_RUN_LIMIT"
+pub const PARAMS_TOO_LARGE: str = "LONG_RUN_PARAMS_TOO_LARGE"
+pub const STEP_FAILED: str = "STEP_FAILED"
+pub const TIMED_OUT: str = "TIMED_OUT"
+pub const PARAMS_INVALID: str = "PARAMS_INVALID"
+pub const CHECKPOINT_INVALID: str = "CHECKPOINT_INVALID"
+pub const CHECKPOINT_TOO_LARGE: str = "CHECKPOINT_TOO_LARGE"
+pub const RESULT_TOO_LARGE: str = "RESULT_TOO_LARGE"
+pub const PROGRESS_INVALID: str = "PROGRESS_INVALID"
+pub const RESULT_INVALID: str = "RESULT_INVALID"
+
+/// One sort of work. Its name is stored on every run, so never use it again for other parameters.
+@derive(Eq, Show)
+pub struct Kind {
+    /// `[a-z][a-z0-9-]*`, at most 63 characters.
+    pub name: str,
+    /// How many runs of it one client may have queued or running, 1 to 1000.
+    pub max_active: i64 = 2,
+    /// A run that is not done this long after its start fails: 1 minute to 24 hours.
+    pub time_limit_ms: i64 = 3600000,
+    /// How often in a row one step may fail, 1 to 20.
+    pub step_attempts: i64 = 5,
+}
+
+@derive(Eq, Show)
+pub struct LongRuns {
+    /// The code of this application at the platform.
+    pub application: str,
+    /// Where the platform delivers the jobs, or `LOCAL_TARGET`.
+    pub target_url: str,
+    pub kinds: Vec<Kind>,
+    /// What the routes are under.
+    pub base: str = "/api",
+    /// The permission to read the runs of others of the same client, and to cancel them. Without one only whoever
+    /// started a run does.
+    pub read_all: Option<str> = .None,
+    pub cancel_all: Option<str> = .None,
+    /// Give a signed link of the object store for a result, instead of the bytes through this service.
+    pub signed_results: bool = false,
+    /// Tell the pages that show a run.
+    pub pushes: bool = true,
+    /// How long one delivery goes on from step to step before it hands over to another.
+    pub budget_ms: i64 = 10000,
+    /// The pause after a failed step, doubled for each failure in a row up to 5 minutes.
+    pub backoff_ms: i64 = 5000,
+    /// The shortest time between two pushes for one run that only gets on.
+    pub progress_ms: i64 = 1000,
+    pub max_checkpoint_bytes: i64 = 65536,
+    pub max_result_bytes: i64 = 65536,
+    pub pool_id: Option<str> = .None,
+    /// How long past its deadline a run must be before `repair` ends it.
+    pub repair_grace_ms: i64 = 600000,
+}
+
+priv fn kind_of(r: LongRuns, name: str) -> Option<Kind> {
+    for k in r.kinds { if k.name == name { return .Some(k.clone()) } }
+    .None
+}
+
+/// Lower-case letters, digits and `-`, a letter first.
+priv fn is_name(s: str) -> bool {
+    if s.is_empty() || s.len() > 63 || s.byte(0) < 'a' || s.byte(0) > 'z' { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+priv fn is_one_of(c: u8, all: str) -> bool {
+    for i in 0..all.len() { if all.byte(i) == c { return true } }
+    false
+}
+/// Letters, digits and what is in `more`.
+priv fn has_only(s: str, more: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || is_one_of(c, more)) { return false }
+    }
+    true
+}
+
+/// Everything wrong with the kinds and the settings.
+pub fn LongRuns.problems(r: LongRuns, environment: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if work_job(r, "x", "x", 1, .None).problem() is .Some(why) { out.push("longrun: $why") }
+    if r.target_url == LOCAL_TARGET && !is_local(environment) { out.push("longrun: runs are delivered in the process only where APP_ENV is local or test") }
+    let seen: Vec<str> = []
+    for k in r.kinds {
+        if !is_name(k.name) { out.push("long run kind \"${k.name}\": the name must match [a-z][a-z0-9-]{0,62}") }
+        if seen.contains(k.name) { out.push("long run kind \"${k.name}\": declared twice") }
+        seen.push(k.name.clone())
+        if k.max_active < 1 || k.max_active > 1000 { out.push("long run kind \"${k.name}\": max_active must be 1 to 1000") }
+        if k.time_limit_ms < 60000 || k.time_limit_ms > 86400000 { out.push("long run kind \"${k.name}\": time_limit_ms must be 1 minute to 24 hours") }
+        if k.step_attempts < 1 || k.step_attempts > 20 { out.push("long run kind \"${k.name}\": step_attempts must be 1 to 20") }
+    }
+    if !r.base.is_empty() && (!r.base.starts_with("/") || r.base.ends_with("/") || r.base.contains("//") || !has_only(r.base, "/_-")) { out.push("longrun: the base path \"${r.base}\" is not made of plain segments") }
+    if r.budget_ms < 0 || r.budget_ms > 600000 { out.push("longrun.delivery-budget must be 0 to 10 minutes") }
+    if r.backoff_ms < 0 || r.backoff_ms > MOST_MS { out.push("longrun.retry-backoff must be 0 to 5 minutes") }
+    if r.progress_ms < 0 || r.progress_ms > 60000 { out.push("longrun.progress-interval must be 0 to 1 minute") }
+    if r.max_checkpoint_bytes < 1024 || r.max_checkpoint_bytes > 1048576 { out.push("longrun.max-checkpoint-bytes must be 1024 to 1048576") }
+    if r.max_result_bytes < 1024 || r.max_result_bytes > 1048576 { out.push("longrun.max-result-bytes must be 1024 to 1048576") }
+    if r.repair_grace_ms < 60000 || r.repair_grace_ms > 86400000 { out.push("longrun.repair-grace must be 1 minute to 24 hours") }
+    if r.pool_id is .Some(p) && (p.is_empty() || p.len() > 17 || !has_only(p, "_-")) { out.push("longrun.dispatch-pool-id must match [0-9A-Za-z_-]{1,17}") }
+    out
+}
+
+/// What this package records, for `seroni.metrics.Metrics.Memory`.
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.counter("fw_longrun_started_total", "Long runs that started executing.", ["kind"]),
+        seroni.metrics.counter("fw_longrun_finished_total", "Long runs that ended.", ["kind", "state"]),
+        seroni.metrics.counter("fw_longrun_steps_total", "Steps of long runs by outcome.", ["kind", "outcome"]),
+        seroni.metrics.timer("fw_longrun_step_duration_seconds", "Duration of the steps of long runs.", ["kind"]),
+        seroni.metrics.counter("fw_longrun_repaired_total", "Long runs that the repair loop ended, because their dispatch jobs were lost.", ["kind"]),
+    ]
+}
+
+/// The event type of a run that ended, for the definitions.
+pub fn ended_type(application: str) -> str { "$application:long-run:run:ended" }
+/// The topics of the runs that a listener started.
+pub fn own_topics(application: str) -> str { "$application:long-run:{principal}:{run}" }
+/// The topics of every run of the listener's client. Declare them with the permission that you give to `read_all`.
+pub fn any_topics(application: str) -> str { "$application:long-run:{owner}:{run}" }
+
+/// None when a topic cannot hold the principal's id.
+priv fn topic_of(r: LongRuns, run: Run) -> Option<str> {
+    let who = run.principal.clone() ?? "_"
+    let topic = "${r.application}:long-run:$who:${run.id}"
+    if !r.pushes || who.contains(":") || !seroni.data.is_topic(topic) { .None } else { .Some(topic) }
+}
+
+/// For `seroni.partitions`, which makes and drops the weeks. A run is gone when its week is dropped.
+pub fn table(retention: seroni.partitions.Retention) -> seroni.partitions.Table {
+    seroni.partitions.Table { name: "fw_long_runs", by: .Id { column: "id", prefix: "run" }, interval: .Week, ahead: 4, retention }
+}
+
+/// Where the worker writes its log lines.
+pub shareable service Journal default Journal.Silent { fn line(text: str) }
+pub layer Journal.Silent: Journal { fn line(_text: str) {} }
+pub layer Journal.Logged: Journal needs { seroni.http.RequestLog } { fn line(text: str) { seroni.http.RequestLog.line(text) } }
+
+/// What a dispatch job says.
+@derive(Eq, Show)
+pub struct Wake { pub run: str, pub seq: i64 = 0, pub deadline: bool = false }
+
+/// Reads the data of a job; `.None` when it is not one of ours.
+pub fn Wake.read(json: str) -> Option<Wake> {
+    let c = std.json.Cursor.new(json)
+    let run = c.field("run") catch { _ => return .None }
+    .Some(Wake {
+        run: run.as_str() catch { _ => return .None },
+        seq: c.i64_or("seq", 0) catch { _ => return .None },
+        deadline: c.bool_or("deadline", false) catch { _ => return .None },
+    })
+}
+
+priv fn job(r: LongRuns, kind: str, run: str, payload: str, key: str, group: Option<str>, at: Option<std.time.Timestamp>) -> seroni.data.DispatchJob {
+    seroni.data.DispatchJob {
+        code: "${r.application}:long-run:$kind", source: r.application.clone(), target_url: r.target_url.clone(), payload: payload.clone(), message_group: group.clone(),
+        external_id: .Some(run.clone()), idempotency_key: .Some(key.clone()), scheduled_for: at.clone(), dispatch_pool_id: r.pool_id.clone(),
+    }
+}
+priv fn work_job(r: LongRuns, kind: str, run: str, seq: i64, at: Option<std.time.Timestamp>) -> seroni.data.DispatchJob {
+    job(r, kind, run, "{\"run\":${std.json.encode(run)},\"seq\":$seq}", "$run:$seq", .Some(run.clone()), at)
+}
+/// In no message group: it would hold back the run's other jobs until its time.
+priv fn deadline_job(r: LongRuns, kind: str, run: str, at: std.time.Timestamp) -> seroni.data.DispatchJob {
+    job(r, kind, run, "{\"run\":${std.json.encode(run)},\"deadline\":true}", "$run:deadline", .None, .Some(at))
+}
+priv fn send(mut tx: pg.Conn, cx: seroni.Context, jobs: [seroni.data.DispatchJob], at: std.time.Timestamp)
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.Ids, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
+    seroni.data.write_events(mut tx, cx, [], jobs, at) catch { e => fail broken(e) }
+}
+
+/// The settings, which every language names the same.
+pub fn settings() -> Vec<seroni.config.Declared> {
+    let all = [
+        seroni.config.duration("longrun.delivery-budget", "How long one delivery goes on taking steps before it hands over.").or(.Duration(10000000000)),
+        seroni.config.duration("longrun.retry-backoff", "The wait before a failed step is tried again, doubled for each failure in a row.").or(.Duration(5000000000)),
+        seroni.config.duration("longrun.progress-interval", "The shortest time between two pushes for one run that only gets on.").or(.Duration(1000000000)),
+        seroni.config.int("longrun.max-checkpoint-bytes", "The most bytes of JSON of a checkpoint, and of the parameters.").or(.Int(65536)),
+        seroni.config.int("longrun.max-result-bytes", "The most bytes of JSON of a result.").or(.Int(65536)),
+        seroni.config.text("longrun.dispatch-pool-id", "The platform's dispatch pool for the runs' jobs, by its id."),
+        seroni.config.duration("longrun.repair-interval", "How often runs are looked for that nothing ended at their deadline; 0s is never.").or(.Duration(3600000000000)),
+        seroni.config.duration("longrun.repair-grace", "How long past its deadline a run must be before the repair ends it.").or(.Duration(600000000000)),
+    ]
+    [seroni.config.Declared { module: "longrun", setting: s.clone() } for s in all]
+}
+
+/// The runs with these settings, and how often to repair. `LongRuns.problems` says what is wrong with them.
+pub fn configured(values: seroni.config.Values, application: str, target_url: str, kinds: Vec<Kind>) -> (LongRuns, Repairs) fails { seroni.config.Unset } {
+    let r = LongRuns {
+        application: application.clone(), target_url: target_url.clone(), kinds: kinds.clone(),
+        budget_ms: values.duration("longrun.delivery-budget")? / 1000000, backoff_ms: values.duration("longrun.retry-backoff")? / 1000000,
+        progress_ms: values.duration("longrun.progress-interval")? / 1000000, max_checkpoint_bytes: values.int("longrun.max-checkpoint-bytes")?,
+        max_result_bytes: values.int("longrun.max-result-bytes")?, repair_grace_ms: values.duration("longrun.repair-grace")? / 1000000,
+    }
+    if (try values.text("longrun.dispatch-pool-id")) is .Ok(id) { r.pool_id = .Some(id.clone()) }
+    (r, Repairs { every_ms: values.duration("longrun.repair-interval")? / 1000000 })
+}

@@ -1,0 +1,114 @@
+/// What an application writes: the steps of its kinds of work (contract, sections 6 and 11).
+namespace seroni.longrun
+
+/// What a step is given.
+@derive(Eq, Show)
+pub struct Step {
+    pub run: str,
+    pub kind: str,
+    /// JSON. Read them with `s.params<P>()` and `s.checkpoint<C>()`.
+    pub raw_params: str,
+    pub raw_checkpoint: Option<str> = .None,
+    /// How many steps are done: 0 for the first one.
+    pub number: i64 = 0,
+    /// 1, or more when this step failed before.
+    pub attempt: i64 = 1,
+    /// Who started the run. A fact, and not a right: the step runs as the service.
+    pub started_by: Option<str> = .None,
+}
+pub fn Step.params<P: std.Json>(s: Step) -> P fails { Failed } {
+    std.json.decode<P>(s.raw_params) catch { e => fail fatal(PARAMS_INVALID, "the parameters are no longer readable: $e") }
+}
+/// What the step before gave to `go_on`, and nothing for the first one.
+pub fn Step.checkpoint<C: std.Json>(s: Step) -> Option<C> fails { Failed } {
+    let text = match s.raw_checkpoint { .Some(t) => t.clone(), .None => return .None }
+    .Some(std.json.decode<C>(text) catch { e => fail fatal(CHECKPOINT_INVALID, "the checkpoint is no longer readable: $e") })
+}
+
+/// A step failed. The reason goes to the log, and nowhere else.
+@derive(Eq, Show)
+pub struct Failed {
+    pub why: str,
+    /// Set when no other attempt can help.
+    priv code: Option<str> = .None,
+}
+pub fn failed(why: str) -> Failed { Failed { why: why.clone() } }
+priv fn fatal(code: str, why: str) -> Failed { Failed { why: why.clone(), code: .Some(code.clone()) } }
+
+/// A large result, which the step has put into an object store. `keep` does that.
+@derive(Eq, Show)
+pub struct Kept { pub store: str, pub key: str, pub content_type: str = "", pub file_name: str = "", pub bytes: i64 = 0 }
+
+/// What a step decided.
+@derive(Eq, Show)
+pub struct Next { priv way: Way }
+@derive(Eq, Show)
+priv enum Way {
+    More { checkpoint: str, done: i64, total: i64, detail: Option<str> },
+    Done { result: str, object: Option<Kept> },
+    Fail { code: str, message: str },
+}
+/// There is more to do, from `checkpoint` on. `total` is 0 when nobody knows it.
+pub fn go_on<C: std.Json>(checkpoint: C, done: i64, total: i64) -> Next { Next { way: .More { checkpoint: std.json.encode(checkpoint), done, total, detail: .None } } }
+/// More about the progress, for the read route only: a JSON object of at most 4096 bytes.
+pub fn Next.with_detail<T: std.Json>(n: Next, detail: T) -> Next {
+    match n.way {
+        .More { checkpoint, done, total, detail: _ } => Next { way: .More { checkpoint: checkpoint.clone(), done, total, detail: .Some(std.json.encode(detail)) } }
+        _ => n.clone()
+    }
+}
+/// The run is done.
+pub fn done<R: std.Json>(result: R) -> Next { Next { way: .Done { result: std.json.encode(result), object: .None } } }
+pub fn Next.with_object(n: Next, object: Kept) -> Next {
+    match n.way {
+        .Done { result, object: _ } => Next { way: .Done { result: result.clone(), object: .Some(object.clone()) } }
+        _ => n.clone()
+    }
+}
+/// The run ends here for good. The message is for whoever reads the run, and what the step wrote stays. When another
+/// attempt may help, fail with `failed` instead.
+pub fn stop(code: str, message: str) -> Next { Next { way: .Fail { code: code.clone(), message: message.clone() } } }
+
+/// The steps of every kind. Choose by `s.kind`.
+pub shareable service Work {
+    /// One step, a second or two long. What it writes through `tx` counts together with the checkpoint, or not at
+    /// all: run a use case in it with `seroni.data.run_joined`. Whatever else it does may happen twice. Do not commit `tx`.
+    fn step(mut tx: pg.Conn, cx: seroni.Context, s: Step) -> Next fails { Failed, seroni.Error }
+}
+
+/// Where the result of a run belongs in an object store. A step that runs twice writes the same key.
+pub fn object_key(client: str, run: str, file_name: str) -> str { "${object_prefix(client)}$run/$file_name" }
+/// Before all results of a client.
+pub fn object_prefix(client: str) -> str { "long-runs/$client/" }
+
+/// Puts a result into the store named `store`, for `Next.with_object`.
+pub fn keep(store: str, cx: seroni.Context, s: Step, file_name: str, content_type: str, move content: Vec<u8>) -> Kept needs { seroni.objectstore.Stores } fails { seroni.Error } {
+    let k = Kept { store: store.clone(), key: object_key(cx.client, s.run, file_name), content_type: content_type.clone(), file_name: file_name.clone(), bytes: content.len().to_i64() }
+    seroni.objectstore.Stores.put(store, k.key, seroni.objectstore.Object { content, content_type: content_type.clone() }) catch { e => fail e.error() }
+    k
+}
+
+priv const MOST_DETAIL: u64 = 4096
+
+/// `[A-Za-z0-9][A-Za-z0-9._-]{0,99}`
+priv fn is_file_name(name: str) -> bool { !name.is_empty() && name.len() <= 100 && has_only(name, "._-") && !is_one_of(name.byte(0), "._-") }
+
+/// Refuses what a run cannot keep: a mistake of the program, so another attempt does not help.
+priv fn fits(r: LongRuns, n: Next) fails { Failed } {
+    match n.way {
+        .More { checkpoint, done, total, detail } => {
+            if checkpoint.len() > r.max_checkpoint_bytes.to_u64() { fail fatal(CHECKPOINT_TOO_LARGE, "the checkpoint has ${checkpoint.len()} bytes, more than longrun.max-checkpoint-bytes") }
+            if done < 0 || total < 0 { fail fatal(PROGRESS_INVALID, "a count of the progress is negative") }
+            if detail is .Some(d) && (!d.starts_with("{") || d.len() > MOST_DETAIL) { fail fatal(PROGRESS_INVALID, "the detail of the progress must be a JSON object of at most $MOST_DETAIL bytes") }
+        }
+        .Done { result, object } => {
+            if result.len() > r.max_result_bytes.to_u64() { fail fatal(RESULT_TOO_LARGE, "the result has ${result.len()} bytes, more than longrun.max-result-bytes") }
+            if object is .Some(o) {
+                if o.store.is_empty() || o.bytes < 0 || (!o.file_name.is_empty() && !is_file_name(o.file_name)) { fail fatal(RESULT_INVALID, "the result object needs a store, a size and a plain file name") }
+                seroni.objectstore.check_key(o.key) catch { e => fail fatal(RESULT_INVALID, "$e") }
+                if !o.content_type.is_empty() { seroni.objectstore.check_type(o.content_type) catch { e => fail fatal(RESULT_INVALID, "$e") } }
+            }
+        }
+        .Fail { code, message: _ } => { if code.is_empty() || code.len() > 100 { fail failed("the step ended the run with a code that is empty or too long") } }
+    }
+}

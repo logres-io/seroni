@@ -10,6 +10,9 @@ pub struct ModuleStep {
     pub action: str,
     /// A JSON object.
     pub data: str,
+    /// What it makes, for the audit row of a plan that writes no aggregate. Empty names nothing.
+    pub entity: str = "",
+    pub id: str = "",
 }
 
 /// Does the steps of plans. A refusal undoes the whole use case.

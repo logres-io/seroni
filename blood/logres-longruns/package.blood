@@ -1,0 +1,24 @@
+/// Long-running operations on the platform: its dispatch jobs come in here, and pages show how far a run is.
+Package {
+    name: "seroni.logres.longruns"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni.trace", caps: [.Clock, .Random] }
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.metrics", caps: [] }
+        Dep { name: "seroni.longrun", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
+        Dep { name: "seroni.pages", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "seroni.i18n", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "seroni.kit", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "seroni.logres", caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "seroni.partitions", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "seroni.objectstore", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "seroni.data", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+}

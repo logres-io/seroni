@@ -1,0 +1,15 @@
+/// What the audit row of a plan is about.
+namespace seroni.data
+
+@derive(std.Json)
+priv struct Nothing {}
+
+test "a plan is about what it writes, else about what a package's step makes, else about its event" {
+    let started = ModuleStep { module: "longrun", action: "start", data: "{}", entity: "LongRun", id: "run_1" }
+    let resumed = ModuleStep { module: "workflow", action: "resume", data: "{}" }
+    let asked = Plan.new(Event.new("orders:sales:archive:asked", "x_1", Nothing {}))
+    assert asked.clone().audit_subject() == ("archive", "x_1")
+    assert asked.clone().step(resumed.clone()).audit_subject() == ("archive", "x_1")
+    assert asked.clone().step(resumed.clone()).step(started.clone()).audit_subject() == ("LongRun", "run_1")
+    assert asked.step(started).insert("Order", "ord_1", "acme", Statement.new("SELECT 1")).audit_subject() == ("Order", "ord_1")
+}

@@ -82,9 +82,11 @@ priv fn Plan.with_write(move p: Plan, kind: WriteKind, entity: str, id: str, cli
 @derive(Eq, Show)
 pub enum Decision { Commit(Plan), NoChange }
 
-/// Which aggregate the audit row is about: the first one written, else the first event's subject.
+/// Which aggregate the audit row is about: the first one written, else what a step of a package makes, else the first
+/// event's subject.
 pub fn Plan.audit_subject(p: Plan) -> (str, str) {
     for w in p.writes { if w.kind != .Append { return (w.entity.clone(), w.id.clone()) } }
+    for m in p.steps { if !m.entity.is_empty() { return (m.entity.clone(), m.id.clone()) } }
     let first = p.events[0]
     if first.names() is .Some(n) { return (n.aggregate.clone(), first.subject_id.clone()) }
     ("", first.subject_id.clone())

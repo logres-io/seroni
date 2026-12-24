@@ -421,8 +421,8 @@ try:
     check("so agents can get tokens", "so no agent gets a token" in said, False)
     check("and the address that agents get tokens for", synced[8][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
-    check("and says what came of the rules", "PUSH sent=3 created=7" in said, True)
-    check("with the topic rules and the public key only", (synced[7][1]["rules"], synced[7][1]["keys"]["keys"][0]["kid"], "d" in synced[7][1]["keys"]["keys"][0]), ([{"pattern": p, "requires": ["orders:sales:order:read"], "public": False} for p in ("orders:order:{id}", "orders:desk", "orders:workflow:{run}")], "k9", False))
+    check("and says what came of the rules", "PUSH sent=4 created=7" in said, True)
+    check("with the topic rules and the public key only", (synced[7][1]["rules"], synced[7][1]["keys"]["keys"][0]["kid"], "d" in synced[7][1]["keys"]["keys"][0]), ([{"pattern": "orders:long-run:{principal}:{run}", "requires": [], "public": False}] + [{"pattern": p, "requires": ["orders:sales:order:read"], "public": False} for p in ("orders:order:{id}", "orders:desk", "orders:workflow:{run}")], "k9", False))
     check("with this service as the target", (synced[4][1]["subscriptions"][0]["target"], synced[6][1]["jobs"][0]["targetUrl"]), (APP + "/fc/dispatch", APP + "/fc/scheduled-jobs"))
     check("the mail types with them", synced[2][1]["mailTypes"], [{"code": "orders:sales:order:confirmation", "name": "Order confirmation", "description": "Says that an order was placed.", "repeatWindowSeconds": 600}, {"code": "orders:sales:order:receipt", "name": "Receipt", "description": "Has a link to the receipt of an order.", "repeatWindowSeconds": 600}])
     synced.clear()
@@ -785,8 +785,47 @@ try:
             if ready() == want: return want
             time.sleep(0.1)
         return ready()
+    # Every order of a client in one file, by a run of several steps.
+    rows("INSERT INTO orders (id, client_id, version, customer, quantity, status) SELECT 'ord_arch' || lpad(n::text, 5, '0'), 'archive', 1, CASE n WHEN 250 THEN '=1+1' ELSE 'C' || n END, 1, 'PLACED' FROM generate_series(1, 250) n")
+    def of(who, client="clt_7:archive"): return "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:sales:order:read", "clients": [client], "sub": who})
+    keeper, colleague = of("prn_keeper"), of("prn_colleague")
+    def archive(bearer=keeper): return raw("POST", "/orders/archive", "", Authorization=bearer)
+    asked_for = archive()
+    run = json.loads(asked_for.text)
+    where = asked_for.headers["Location"]
+    check("an archive is accepted, and made later", (asked_for.status, where, run["state"], run["canCancel"]), (202, "/api/long-runs/" + run["id"], "QUEUED", True))
+    check("one at a time", (archive().status, json.loads(archive().text)["error"]), (409, "LONG_RUN_LIMIT"))
+    check("whoever started it reads it, and nobody else", [raw("GET", where, Authorization=x).status for x in (keeper, colleague, of("prn_keeper", "clt_8:quiet"))], [200, 404, 404])
+    def do_run(id, secret="whsec", what="seq"):
+        """Delivers the run's newest job of a kind as the platform does."""
+        job, sent = rows(f"SELECT id || '|' || payload FROM outbox_messages WHERE type = 'DISPATCH_JOB' AND payload LIKE '%{id}%' AND payload LIKE '%{what}%' ORDER BY id DESC LIMIT 1").split("|", 1)
+        sent = json.loads(sent)
+        body = json.dumps({"id": job, "type": sent["code"], "attemptNumber": 1, "clientId": "clt_7", "clientCode": "archive", "data": json.loads(sent["payload"])})
+        at = str(int(time.time()))
+        r = raw("POST", "/fc/dispatch/long-runs", body, X_Dispatch_Job_Id=job, X_Event_Type=sent["code"], X_Logres_Client="clt_7:archive", X_Logres_Timestamp=at,
+                X_Logres_Signature=hmac.new(secret.encode(), (at + body).encode(), "sha256").hexdigest())
+        return r.status, json.loads(r.text), sent["targetUrl"]
+    def shown(id, bearer=keeper): return raw("GET", f"/desk/orders/archives/{id}", Authorization=bearer).text
+    before = shown(run["id"])
+    check("its page listens to its own topic, and can stop it", (f'data-topics="orders:long-run:prn_keeper:{run["id"]}"' in before, f'data-refresh-url="/ui/long-runs/{run["id"]}/refresh"' in before, "Archive of the orders" in before, f'/ui/long-runs/{run["id"]}/cancel' in before), (True, True, True, True))
+    check("a forged job does nothing", (do_run(run["id"], secret="guess")[0], json.loads(raw("GET", where, Authorization=keeper).text)["state"]), (401, "QUEUED"))
+    check("a signed one makes it", do_run(run["id"]), (200, {"ack": True}, APP + "/fc/dispatch/long-runs"))
+    made = json.loads(raw("GET", where, Authorization=keeper).text)
+    check("in three steps", (made["state"], made["steps"], made["progress"], made["result"], made["resultObject"]["fileName"]), ("SUCCEEDED", 3, {"done": 250, "total": 250}, {"orders": 250}, "orders.csv"))
+    whole = raw("GET", made["resultObject"]["href"], Authorization=keeper)
+    lines = whole.text.split("\r\n")
+    check("every order is in the file once, and none of them runs in a spreadsheet", (whole.status, whole.headers["Content-Disposition"], len(lines), len(set(lines)), lines[250]), (200, 'attachment; filename="orders.csv"', 252, 252, "ord_arch00250,'=1+1,1,PLACED"))
+    check("which nobody else gets", raw("GET", made["resultObject"]["href"], Authorization=colleague).status, 404)
+    check("the page has the file, and listens no more", (f'href="{made["resultObject"]["href"]}"' in shown(run["id"]), "orders:long-run:" in shown(run["id"])), (True, False))
+    check("its end is an event, and the audit row names it", rows(f"SELECT count(*) FILTER (WHERE type = 'EVENT' AND payload LIKE '%orders:long-run:run:ended%') || ' ' || count(*) FILTER (WHERE type = 'AUDIT_LOG' AND payload::jsonb->>'entityId' = '{run['id']}' AND payload::jsonb->>'entityType' = 'LongRun') FROM outbox_messages WHERE payload LIKE '%{run['id']}%'"), "1 1")
+    pressed = raw("POST", "/desk/orders/archive", "", Authorization=keeper, Content_Type="application/x-www-form-urlencoded")
+    second = pressed.headers["Location"].split("/")[-1]
+    stopped = raw("POST", f"/ui/long-runs/{second}/cancel", "", Authorization=keeper)
+    check("the button starts another, which is stopped on its page", (pressed.status, stopped.status, "data-state=\"queued\"" in stopped.text, do_run(second)[0], json.loads(raw("GET", f"/api/long-runs/{second}", Authorization=keeper).text)["state"]), (303, 200, True, 200, "CANCELLED"))
+    mine = [r["id"] for r in json.loads(raw("GET", "/api/long-runs", Authorization=keeper).text)["items"]]
+    check("a list of one's own", (mine, json.loads(raw("GET", "/api/long-runs", Authorization=colleague).text)["items"]), ([second, run["id"]], []))
     up, info = {"status": "UP"}, {"informational": True}
-    checks = {"database:main": up, "flowcatalyst": {**up, **info}, "outbox": {**up, **info}, "flags": {**up, **info}, "tracing": {**up, **info}, "background:object-stores-upload-cleanup": {**up, **info}, "background:fw-workflows-repair": {**up, **info}, "background:partitions": {**up, **info},
+    checks = {"database:main": up, "flowcatalyst": {**up, **info}, "outbox": {**up, **info}, "flags": {**up, **info}, "tracing": {**up, **info}, "background:object-stores-upload-cleanup": {**up, **info}, "background:fw-workflows-repair": {**up, **info}, "background:partitions": {**up, **info}, "background:long-runs-repair": {**up, **info}, "partitions:fw_long_runs": up,
               **{f"partitions:fw_workflow_{t}": up for t in ("runs", "transitions", "resumes", "attributes")}, "partitions:fw_document_links": up}
     check("the service lives", (raw("GET", "/health/live").status, raw("GET", "/health/live").text), (200, '{"status":"UP"}'))
     check("it is ready, and says of what", until((200, {"status": "UP", "checks": checks})), (200, {"status": "UP", "checks": checks}))

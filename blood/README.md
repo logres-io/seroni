@@ -28,6 +28,8 @@ writes, because the port is not released.
 | `logres-settings` (`seroni.logres.settings`) | the `push.*` and `workflow.*` settings |
 | `workflow` (`seroni.workflow`) | durable workflows in PostgreSQL: the states, their diagram, the engine, the repair |
 | `logres-workflows` (`seroni.logres.workflows`) | the routes of the platform's wake-ups and of signed webhook links, the operators' API, and the repair beside the server |
+| `longrun` (`seroni.longrun`) | long-running operations: work that a request starts and a person waits for, in steps, with progress, a cancel and a result |
+| `logres-longruns` (`seroni.logres.longruns`) | the route of the platform's jobs for them, and a run on a page |
 | `mcp` (`seroni.mcp`) | chosen routes as tools for AI agents, over the Model Context Protocol |
 | `objectstore` (`seroni.objectstore`) | named values by key: in memory, in a folder, and the links with which a browser reads or writes one |
 | `objectstore-s3` (`seroni.objectstore.s3`) | the same store in Amazon S3, on [blood-aws](https://github.com/adonm/blood-aws) (Apache-2.0) |
@@ -338,7 +340,9 @@ h.bars(seroni.kit.Chart { title: "Orders a day", categories: days, series: [sero
 - A `Node` of a `tree` with `branch: true` asks for its children when it is opened. Answer with `Changes.inside(id, ..)` and
   `tree_items`. A refresh of the page keeps what was fetched, so it does not update those either.
 - `long_run` shows how far work is, with a cancel and a result. `push` is a `Listener` whose `refresh` answers with the same
-  `long_run`; `live` is a stream in its place, which you write yourself. When the work is over neither is in the page any more.
+  `long_run`; `live` is a stream in its place, which you write yourself. When the work is over neither is in the page any more. A
+  stream must stay open: Datastar asks again only ten times in the life of an element, however well it went. For a run of
+  `seroni.longrun` take `Views.panel`.
 - `pick_list` sends every picked value under one name: `form.all(name)`. Check the locked ones again; a browser can send anything.
 
 #### Markdown, code and diagrams
@@ -524,6 +528,59 @@ To show people how far a run is, give the `Flow` its `stages`, find the run with
 own connection) and put `progress_html(run, title)` into your page; let the page listen to `run.topic` too. Your route decides
 who may see it. The order page of the example does this.
 
+## Long-running operations
+
+An export or an import takes longer than a request may, and somebody waits for it. A route starts it, answers `202` with where to
+read how far it is, and the platform's dispatch jobs do the work in steps (`docs/contracts/long-running-operations.md`). A run
+survives a restart, and goes on from its last step. `examples/orders/archive.blood` puts every order of a client in one file.
+
+Work that waits for people or other services, or that branches, is a workflow. This is for one job with an end.
+
+```blood
+let run = seroni.longrun.new_run()                                                   // before the use case
+plan.step(seroni.longrun.start("orders-archive", cmd.run, params))                   // in it
+seroni.longrun.accepted(runs, mut lease.conn, cx, run)?                              // after it: 202, Location and the run
+```
+
+Your layer of `seroni.longrun.Work` does one step at a time, in a transaction:
+
+```blood
+fn step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step) -> seroni.longrun.Next fails { seroni.longrun.Failed, seroni.Error } {
+    let at = s.checkpoint<Reached>()? ?? Reached { after: "", done: 0 }
+    ..
+    seroni.longrun.go_on(Reached { after: last, done }, done, total)                 // or done(result), or stop(code, message)
+}
+```
+
+- Keep a step short: about a second. A delivery takes steps for `longrun.delivery-budget` (10 s) and then hands over to the next job.
+- **A step may run twice.** What it wrote in `tx` is undone when it fails; what it did elsewhere is not. `keep` writes a value to an
+  object store under the run's own name, so a step that is tried again replaces it.
+- A step that fails is tried again after 5 s, 10 s and so on, `step_attempts` times (5). The reader is never told why; the log is.
+  With `stop(code, message)` the step ends the run itself, and that message is shown: write it for them.
+- A `Kind` says how many runs a client may have at once (`max_active`, 2; more are refused with `409 LONG_RUN_LIMIT`) and how long one
+  may take (`time_limit_ms`, an hour).
+- A small result is JSON, `done(..)`. A file goes to an object store: `.with_object(keep(..)?)`. The store must be one that all
+  instances share. Seroni does not delete these files; give their prefix, `long-runs/`, a lifecycle rule.
+
+To set it up: `seroni.longrun.settings()`, `configured(..)` and its `problems`; `migrations()`, and `table(..)` among the tables of
+`seroni.partitions`; `seroni.longrun.Steps` where the use cases run; your `Work` and `Journal.Logged`; `WithLongRuns` for
+`/api/long-runs` (read, list, cancel, download) with `routes()` in the OpenAPI document; `seroni.logres.longruns.WithDeliveries` for the
+platform's jobs. Fork `keep_repairing` beside the server, which ends the runs whose jobs were lost, and name `LOOP` in `LoopsCheck`. It
+takes two connections. The example's `main.blood` has all of it.
+
+Whoever started a run may read and cancel it, and nobody else, unless `read_all` and `cancel_all` name a permission for it. To anyone else it
+is a `404`. With `signed_results` a download is a link to the store, good for a minute.
+
+**On a page**, `Views.panel(v)` is the kit's `long_run` with the run's title, count, cancel and file; `WithViews` adds the two routes it
+uses. With a push gateway each push renders it again, if `seroni.logres.longruns.topics(..)` is among the topic rules. Without one the
+page asks every 15 seconds.
+
+**Without a platform**, for a developer: use `seroni.longrun.LOCAL_TARGET` as the target and fork `keep_delivering` too. It does nothing
+unless `APP_ENV` is `local` or `test`, and `problems` refuses the target elsewhere.
+
+The end of a run is the event `{application}:long-run:run:ended` (`seroni.logres.longruns.ended` declares it), without its parameters
+or result.
+
 ## Mail
 
 A plan may carry mails: `Plan.new(event).mail(seroni.mail.Message { kind: CONFIRMATION, to: [..], subject: .., text: .. })`.
@@ -561,7 +618,7 @@ provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.redis
 ```
 
 Provide `seroni.background.Loops.Watched` around them for the work beside the server: `seroni.trace.export.TracingCheck` says when
-three exports of spans in a row failed, and `seroni.background.LoopsCheck([seroni.objectstore.LOOP, seroni.logres.workflows.LOOP])`
+three exports of spans in a row failed, and `seroni.background.LoopsCheck([seroni.objectstore.LOOP, seroni.longrun.LOOP])`
 the same of those loops, as `background:{name}`. A loop of your own calls `began()` before each run and
 `finished(name, ok, began)` after it, and is then in the metrics `fw_background_*` too. A run that hangs is not noticed.
 
@@ -757,9 +814,9 @@ seroni.metrics.counter("orders_pieces_total", "Pieces ordered.", [])      // in 
 seroni.metrics.Metrics.count("orders_pieces_total", [], 3)
 ```
 
-`seroni.http.metrics()`, `seroni.data.metrics()`, `seroni.mail.metrics()`, `seroni.workflow.metrics()`,
+`seroni.http.metrics()`, `seroni.data.metrics()`, `seroni.mail.metrics()`, `seroni.workflow.metrics()`, `seroni.longrun.metrics()`,
 `seroni.flags.metrics()` and `seroni.trace.metrics()` are Seroni's own: requests, refusals of the limiter, runs of use cases, statements and connections,
-mails, workflows, flags, spans; `seroni.redis.metrics()` for a service that uses Redis. The names and labels are those of the
+mails, workflows, long runs, flags, spans; `seroni.redis.metrics()` for a service that uses Redis. The names and labels are those of the
 other languages, so one dashboard serves all. `seroni.metrics.problems` checks the ones you add. Recording never fails: what names no metric, has the wrong labels
 or is over `app.metrics.max-series` is dropped, and counted in `fw_metrics_dropped_series_total`.
 
@@ -777,7 +834,7 @@ pass a row's trace on yet, so a delivery begins a new one until it does; until t
 
 **Spans.** With `tracing.exporter=otlp` and `tracing.otlp.endpoint` the service sends spans to an OpenTelemetry collector,
 as JSON. `log` prints them instead, for `local` and `test`. These are spans already: a request, a delivery, a firing, a
-use case and its repeats, a state of a workflow, a pass of the workflow repair, and each statement of a use case. Yours
+use case and its repeats, a state of a workflow, a pass of a repair, and each statement of a use case. Yours
 are one line each, and a step's `cx` goes to what happens in it:
 
 ```
@@ -885,6 +942,9 @@ A test provides `seroni.trace.Spans.None`.
   wake-up again, so a state that always traps does so at every delivery. An external state that goes on after its
   `timeout_ms` is recorded as failed only when it returns, and a delivery's worker waits for it: ask
   `std.tasks.scope_cancelled()`.
+- **A step of a long run must not trap, and must stop by itself**, for the same reasons.
+- **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no
+  `GET {prefix}/long-runs/{id}/live`.
 - **Old partitions are dropped, not archived.** The other languages can write one to an object store first. Nor is there a page or an
   API for operators yet: `seroni.partitions.run_pass` and `ensure` are for a route or a command of your own.
 - **The pages for workflows** open a run as a page of its own, not in a drawer, show the

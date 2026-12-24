@@ -1,0 +1,84 @@
+/// Every order of a client in one file. That takes longer than a request may, so it is a long run: some orders in each step.
+namespace orders
+
+pub const ARCHIVE: str = "orders-archive"
+priv const PER_STEP: u64 = 100
+priv const ARCHIVES: str = "photos"
+
+@derive(std.Json)
+priv struct Archived { orders: i64 }
+/// How far it is. Each step before this one left its orders in a file of its own.
+@derive(std.Json)
+priv struct ArchivedTo { after: str, done: i64, total: i64 }
+@derive(std.Json)
+priv struct ArchiveAsked { runId: str }
+
+pub fn kinds() -> Vec<seroni.longrun.Kind> { [seroni.longrun.Kind { name: ARCHIVE, max_active: 1 }] }
+
+/// The caller makes the id of the run, so that running the command again cannot start a second one.
+pub struct ArchiveOrders { pub run: str }
+impl seroni.data.Command for ArchiveOrders {
+    fn name(_cmd: Self) -> str { "archive-orders" }
+    fn validate(_cmd: Self) fails { seroni.Error } {}
+    fn authorize(_cmd: Self, cx: seroni.Context) fails { seroni.Error } { cx.require(READ)? }
+    fn load(_cmd: Self, _cx: seroni.Context) -> Vec<seroni.data.Statement> { [] }
+    fn audit_data(_cmd: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<()> for ArchiveOrders {
+    fn loaded(_cmd: Self, _rows: [Vec<seroni.data.Row>]) -> () fails { seroni.Error } {}
+    fn authorize_loaded(_cmd: Self, _cx: seroni.Context, _r: ()) fails { seroni.Error } {}
+    fn execute(cmd: Self, _cx: seroni.Context, _r: ()) -> seroni.data.Decision fails { seroni.Error } {
+        .Commit(seroni.data.Plan.new(seroni.data.Event.new("orders:sales:archive:asked", cmd.run, ArchiveAsked { runId: cmd.run.clone() })).step(seroni.longrun.start(ARCHIVE, cmd.run, ArchiveAsked { runId: cmd.run.clone() })))
+    }
+}
+
+pub layer Archiving: seroni.longrun.Work needs { seroni.objectstore.Stores, std.sys.Net, std.sys.Poll } {
+    /// A step that is tried again writes the same file again, so no order is in the archive twice.
+    fn step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step) -> seroni.longrun.Next fails { seroni.longrun.Failed, seroni.Error } {
+        let at = s.checkpoint<ArchivedTo>()? ?? ArchivedTo { after: "", done: 0, total: count(mut tx, cx.client)? }
+        let after = seroni.data.Statement.new("SELECT id, version, customer, quantity, status FROM orders WHERE client_id = $$1 AND id > $$2 ORDER BY id LIMIT ${PER_STEP + 1}").bind(cx.client).bind(at.after)
+        let rows = seroni.data.query(mut tx, after) catch { e => fail seroni.internal("DATABASE", "$e") }
+        let text = ""
+        let last = at.after.clone()
+        let some = std.num.min(rows.len(), PER_STEP)
+        for i in 0..some {
+            let o = order_of(rows[i]) catch { e => fail seroni.data.bad_column(e) }
+            text.push(csv_line(o))
+            last = o.id.clone()
+        }
+        let done = at.done + some.to_i64()
+        if rows.len() > PER_STEP {
+            let _ = seroni.longrun.keep(ARCHIVES, cx, s, "part-${s.number}.csv", "text/csv", std.bytes.of_str(text).view_of().to_vec())?
+            // Orders are placed meanwhile.
+            return seroni.longrun.go_on(ArchivedTo { after: last, done, total: at.total }, done, std.num.max(at.total, done + 1))
+        }
+        let whole = std.bytes.of_str(CSV_HEAD).view_of().to_vec()
+        for n in 0..s.number {
+            let part = seroni.objectstore.Stores.get(ARCHIVES, seroni.longrun.object_key(cx.client, s.run, "part-$n.csv")) catch { e => fail e.error() }
+            for b in (part ?? fail seroni.internal("ARCHIVE", "part $n is not in the store")).content { whole.push(b) }
+        }
+        for b in std.bytes.of_str(text).view_of() { whole.push(b) }
+        seroni.longrun.done(Archived { orders: done }).with_object(seroni.longrun.keep(ARCHIVES, cx, s, "orders.csv", "text/csv; charset=utf-8", whole)?)
+    }
+}
+priv fn count(mut tx: pg.Conn, client: str) -> i64 needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    let rows = seroni.data.query(mut tx, seroni.data.Statement.new("SELECT count(*) FROM orders WHERE client_id = $$1").bind(client)) catch { e => fail seroni.internal("DATABASE", "$e") }
+    rows[0].i64(0) catch { e => fail seroni.data.bad_column(e) }
+}
+
+/// The page of a run.
+fn archive_html(views: seroni.logres.longruns.Views, v: seroni.longrun.RunView) -> http.SafeHtml fails { seroni.Error } {
+    let h = seroni.kit.Html.new()
+    h.raw("<div class=\"flex flex-col gap-4\">")
+    h.breadcrumb([seroni.kit.Crumb { label: seroni.i18n.word("app.orders"), href: DESK }, seroni.kit.Crumb { label: seroni.i18n.word("app.archive") }])
+    h.page_header(seroni.i18n.word("app.archive"), seroni.i18n.word("app.archive_help"))
+    h.add(views.panel(v))
+    h.raw("</div>")
+    h.finish()?
+}
+/// The button that asks for it. It is a form, so it needs no script.
+fn archive_button(mut h: seroni.kit.Html) {
+    h.raw("<form method=\"post\" action=\"/desk/orders/archive\">")
+    h.button(seroni.kit.Button { look: .Outline, submit: true, icon: "archive" }, seroni.kit.text(seroni.i18n.word("app.archive_all")))
+    h.raw("</form>")
+}

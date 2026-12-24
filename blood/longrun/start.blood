@@ -1,0 +1,50 @@
+/// Starting a run as part of a use case, in its transaction (contract, section 5).
+namespace seroni.longrun
+
+/// A new run's id. Make it before the use case, so that a retry cannot start a second run, and so that the caller can be
+/// told where the run is.
+pub fn new_run() -> str needs { seroni.Ids } { seroni.new_id("run") }
+
+@derive(Eq, Show, std.Json)
+priv struct Start { kind: str, run: str, params: str }
+
+/// A step for the plan that starts a run: the run and its jobs exist when the use case's own change does. It refuses with
+/// `LONG_RUN_LIMIT` when the client has as many of the kind as it may.
+pub fn start<P: std.Json>(kind: str, run: str, params: P) -> seroni.data.ModuleStep {
+    let s = Start { kind: kind.clone(), run: run.clone(), params: std.json.encode(params) }
+    seroni.data.ModuleStep { module: "longrun", action: "start", data: std.json.encode(s), entity: "LongRun", id: run.clone() }
+}
+
+priv fn outer(mut tx: pg.Conn, cx: seroni.Context, step: seroni.data.ModuleStep) needs { seroni.data.Modules } fails { seroni.Error } { seroni.data.Modules.apply(mut tx, cx, step)? }
+
+/// Does the starts of plans. Provide it where the use cases run, after the layers of other packages with steps.
+pub layer Steps(r: LongRuns): seroni.data.Modules needs { seroni.data.Modules, seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.trace.Spans } {
+    fn apply(mut tx: pg.Conn, cx: seroni.Context, step: seroni.data.ModuleStep) fails { seroni.Error } {
+        if step.module != "longrun" { return outer(mut tx, cx, step)? }
+        let malformed = seroni.internal("NO_MODULE", "the step ${step.module} ${step.action} is none of the long runs'")
+        if step.action != "start" { fail malformed.clone() }
+        begin(r, mut tx, cx, std.json.decode<Start>(step.data) catch { _ => fail malformed.clone() })?
+    }
+}
+
+/// One start of a client and kind at a time, so that the count is right.
+priv const LOCK_KIND: str = r"SELECT pg_advisory_xact_lock(hashtextextended('fw-long-runs:' || $1 || ':' || $2, 0))"
+priv const COUNT_ACTIVE: str = r"SELECT count(*) FROM fw_long_runs WHERE client_id = $1 AND kind = $2 AND state IN ('QUEUED', 'RUNNING')"
+priv const ADD_RUN: str = r"INSERT INTO fw_long_runs (id, client_id, kind, state, principal_id, correlation_id, created_at, updated_at, deadline_at, params)
+    VALUES ($1, $2, $3, 'QUEUED', $4, $5, $6, $6, $7, $8::jsonb)"
+
+priv fn begin(r: LongRuns, mut tx: pg.Conn, cx: seroni.Context, s: Start) needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.Ids, seroni.trace.Spans } fails { seroni.Error } {
+    let k = match kind_of(r, s.kind) { .Some(k) => k, .None => fail seroni.internal("LONG_RUN", "there is no kind of long run ${s.kind}") }
+    if !s.run.starts_with("run_") || !seroni.tsid.is_canonical(s.run[4..]) { fail seroni.internal("LONG_RUN", "the id of a run comes from seroni.longrun.new_run: ${s.run}") }
+    if s.params.len() > r.max_checkpoint_bytes.to_u64() { fail seroni.validation(PARAMS_TOO_LARGE, "The request is too large to be run in the background.") }
+    let _ = rows(mut tx, cx, sql(LOCK_KIND).bind(cx.client).bind(k.name))?
+    let active = rows(mut tx, cx, sql(COUNT_ACTIVE).bind(cx.client).bind(k.name))?
+    if (active[0].i64(0) catch { e => fail seroni.data.bad_column(e) }) >= k.max_active {
+        fail seroni.business_rule(LIMIT, "Too many of these are already in progress. Wait for one to finish, or cancel one.").with_detail("kind", k.name).with_detail("limit", "${k.max_active}")
+    }
+    let at = now()
+    let deadline = later_by(at, k.time_limit_ms)
+    let _ = change(mut tx, cx, sql(ADD_RUN).bind(s.run).bind(cx.client).bind(k.name).bind_opt(cx.principal).bind(cx.correlation)
+        .bind(seroni.instant_text(at)).bind(seroni.instant_text(deadline)).bind(s.params))?
+    send(mut tx, cx, [work_job(r, k.name, s.run, 1, .None), deadline_job(r, k.name, s.run, deadline)], at)?
+}

@@ -1,0 +1,84 @@
+/// A run on a page: how far it is, a button to stop it, and at the end its file. The service needs `WithKit` and the kit's
+/// style sheet in its `Site` (long-running operations contract, section 18).
+namespace seroni.logres.longruns
+
+pub struct Views {
+    pub site: seroni.pages.Site,
+    pub prefix: str = "/ui",
+    /// The route that gives push tickets, as `seroni.logres.WithTickets` has it.
+    pub ticket_path: str = "/api/push/ticket",
+    /// What a kind is called on the page: `("orders-archive", "Archive of the orders")`. One without a name is "Background work".
+    pub titles: Vec<(str, str)> = [],
+}
+
+/// `v` as this reader may see it: from `seroni.longrun.view`, on every render. With a gateway each push brings the next
+/// render; otherwise the page asks every 15 seconds. When the run has ended it does neither.
+pub fn Views.panel(p: Views, v: seroni.longrun.RunView) -> seroni.kit.Html {
+    let id = "long-run-${v.id}"
+    let run = seroni.kit.LongRun {
+        id: id.clone(), state: state_of(v.state), done: v.progress.done.to_u64(), total: v.progress.total.to_u64(),
+        retrying: v.nextAttemptAt is .Some(_), cancelling: v.cancelRequested,
+    }
+    for (kind, title) in p.titles { if kind == v.kind { run.title = title.clone() } }
+    if v.canCancel { run.cancel = p.path(v.id, "cancel") }
+    if v.error is .Some(e) { run.error = e.message.clone() }
+    if v.resultObject is .Some(o) {
+        run.result = o.href.clone() ?? ""
+        run.result_name = o.fileName.clone() ?? ""
+    }
+    let refresh = p.path(v.id, "refresh")
+    let asks = run.state == .Queued || run.state == .Running
+    if p.site.gateway is .Some(g) && v.topic is .Some(t) {
+        asks = false
+        run.push = .Some(seroni.pages.Listener { id: "$id-push", gateway: g.clone(), topics: [t.clone()], refresh: .Some(refresh.clone()), ticket_path: p.ticket_path.clone() })
+    }
+    // Not the kit's `live`: this server holds no stream, and Datastar gives up on one that ended ten times.
+    let h = seroni.kit.Html.new()
+    h.tag("div")
+    h.attr("id", "$id-panel")
+    if asks {
+        h.attr("data-refresh-url", refresh)
+        h.attr("data-on-interval__duration.15s", "@get(el.dataset.refreshUrl)")
+    }
+    h.body()
+    h.long_run(run)
+    h.end("div")
+    h
+}
+priv fn Views.path(p: Views, run: str, what: str) -> str { "${p.prefix}/long-runs/$run/$what" }
+priv fn state_of(state: str) -> seroni.kit.RunState {
+    match state { "QUEUED" => .Queued, "RUNNING" => .Running, "SUCCEEDED" => .Succeeded, "CANCELLED" => .Cancelled, _ => .Failed }
+}
+
+priv const REFRESH: str = "longRunPages.refresh"
+priv const CANCEL: str = "longRunPages.cancel"
+
+/// Adds the two routes that an open page uses: `GET {prefix}/long-runs/{id}/refresh` and `POST {prefix}/long-runs/{id}/cancel`.
+/// Who may read or cancel a run is decided as everywhere else.
+pub layer WithViews(p: Views, r: seroni.longrun.LongRuns, pool: sql.pg.Pool): seroni.http.Api needs {
+    seroni.http.Api, seroni.longrun.Journal, seroni.i18n.Words, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = own_routes()
+        all.push(seroni.http.get(REFRESH, "${p.prefix}/long-runs/{id}/refresh", .Caller))
+        all.push(seroni.http.post(CANCEL, "${p.prefix}/long-runs/{id}/cancel", .Caller))
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != REFRESH && call.route != CANCEL { return own_handle(call)? }
+        let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+        defer seroni.data.give(pool, move lease)
+        let (cx, id) = (call.caller()?, call.param("id")?)
+        if call.route == REFRESH { return seroni.pages.patch(call, p.panel(seroni.longrun.view(r, mut lease.conn, cx, id)?).finish()?) }
+        match try seroni.longrun.cancel(r, mut lease.conn, cx, id) {
+            .Ok(v) => seroni.pages.patch(call, p.panel(v).finish()?)
+            .Err(e) => {
+                if e.kind == .Internal { fail e.clone() }
+                // Datastar reads only a 200, so the refusal is a message on the page.
+                let c = seroni.pages.Changes.new()
+                seroni.kit.say(mut c, seroni.kit.Message { mood: .Error, summary: seroni.i18n.problem(e.code, e.message) })?
+                c.answer(call)
+            }
+        }
+    }
+}

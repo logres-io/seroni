@@ -1,0 +1,64 @@
+/// Delivers the runs' jobs in this process, for a developer who has no platform (contract, section 6a). It stands in for
+/// the platform's delivery and for nothing else: every other row of the outbox still waits for one.
+namespace seroni.longrun
+
+/// The `target_url` for it. No host has this name, so a platform that reads the outbox later delivers these jobs nowhere.
+pub const LOCAL_TARGET: str = "http://long-runs.invalid/dispatch/long-runs"
+priv const LOCAL_EVERY_MS: u64 = 250
+priv const LOCAL_MOST: u64 = 1000
+
+priv fn is_local(environment: str) -> bool { environment == "local" || environment == "test" }
+
+/// Delivers until `stop`, one job at a time. Without `LOCAL_TARGET`, or where APP_ENV is not local or test, it does nothing.
+pub fn keep_delivering(r: LongRuns, pool: sql.pg.Pool, environment: str, stop: std.sync.WaitFlag) needs {
+    Work, Journal, seroni.background.Loops, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    if r.target_url != LOCAL_TARGET || !is_local(environment) { return }
+    Journal.line("info long runs are delivered in this process, one job at a time; in production the platform delivers them")
+    let waits: Map<str, i64> = Map.new()
+    while !stop.wait_timeout(LOCAL_EVERY_MS * 1000000) {
+        let began = seroni.background.began()
+        let done = try deliver_due(r, pool, mut waits, || -> bool { stop.wait_timeout(0) })
+        if done is .Err(e) { Journal.line("warning the jobs of long runs were not delivered: ${e.code} ${if e.cause.is_empty() { e.message } else { e.cause }}") }
+        seroni.background.finished(LOCAL_LOOP, done is .Ok(_), began)
+    }
+}
+
+priv const DUE: str = r"SELECT id, payload::jsonb ->> 'payload', COALESCE(payload::jsonb ->> 'clientCode', ''), payload::jsonb ->> 'correlationId', payload::jsonb ->> 'code' FROM outbox_messages
+    WHERE status = 0 AND type = 'DISPATCH_JOB' AND payload::jsonb ->> 'targetUrl' = $1 AND COALESCE((payload::jsonb ->> 'scheduledFor')::timestamptz, $2::timestamptz) <= $2::timestamptz
+    AND NOT id = ANY(string_to_array($3, ',')) ORDER BY created_at, id LIMIT 1"
+
+/// Delivers every job that is due, those too that the deliveries write. `waits` holds until when a job was put off.
+priv fn deliver_due(r: LongRuns, pool: sql.pg.Pool, mut waits: Map<str, i64>, stop: || -> bool) needs {
+    Work, Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    for _i in 0..LOCAL_MOST {
+        if stop() { return }
+        let at = now()
+        let off: Vec<str> = []
+        let over: Vec<str> = []
+        for id in waits.keys() { if (waits.lookup(id) ?? 0) > at.ns { off.push(id.clone()) } else { over.push(id.clone()) } }
+        for id in over { let _ = waits.remove(id) }
+        let found = seroni.data.ask(pool, sql(DUE).bind(LOCAL_TARGET).bind(seroni.instant_text(at)).bind(std.text.join(off, ","))) catch { e => fail seroni.internal("LONG_RUN", e.why) }
+        if found.is_empty() { return }
+        let (id, body, client, correlation, code) = try { (found[0].text(0)?, found[0].text(1)?, found[0].text(2)?, found[0].text(3)?, found[0].text(4)?) } catch { e => fail seroni.data.bad_column(e) }
+        if Wake.read(body) is .Some(wake) {
+            let cx = seroni.Context {
+                client: if client.is_empty() { seroni.PLATFORM_CLIENT } else { client }, correlation, principal: .Some("svc_longrun_local"), kind: "SERVICE",
+                application: .Some(r.application.clone()), causation: .Some(id.clone()), execution: .Some(id.clone()),
+                trace: .Some(seroni.trace.Spans.root(.Consumer, "dispatch long-runs local", .New)),
+            }
+            seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.dispatch.job_id", id), seroni.trace.text("fw.dispatch.event_type", code)])
+            let answer = try deliver(r, pool, cx, wake)
+            if answer is .Err(e) { seroni.trace.failed_by(cx.trace, e) }
+            seroni.trace.Spans.end(cx.trace)
+            let retry_ms = answer?.retry_ms
+            if retry_ms > 0 {
+                waits.insert(id.clone(), now().ns + retry_ms * 1000000)
+                continue
+            }
+        } else { Journal.line("error the job $id of a long run cannot be read; skipped") }
+        // As the platform's poller marks a row that it has sent.
+        let _ = seroni.data.ask(pool, sql(r"UPDATE outbox_messages SET status = 1, updated_at = $2::timestamptz WHERE id = $1 AND status = 0 RETURNING id").bind(id).bind(seroni.instant_text(now()))) catch { e => fail seroni.internal("LONG_RUN", e.why) }
+    }
+}

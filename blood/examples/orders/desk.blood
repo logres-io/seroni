@@ -38,6 +38,7 @@ fn desk_html(site: seroni.pages.Site, cx: seroni.Context, w: Wanted, all: Vec<Or
     let h = seroni.kit.Html.new()
     h.raw("<div class=\"flex flex-col gap-4\">")
     let actions = seroni.kit.Html.new()
+    archive_button(mut actions)
     if cx.may(PLACE) { actions.button(seroni.kit.Button { href: "/desk/orders/new", icon: "plus", attrs: seroni.kit.fetches() }, seroni.kit.text(seroni.i18n.word("app.new_order"))) }
     h.page_header_with(seroni.i18n.word("app.orders"), seroni.i18n.word("app.newest_first"), actions)
 

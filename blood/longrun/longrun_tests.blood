@@ -1,0 +1,634 @@
+/// Runs from their start to their end, on a real PostgreSQL (`SERONI_TEST_DATABASE_URL`). The clock stands still until a test
+/// turns it.
+namespace seroni.longrun.test
+
+priv const T0: i64 = 1794700800000000000
+
+@derive(std.Json)
+priv struct Pages { pages: i64 = 1, how: str = "" }
+@derive(std.Json)
+priv struct Page { page: i64 }
+@derive(std.Json)
+priv struct Whole { pages: i64 }
+@derive(std.Json)
+priv struct Note { note: str }
+
+priv fn runs() -> seroni.longrun.LongRuns {
+    seroni.longrun.LongRuns {
+        application: "orders", target_url: "https://orders.example.com/fc/dispatch/long-runs", read_all: .Some("orders:admin:runs:read"), cancel_all: .Some("orders:admin:runs:cancel"),
+        kinds: [seroni.longrun.Kind { name: "export", step_attempts: 3 }, seroni.longrun.Kind { name: "single", max_active: 1, time_limit_ms: 60000 }],
+    }
+}
+
+/// What the step does is in the parameters, so that every test says it itself.
+layer Exports(pool: sql.pg.Pool): seroni.longrun.Work needs {
+    seroni.objectstore.Stores, seroni.http.Hands, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step) -> seroni.longrun.Next fails { seroni.longrun.Failed, seroni.Error } {
+        let p: Pages = s.params<Pages>()?
+        let at = (s.checkpoint<Page>()? ?? Page { page: 0 }).page
+        assert_same(at, s.number)?
+        let _ = seroni.data.exec(mut tx, seroni.data.Statement.new("INSERT INTO effects (label) VALUES ($$1)").bind("${s.number}")) catch { e => fail seroni.internal("SQL", "$e") }
+        if p.how == "slow" { seroni.http.Hands.turn(4000) }
+        if p.how == "flaky" && s.number == 1 && s.attempt < 3 { fail seroni.longrun.failed("the secret reason") }
+        if p.how == "error" { fail seroni.not_found("NO_ORDER", "no such order") }
+        if p.how == "stop" { return seroni.longrun.stop("NO_STOCK", "There is nothing to export.") }
+        if p.how == "no code" { return seroni.longrun.stop("", "x") }
+        if p.how == "swallows" { let _ = try seroni.data.exec(mut tx, seroni.data.Statement.new("SELECT 1/0")) }
+        if p.how == "overtaken" {
+            let _ = seroni.data.ask(pool, seroni.data.Statement.new("UPDATE fw_long_runs SET dispatch_seq = dispatch_seq + 1 WHERE id = $$1 RETURNING id").bind(s.run)) catch { e => fail seroni.internal("SQL", e.why) }
+            fail seroni.longrun.failed("too late")
+        }
+        if p.how == "wide" { return seroni.longrun.go_on(Note { note: "x".repeat(65536) }, 1, 1) }
+        if p.how == "below" { return seroni.longrun.go_on(Page { page: 1 }, -1, 1) }
+        if p.how == "detail" { return seroni.longrun.go_on(Page { page: 1 }, 1, 1).with_detail("text") }
+        if p.how == "result" { return seroni.longrun.done("x".repeat(65536)) }
+        if p.how == "name" { return seroni.longrun.done(Whole { pages: 1 }).with_object(seroni.longrun.Kept { store: "files", key: "a", file_name: "../a" }) }
+        if p.how == "key" { return seroni.longrun.done(Whole { pages: 1 }).with_object(seroni.longrun.Kept { store: "files", key: "/a" }) }
+        if at + 1 < p.pages {
+            let next = seroni.longrun.go_on(Page { page: at + 1 }, at + 1, p.pages)
+            return if p.how == "told" { next.with_detail(Note { note: "on page ${at + 1}" }) } else { next }
+        }
+        let end = seroni.longrun.done(Whole { pages: p.pages })
+        if p.how != "file" { return end }
+        end.with_object(seroni.longrun.keep("files", cx, s, "orders.csv", "text/csv", b"id\r\nord_1\r\n".to_vec())?)
+    }
+}
+priv fn assert_same(a: i64, b: i64) fails { seroni.Error } { if a != b { fail seroni.internal("TEST", "the checkpoint is at $a after $b steps") } }
+
+// ---- the use case ----
+
+priv struct Act { step: seroni.data.ModuleStep, late: bool = false }
+impl seroni.data.Command for Act {
+    fn name(_c: Self) -> str { "act" }
+    fn validate(_c: Self) fails { seroni.Error } {}
+    fn authorize(_c: Self, _cx: seroni.Context) fails { seroni.Error } {}
+    fn load(_c: Self, _cx: seroni.Context) -> Vec<seroni.data.Statement> { [] }
+    fn audit_data(_c: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<()> for Act {
+    fn loaded(_c: Self, _rows: [Vec<seroni.data.Row>]) -> () fails { seroni.Error } {}
+    fn authorize_loaded(_c: Self, _cx: seroni.Context, _r: ()) fails { seroni.Error } {}
+    fn execute(c: Self, _cx: seroni.Context, _r: ()) -> seroni.data.Decision fails { seroni.Error } {
+        let plan = seroni.data.Plan.new(seroni.data.Event.new("orders:test:export:asked", "x", Whole { pages: 0 })).step(c.step.clone())
+        .Commit(if c.late { plan.step(seroni.data.ModuleStep { module: "other", action: "x", data: "{}" }) } else { plan })
+    }
+}
+priv fn someone(id: str) -> seroni.Context { seroni.Context { client: "acme", correlation: "corr-1", principal: .Some(id.clone()), kind: "USER" } }
+priv fn act(pool: sql.pg.Pool, r: seroni.longrun.LongRuns, cx: seroni.Context, a: Act)
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.Ids } fails { seroni.Error } {
+    let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+    defer sql.pg.Pool.release(pool, move lease)
+    provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None, seroni.metrics.Metrics.None, seroni.trace.Spans.None } { provide { seroni.data.Modules.None } { provide { seroni.longrun.Steps(r) } {
+        let _ = seroni.data.run<(), Act>(mut lease.conn, cx, Act { step: a.step.clone(), late: a.late }, seroni.data.ConflictPolicy.fail_fast())?
+    } } }
+}
+priv fn begin(pool: sql.pg.Pool, kind: str, pages: i64, how: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.Ids } fails { seroni.Error } {
+    let run = seroni.longrun.new_run()
+    act(pool, runs(), someone("prn_1"), Act { step: seroni.longrun.start(kind, run, Pages { pages, how: how.clone() }) })?
+    run
+}
+
+// ---- the platform ----
+
+priv fn ask(pool: sql.pg.Pool, text: str) -> Vec<seroni.data.Row> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+    defer sql.pg.Pool.release(pool, move lease)
+    seroni.data.query(mut lease.conn, seroni.data.Statement.new(text)) catch { e => fail seroni.internal("SQL", "$e") }
+}
+priv fn one(pool: sql.pg.Pool, text: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let r = ask(pool, text)?
+    if r.is_empty() { "nothing" } else { r[0].text(0) ?? "null" }
+}
+priv struct Desk { done: Vec<str> = [], held: Vec<(str, i64)> = [] }
+priv const JOBS: str = "SELECT id, client_id, COALESCE((extract(epoch FROM (payload::jsonb->>'scheduledFor')::timestamptz) * 1000)::bigint, 0), payload::jsonb->>'payload', payload::jsonb->>'correlationId' FROM outbox_messages WHERE type = 'DISPATCH_JOB' ORDER BY id"
+priv fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }
+
+/// Delivers what is due until nothing is. It gives how many deliveries there were.
+priv fn run_due(pool: sql.pg.Pool, r: seroni.longrun.LongRuns, mut desk: Desk) -> i64 needs {
+    seroni.longrun.Work, seroni.longrun.Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let count: i64 = 0
+    loop {
+        let any = false
+        for j in ask(pool, JOBS)? {
+            let (id, client, due, body, correlation) = try { (j.text(0)?, j.text(1)?, j.i64(2)?, j.text(3)?, j.text(4)?) } catch { e => fail seroni.data.bad_column(e) }
+            for (held, at) in desk.held { if held == id { due = std.num.max(due, at) } }
+            if desk.done.contains(id) || due > wall_ms() { continue }
+            any = true
+            count += 1
+            let cx = seroni.Context { client, correlation, principal: .Some("svc_test"), kind: "SERVICE", execution: .Some(id.clone()) }
+            let answer = seroni.longrun.deliver(r, pool, cx, seroni.longrun.Wake.read(body) ?? seroni.longrun.Wake { run: "unreadable" })?
+            if answer.retry_ms == 0 { desk.done.push(id) } else { desk.held.push((id, wall_ms() + answer.retry_ms)) }
+        }
+        if !any { return count }
+    }
+}
+
+priv fn fresh(name: str) -> sql.pg.Pool needs { std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+    let config = pg.Config.from_url(url) catch { e => fail seroni.internal("URL", "$e") }
+    {
+        let first = pg.connect(config) catch { e => fail seroni.internal("SQL", "$e") }
+        defer pg.Conn.close(move first)
+        for s in ["SET client_min_messages = warning", "DROP DATABASE IF EXISTS $name WITH (FORCE)", "CREATE DATABASE $name"] { let _ = first.simple_query(s) catch { e => fail seroni.internal("SQL", "$e") } }
+    }
+    config.database = name.clone()
+    let many = sql.pg.PoolConfig.from_pg(config)
+    many.max_size = 4
+    let pool = sql.pg.Pool.open(many) catch { e => fail seroni.internal("POOL", "$e") }
+    errdefer { sql.pg.Pool.close(move pool) }
+    {
+        let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+        defer sql.pg.Pool.release(pool, move lease)
+        let all = seroni.data.outbox_migrations()
+        for m in seroni.longrun.migrations() { all.push(m.clone()) }
+        let _ = seroni.data.migrate(mut lease.conn, all) catch { e => fail seroni.internal("MIGRATE", "$e") }
+        let _ = lease.conn.simple_query("CREATE TABLE effects (n serial, label text NOT NULL)") catch { e => fail seroni.internal("SQL", "$e") }
+        provide { seroni.http.RequestLog.Quiet } { let _ = seroni.partitions.prepare(mut lease.conn, [seroni.longrun.table(.KeepForever)]) catch { e => fail seroni.internal("PARTITIONS", "$e") } }
+    }
+    pool
+}
+priv const EFFECTS: str = "SELECT COALESCE(string_agg(label, ',' ORDER BY n), '') FROM effects"
+priv const STATE: str = "SELECT concat_ws(' ', state, steps, step_failures, dispatch_seq, error_code) FROM fw_long_runs"
+priv const EVENTS: str = "SELECT count(*)::text FROM outbox_messages WHERE type = 'EVENT' AND payload::jsonb->>'type' = 'orders:long-run:run:ended'"
+
+test "a run is a row and two jobs when its use case commits, and goes from step to step to its result" {
+    provide { std.sys.Host } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.objectstore.Stores.None } { provide { seroni.Ids.Live } {
+        let pool = fresh("lr_whole")?
+        defer sql.pg.Pool.close(move pool)
+        let run = begin(pool, "export", 3, "told")?
+        assert one(pool, STATE)? == "QUEUED 0 0 1"
+        // The run is what the audit row is about: this use case writes nothing else.
+        assert one(pool, "SELECT concat_ws(' ', payload::jsonb->>'entityType', payload::jsonb->>'entityId') FROM outbox_messages WHERE type = 'AUDIT_LOG'")? == "LongRun $run"
+        let shape = "SELECT string_agg(concat_ws(' ', payload::jsonb->>'code', payload::jsonb->>'payload', COALESCE(message_group, '-'), payload::jsonb->>'idempotencyKey', payload::jsonb->>'externalId', payload::jsonb->>'scheduledFor'), '|' ORDER BY id) FROM outbox_messages WHERE type = 'DISPATCH_JOB'"
+        assert one(pool, shape)? == "orders:long-run:export {\"run\":\"$run\",\"seq\":1} $run $run:1 $run|orders:long-run:export {\"run\":\"$run\",\"deadline\":true} - $run:deadline $run ${seroni.instant_text(std.time.Timestamp { ns: T0 + 3600000000000 })}"
+        let desk = Desk {}
+        provide { seroni.metrics.Metrics.Memory(seroni.longrun.metrics(), 100), seroni.trace.Spans.None, Exports(pool), seroni.longrun.Journal.Silent } {
+            assert run_due(pool, runs(), mut desk)? == 1
+            assert one(pool, STATE)? == "SUCCEEDED 3 0 1"
+            assert one(pool, EFFECTS)? == "0,1,2"
+            let shown = seroni.metrics.Metrics.text() ?? ""
+            assert shown.contains("fw_longrun_started_total{kind=\"export\"} 1") && shown.contains("fw_longrun_finished_total{kind=\"export\",state=\"SUCCEEDED\"} 1")
+            assert shown.contains("fw_longrun_steps_total{kind=\"export\",outcome=\"continued\"} 2") && shown.contains("fw_longrun_steps_total{kind=\"export\",outcome=\"succeeded\"} 1")
+            // Its timer finds it ended.
+            seroni.http.Hands.turn(3600000)
+            assert run_due(pool, runs(), mut desk)? == 1
+            assert one(pool, STATE)? == "SUCCEEDED 3 0 1"
+        }
+        // The time stood still, so of the progress only the changes of state were pushed.
+        assert one(pool, "SELECT string_agg(payload::jsonb->>'data', '|' ORDER BY id) FROM outbox_messages WHERE type = 'PUSH'")? ==
+            "{\"id\": \"$run\", \"done\": 0, \"kind\": \"export\", \"state\": \"RUNNING\", \"steps\": 0, \"total\": 0}|{\"id\": \"$run\", \"done\": 3, \"kind\": \"export\", \"state\": \"SUCCEEDED\", \"steps\": 3, \"total\": 3}"
+        assert one(pool, "SELECT DISTINCT payload::jsonb->>'topic' FROM outbox_messages WHERE type = 'PUSH'")? == "orders:long-run:prn_1:$run"
+        let at = seroni.instant_text(std.time.Timestamp { ns: T0 })
+        assert one(pool, "SELECT concat_ws(' ', payload::jsonb->>'data', message_group) FROM outbox_messages WHERE payload::jsonb->>'type' = 'orders:long-run:run:ended'")? ==
+            "{\"id\":\"$run\",\"kind\":\"export\",\"state\":\"SUCCEEDED\",\"startedBy\":\"prn_1\",\"createdAt\":\"$at\",\"startedAt\":\"$at\",\"finishedAt\":\"$at\"} long-run:run:$run"
+    } } }
+}
+
+test "a start is refused over the limit, and leaves nothing when its use case fails" {
+    provide { std.sys.Host } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } { provide { seroni.Ids.Live } {
+        let pool = fresh("lr_start")?
+        defer sql.pg.Pool.close(move pool)
+        let _ = begin(pool, "single", 1, "")?
+        let .Err(e) = try begin(pool, "single", 1, "") else { assert false; return }
+        assert e.code == seroni.longrun.LIMIT && e.kind == .BusinessRule
+        assert [(d.key.clone(), d.value.clone()) for d in e.details] == [("kind", "single"), ("limit", "1")]
+        // Another client has a count of its own.
+        let other = someone("prn_1")
+        other.client = "umbrella"
+        act(pool, runs(), other, Act { step: seroni.longrun.start("single", seroni.longrun.new_run(), Pages {}) })?
+        let .Err(large) = try act(pool, runs(), someone("prn_1"), Act { step: seroni.longrun.start("export", seroni.longrun.new_run(), "x".repeat(65536)) }) else { assert false; return }
+        assert large.code == seroni.longrun.PARAMS_TOO_LARGE && large.kind == .Validation
+        for (kind, run) in [("none", seroni.longrun.new_run()), ("export", "run_1"), ("export", "wfr_6H40J16G00MN5")] { let .Err(_) = try act(pool, runs(), someone("prn_1"), Act { step: seroni.longrun.start(kind, run, Pages {}) }) else { assert false; return } }
+        let .Err(_) = try act(pool, runs(), someone("prn_1"), Act { step: seroni.longrun.start("export", seroni.longrun.new_run(), Pages {}), late: true }) else { assert false; return }
+        assert one(pool, "SELECT (SELECT count(*) FROM fw_long_runs) || ' ' || (SELECT count(*) FROM outbox_messages WHERE type = 'DISPATCH_JOB')")? == "2 4"
+        // A pool of its own is on every job.
+        let pooled = runs()
+        pooled.pool_id = .Some("dpl_1")
+        act(pool, pooled, someone("prn_1"), Act { step: seroni.longrun.start("export", seroni.longrun.new_run(), Pages {}) })?
+        assert one(pool, "SELECT count(*)::text FROM outbox_messages WHERE payload::jsonb->>'dispatchPoolId' = 'dpl_1'")? == "2"
+    } } }
+}
+
+test "a delivery hands over when its time is up, and the job before it does nothing any more" {
+    provide { std.sys.Host } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.objectstore.Stores.None } { provide { seroni.Ids.Live } {
+        let pool = fresh("lr_budget")?
+        defer sql.pg.Pool.close(move pool)
+        let run = begin(pool, "export", 5, "slow")?
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        provide { seroni.metrics.Metrics.None, seroni.trace.Spans.None, Exports(pool), seroni.longrun.Journal.Silent } {
+            assert seroni.longrun.deliver(runs(), pool, cx, seroni.longrun.Wake { run: run.clone(), seq: 1 })?.retry_ms == 0
+            // Three steps of 4 seconds are more than 10.
+            assert one(pool, STATE)? == "RUNNING 3 0 2"
+            for seq in [1i64, 9] {
+                assert seroni.longrun.deliver(runs(), pool, cx, seroni.longrun.Wake { run: run.clone(), seq })?.retry_ms == 0
+                assert one(pool, STATE)? == "RUNNING 3 0 2"
+            }
+            let _ = seroni.longrun.deliver(runs(), pool, cx, seroni.longrun.Wake { run: run.clone(), seq: 2 })?
+        }
+        assert one(pool, STATE)? == "SUCCEEDED 5 0 2"
+        assert one(pool, EFFECTS)? == "0,1,2,3,4"
+        // Progress is pushed when a second has passed since the last push.
+        assert one(pool, "SELECT string_agg(payload::jsonb->>'data', '|' ORDER BY id) FROM outbox_messages WHERE type = 'PUSH'")?.split("|").len() == 6
+    } } }
+}
+
+test "one delivery works on a run at a time, and only for its own client" {
+    provide { std.sys.Host } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.objectstore.Stores.None } { provide { seroni.Ids.Live } {
+        let pool = fresh("lr_busy")?
+        defer sql.pg.Pool.close(move pool)
+        let run = begin(pool, "export", 1, "")?
+        let wake = seroni.longrun.Wake { run: run.clone(), seq: 1 }
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        provide { seroni.metrics.Metrics.None, seroni.trace.Spans.None, Exports(pool), seroni.longrun.Journal.Silent } {
+            {
+                let other = pool.acquire()?
+                defer sql.pg.Pool.release(pool, move other)
+                let _ = other.conn.simple_query("BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('fw-long-run:$run', 0))")?
+                assert seroni.longrun.deliver(runs(), pool, cx, wake)?.retry_ms == 2000
+                let _ = other.conn.simple_query("ROLLBACK")?
+            }
+            assert seroni.longrun.deliver(runs(), pool, seroni.Context { client: "other", correlation: "c" }, wake)?.retry_ms == 0
+            assert seroni.longrun.deliver(runs(), pool, cx, seroni.longrun.Wake { run: "run_none", seq: 1 })?.retry_ms == 0
+            // Another instance may know the kind.
+            let bare = runs()
+            bare.kinds = []
+            assert seroni.longrun.deliver(bare, pool, cx, wake)?.retry_ms == 30000
+            assert one(pool, STATE)? == "QUEUED 0 0 1"
+            assert seroni.longrun.deliver(runs(), pool, cx, seroni.longrun.Wake { run: run.clone(), deadline: true })?.retry_ms == 300000
+            seroni.http.Hands.turn(3599500)
+            assert seroni.longrun.deliver(runs(), pool, cx, seroni.longrun.Wake { run: run.clone(), deadline: true })?.retry_ms == 1000
+        }
+    } } }
+}
+
+test "a failed step leaves nothing, waits longer each time and goes on from its checkpoint" {
+    provide { std.sys.Host } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.objectstore.Stores.None } { provide { seroni.Ids.Live } {
+        let pool = fresh("lr_flaky")?
+        defer sql.pg.Pool.close(move pool)
+        let run = begin(pool, "export", 3, "flaky")?
+        let desk = Desk {}
+        let waits = "SELECT string_agg(((extract(epoch FROM (payload::jsonb->>'scheduledFor')::timestamptz) * 1000)::bigint - ${T0 / 1000000})::text, ',' ORDER BY id) FROM outbox_messages WHERE type = 'DISPATCH_JOB' AND message_group IS NOT NULL"
+        provide { seroni.metrics.Metrics.None, seroni.trace.Spans.None, Exports(pool), seroni.longrun.Journal.Silent } {
+            let _ = run_due(pool, runs(), mut desk)?
+            assert one(pool, STATE)? == "RUNNING 1 1 2"
+            assert one(pool, EFFECTS)? == "0"
+            // Too early, as after a lost answer: it waits for its time.
+            assert seroni.longrun.deliver(runs(), pool, seroni.Context { client: "acme", correlation: "c" }, seroni.longrun.Wake { run: run.clone(), seq: 2 })?.retry_ms == 5000
+            seroni.http.Hands.turn(5000)
+            let _ = run_due(pool, runs(), mut desk)?
+            assert one(pool, STATE)? == "RUNNING 1 2 3"
+            assert one(pool, waits)? == "5000,15000"
+            seroni.http.Hands.turn(10000)
+            let _ = run_due(pool, runs(), mut desk)?
+        }
+        assert one(pool, STATE)? == "SUCCEEDED 3 0 3"
+        assert one(pool, EFFECTS)? == "0,1,2"
+        assert one(pool, EVENTS)? == "1"
+    } } }
+}
+
+/// Runs one of `how` until nothing is due any more, an hour long.
+priv fn outcome(pool: sql.pg.Pool, how: str) -> str needs {
+    seroni.longrun.Work, seroni.http.Hands, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let run = begin(pool, "export", 2, how)?
+    let desk = Desk {}
+    provide { seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.longrun.Journal.Silent } {
+        for _i in 0..4 {
+            let _ = run_due(pool, runs(), mut desk)?
+            seroni.http.Hands.turn(60000)
+        }
+    }
+    one(pool, "SELECT concat_ws(' ', state, steps, step_failures, error_code, '/', error_message) FROM fw_long_runs WHERE id = '$run'")?
+}
+
+test "how a run fails, and that nobody reads why a step did" {
+    provide { std.sys.Host } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.objectstore.Stores.None, seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
+        let pool = fresh("lr_fails")?
+        defer sql.pg.Pool.close(move pool)
+        let fixed = "/ This could not be completed. Try again, and contact support if it keeps failing."
+        provide { Exports(pool) } {
+            // The three attempts of the kind.
+            assert outcome(pool, "error")? == "FAILED 0 2 STEP_FAILED $fixed"
+            assert outcome(pool, "swallows")? == "FAILED 0 2 STEP_FAILED $fixed"
+            assert outcome(pool, "no code")? == "FAILED 0 2 STEP_FAILED $fixed"
+            assert one(pool, EFFECTS)? == ""
+            // Another attempt would not help.
+            for (how, code) in [("wide", "CHECKPOINT_TOO_LARGE"), ("below", "PROGRESS_INVALID"), ("detail", "PROGRESS_INVALID"), ("result", "RESULT_TOO_LARGE"), ("name", "RESULT_INVALID"), ("key", "RESULT_INVALID")] {
+                assert outcome(pool, how)? == "FAILED 0 0 $code $fixed"
+            }
+            assert one(pool, EFFECTS)? == ""
+            // The step decided this, so what it wrote stays.
+            assert outcome(pool, "stop")? == "FAILED 1 0 NO_STOCK / There is nothing to export."
+            assert one(pool, EFFECTS)? == "0"
+            assert one(pool, EVENTS)? == "10"
+            assert one(pool, "SELECT string_agg(DISTINCT payload::jsonb->>'data', '') FROM outbox_messages WHERE payload::text LIKE '%NO_STOCK%'")?.contains("\"errorCode\":\"NO_STOCK\"")
+
+            // What a deployment left behind.
+            let changed = begin(pool, "export", 1, "")?
+            let _ = ask(pool, "UPDATE fw_long_runs SET params = '[1]' WHERE id = '$changed'")?
+            let moved = begin(pool, "export", 1, "")?
+            let _ = ask(pool, "UPDATE fw_long_runs SET checkpoint = '7' WHERE id = '$moved'")?
+            provide { seroni.trace.Spans.None, seroni.longrun.Journal.Silent } { let _ = run_due(pool, runs(), mut Desk {})? }
+            assert one(pool, "SELECT string_agg(error_code, ',' ORDER BY id) FROM fw_long_runs WHERE id >= '$changed'")? == "PARAMS_INVALID,CHECKPOINT_INVALID"
+        }
+    } } }
+}
+
+test "a failure counts only while the run is where the step found it" {
+    provide { std.sys.Host } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.objectstore.Stores.None } { provide { seroni.Ids.Live } {
+        let pool = fresh("lr_overtaken")?
+        defer sql.pg.Pool.close(move pool)
+        let run = begin(pool, "export", 1, "overtaken")?
+        provide { seroni.metrics.Metrics.None, seroni.trace.Spans.None, Exports(pool), seroni.longrun.Journal.Silent } {
+            assert seroni.longrun.deliver(runs(), pool, seroni.Context { client: "acme", correlation: "c" }, seroni.longrun.Wake { run: run.clone(), seq: 1 })?.retry_ms == 0
+        }
+        assert one(pool, STATE)? == "RUNNING 0 0 2"
+        assert one(pool, "SELECT count(*)::text FROM outbox_messages WHERE type = 'DISPATCH_JOB'")? == "2"
+    } } }
+}
+
+test "a run ends at its time limit, by its timer or by its next job" {
+    provide { std.sys.Host } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.objectstore.Stores.None } { provide { seroni.Ids.Live } {
+        let pool = fresh("lr_late")?
+        defer sql.pg.Pool.close(move pool)
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        let said = "SELECT concat_ws(' ', state, steps, error_code, '/', error_message) FROM fw_long_runs WHERE id = "
+        provide { seroni.metrics.Metrics.Memory(seroni.longrun.metrics(), 100), seroni.trace.Spans.None, Exports(pool), seroni.longrun.Journal.Silent } {
+            let first = begin(pool, "export", 1, "")?
+            seroni.http.Hands.turn(3600000)
+            assert seroni.longrun.repair(runs(), pool, || -> bool { false })? == 0
+            let _ = seroni.longrun.deliver(runs(), pool, cx, seroni.longrun.Wake { run: first.clone(), seq: 1 })?
+            assert one(pool, "$said'$first'")? == "FAILED 0 TIMED_OUT / This took longer than it is allowed to and was stopped."
+            let second = begin(pool, "export", 1, "")?
+            seroni.http.Hands.turn(3600000)
+            let _ = seroni.longrun.deliver(runs(), pool, cx, seroni.longrun.Wake { run: second.clone(), deadline: true })?
+            assert one(pool, "$said'$second'")? == "FAILED 0 TIMED_OUT / This took longer than it is allowed to and was stopped."
+
+            // Both jobs of these were lost. Within the grace the timer may still come.
+            let third = begin(pool, "export", 1, "")?
+            seroni.http.Hands.turn(3600000 + 600000)
+            assert seroni.longrun.repair(runs(), pool, || -> bool { false })? == 0
+            seroni.http.Hands.turn(1)
+            assert seroni.longrun.repair(runs(), pool, || -> bool { true })? == 0
+            let young = begin(pool, "export", 1, "")?
+            assert seroni.longrun.repair(runs(), pool, || -> bool { false })? == 1
+            assert one(pool, "$said'$third'")?.starts_with("FAILED 0 TIMED_OUT")
+            assert one(pool, "$said'$young'")? == "QUEUED 0 /"
+            assert seroni.longrun.repair(runs(), pool, || -> bool { false })? == 0
+            assert (seroni.metrics.Metrics.text() ?? "").contains("fw_longrun_repaired_total{kind=\"export\"} 1")
+        }
+        assert one(pool, EVENTS)? == "3"
+    } } }
+}
+
+test "the repair reads the active runs through their index" {
+    provide { std.sys.Host } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }) } { provide { seroni.Ids.Live } {
+        let pool = fresh("lr_index")?
+        defer sql.pg.Pool.close(move pool)
+        let run = begin(pool, "export", 1, "")?
+        let _ = ask(pool, "INSERT INTO fw_long_runs (id, client_id, kind, state, correlation_id, created_at, updated_at, deadline_at, params) SELECT '$run' || lpad(n::text, 6, '0'), 'acme', 'export', 'SUCCEEDED', 'c', now(), now(), now(), '{}' FROM generate_series(1, 20000) n")?
+        let _ = ask(pool, "ANALYZE fw_long_runs")?
+        let plan = [r.text(0) ?? "" for r in ask(pool, "EXPLAIN SELECT id FROM fw_long_runs WHERE state IN ('QUEUED', 'RUNNING') AND deadline_at < now() AND id > '' ORDER BY id LIMIT 100")?]
+        assert std.text.join(plan, "\n").contains("client_id_kind_idx")
+    } } }
+}
+
+// ---- the routes ----
+
+/// `Authorization: prn_1` is that person, `boss` one who may read all, and `chief` one who may cancel too.
+layer People: seroni.http.Callers {
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        let who = head.header("authorization") ?? ""
+        if who.is_empty() { fail seroni.http.Refused.new(401, "UNAUTHENTICATED", "nobody") }
+        let cx = seroni.Context { client: "acme", correlation: "", principal: .Some(who.clone()), kind: "USER" }
+        if who == "stranger" { cx.client = "umbrella"; cx.principal = .Some("prn_1") }
+        if who == "boss" || who == "chief" { cx.permissions.push("orders:admin:runs:read") }
+        if who == "chief" { cx.permissions.push("orders:admin:runs:cancel") }
+        seroni.http.Caller { context: cx }
+    }
+    fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
+}
+layer Bare: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("home", "/", .Public)] }
+    fn handle(_call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.empty(204) }
+}
+priv fn visit(who: str, request: str) -> seroni.http.Answer needs {
+    seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock
+} { seroni.http.read_answer(seroni.http.send("$request HTTP/1.1\r\nHost: a\r\n${if who.is_empty() { "" } else { "Authorization: $who\r\n" }}Content-Length: 0\r\n\r\n") ?? "HTTP/1.1 998 x\r\n\r\n") }
+priv fn ids(a: seroni.http.Answer) -> str fails { std.json.Bad } {
+    let page = std.json.decode<seroni.longrun.RunPage>(a.body)?
+    std.text.join([v.id.clone() for v in page.items], ",")
+}
+
+test "the routes: who may read, list, cancel and download" {
+    provide { std.sys.Host, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet, People, Bare, seroni.metrics.Metrics.None } {
+    provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.objectstore.Stores.None, seroni.http.Limiters.Memory(100) } { provide { seroni.Ids.Live, seroni.longrun.Journal.Silent, seroni.trace.Spans.None } {
+        let pool = fresh("lr_routes")?
+        defer sql.pg.Pool.close(move pool)
+        let store = seroni.objectstore.Links { store: "files", base: "https://orders.example.com", keys: seroni.objectstore.link_keys("k1:${"A".repeat(43)}")? }
+        provide { seroni.objectstore.Objects.Memory(store) } { provide { seroni.objectstore.Stores.With("files") } { provide { Exports(pool), seroni.longrun.WithLongRuns(runs(), pool) } {
+            let run = begin(pool, "export", 2, "file")?
+            let at = "/api/long-runs/$run"
+            assert visit("", "GET $at").status == 401
+            for who in ["prn_2", "stranger"] {
+                assert visit(who, "GET $at").status == 404 && visit(who, "POST $at/cancel").status == 404 && visit(who, "GET $at/result").status == 404
+            }
+            let first = visit("prn_1", "GET $at")
+            let when = seroni.instant_text(std.time.Timestamp { ns: T0 })
+            assert first.status == 200
+            assert first.body == "{\"id\":\"$run\",\"kind\":\"export\",\"state\":\"QUEUED\",\"createdAt\":\"$when\",\"updatedAt\":\"$when\",\"cancelRequested\":false,\"canCancel\":true,\"steps\":0,\"progress\":{\"done\":0,\"total\":0},\"topic\":\"orders:long-run:prn_1:$run\"}"
+            assert visit("boss", "GET $at").body.contains("\"canCancel\":false") && visit("chief", "GET $at").body.contains("\"canCancel\":true")
+            assert visit("boss", "POST $at/cancel").status == 403
+            assert visit("prn_1", "GET $at/result").status == 404
+
+            let _ = run_due(pool, runs(), mut Desk {})?
+            let ended = visit("prn_1", "GET $at").body
+            assert ended.contains("\"state\":\"SUCCEEDED\"") && ended.contains("\"canCancel\":false") && ended.contains("\"progress\":{\"done\":2,\"total\":2},\"result\":{\"pages\":2},\"resultObject\":{\"contentType\":\"text/csv\",\"fileName\":\"orders.csv\",\"bytes\":11,\"href\":\"$at/result\"}")
+            assert !ended.contains("files") && !ended.contains("long-runs/acme")
+            assert one(pool, "SELECT result_key FROM fw_long_runs")? == "long-runs/acme/$run/orders.csv"
+            let file = visit("prn_1", "GET $at/result")
+            assert file.status == 200 && file.body == "id\r\nord_1\r\n" && file.header("content-type") == "text/csv" && file.header("content-disposition") == "attachment; filename=\"orders.csv\""
+            assert file.header("cache-control") == "private, no-store" && file.header("x-content-type-options") == "nosniff"
+            assert visit("prn_2", "GET $at/result").status == 404
+
+            // A cancel is a mark, and the worker ends the run at its next step.
+            let other = begin(pool, "export", 2, "")?
+            for _i in 0..2 {
+                let marked = visit("prn_1", "POST /api/long-runs/$other/cancel")
+                assert marked.status == 200 && marked.body.contains("\"state\":\"QUEUED\"") && marked.body.contains("\"cancelRequested\":true,\"canCancel\":false")
+            }
+            // Who asked first stays on the record.
+            assert visit("chief", "POST /api/long-runs/$other/cancel").status == 200
+            let _ = run_due(pool, runs(), mut Desk {})?
+            assert visit("prn_1", "GET /api/long-runs/$other").body.contains("\"state\":\"CANCELLED\"")
+            assert visit("prn_1", "POST $at/cancel").body.contains("\"cancelRequested\":false")
+            assert one(pool, "SELECT cancel_requested_by FROM fw_long_runs WHERE id = '$other'")? == "prn_1"
+
+            // Lists.
+            let theirs = seroni.longrun.new_run()
+            act(pool, runs(), someone("prn_2"), Act { step: seroni.longrun.start("single", theirs, Pages {}) })?
+            assert ids(visit("prn_1", "GET /api/long-runs"))? == "$other,$run" && ids(visit("prn_2", "GET /api/long-runs"))? == theirs && ids(visit("stranger", "GET /api/long-runs?all=false"))? == ""
+            assert visit("prn_1", "GET /api/long-runs?all=true").status == 403 && ids(visit("boss", "GET /api/long-runs?all=true"))? == "$theirs,$other,$run"
+            assert ids(visit("boss", "GET /api/long-runs?all=true&state=SUCCEEDED&kind=export"))? == run && ids(visit("boss", "GET /api/long-runs?all=true&kind=single"))? == theirs
+            let page = visit("prn_1", "GET /api/long-runs?limit=1")
+            assert ids(page)? == other && page.body.ends_with("\"nextCursor\":\"$other\"}")
+            let last = visit("prn_1", "GET /api/long-runs?limit=1&after=$other")
+            assert ids(last)? == run && !last.body.contains("nextCursor")
+            for wrong in ["limit=0", "limit=101", "limit=x", "state=DONE"] { assert visit("prn_1", "GET /api/long-runs?$wrong").status == 400 }
+
+            // The way to the file at its store, for a minute.
+            let signing = runs()
+            signing.signed_results = true
+            provide { Bare } { provide { seroni.longrun.WithLongRuns(signing, pool) } {
+                let to = visit("prn_1", "GET $at/result")
+                assert to.status == 303 && to.header("location").starts_with("https://orders.example.com/") && to.header("cache-control") == "private, no-store" && to.header("referrer-policy") == "no-referrer"
+                assert visit("prn_2", "GET $at/result").status == 404
+                seroni.objectstore.Stores.delete("files", "long-runs/acme/$run/orders.csv")?
+                assert visit("prn_1", "GET $at/result").status == 404
+            } }
+            assert visit("prn_1", "GET $at/result").status == 404
+        } } }
+    } } }
+}
+
+test "a run without a person, and one of a person whom no topic can name" {
+    provide { std.sys.Host } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.objectstore.Stores.None } { provide { seroni.Ids.Live } {
+        let pool = fresh("lr_nobody")?
+        defer sql.pg.Pool.close(move pool)
+        for who in ["", "a:b"] {
+            let cx = someone(who)
+            if who.is_empty() { cx.principal = .None }
+            act(pool, runs(), cx, Act { step: seroni.longrun.start("export", seroni.longrun.new_run(), Pages {}) })?
+        }
+        provide { seroni.metrics.Metrics.None, seroni.trace.Spans.None, Exports(pool), seroni.longrun.Journal.Silent } { let _ = run_due(pool, runs(), mut Desk {})? }
+        assert one(pool, "SELECT count(*)::text FROM fw_long_runs WHERE state = 'SUCCEEDED'")? == "2"
+        assert one(pool, "SELECT string_agg(DISTINCT split_part(payload::jsonb->>'topic', ':', 3), ',') FROM outbox_messages WHERE type = 'PUSH'")? == "_"
+        let lease = pool.acquire()?
+        defer sql.pg.Pool.release(pool, move lease)
+        provide { seroni.metrics.Metrics.None, seroni.trace.Spans.None } {
+            let nobody = seroni.Context { client: "acme", correlation: "c" }
+            assert seroni.longrun.list(runs(), mut lease.conn, nobody, seroni.longrun.RunFilter {})?.items.is_empty()
+            let boss = someone("boss")
+            boss.permissions.push("orders:admin:runs:read")
+            let all = seroni.longrun.list(runs(), mut lease.conn, boss, seroni.longrun.RunFilter { all: true })?
+            assert all.items.len() == 2
+            // Its lack of a starter is not that of the reader.
+            assert (try seroni.longrun.view(runs(), mut lease.conn, nobody, all.items[1].id)) is .Err(_)
+            let r = seroni.longrun.accepted(runs(), mut lease.conn, boss, all.items[0].id)?
+            assert r.status == 202
+        }
+    } } }
+}
+
+test "what start-up refuses" {
+    assert runs().problems("production") == []
+    let r = runs()
+    r.target_url = seroni.longrun.LOCAL_TARGET
+    assert r.problems("local") == [] && r.problems("test") == [] && r.problems("production").len() == 1
+    r = seroni.longrun.LongRuns {
+        application: "Orders", target_url: "x", base: "api/", budget_ms: -1, backoff_ms: 300001, progress_ms: 60001, max_checkpoint_bytes: 1023, max_result_bytes: 1048577, pool_id: .Some("a b"), repair_grace_ms: 59999,
+        kinds: [seroni.longrun.Kind { name: "A" }, seroni.longrun.Kind { name: "b", max_active: 0, time_limit_ms: 59999, step_attempts: 21 }, seroni.longrun.Kind { name: "b" }],
+    }
+    assert r.problems("production").len() == 14
+    assert seroni.longrun.Repairs { every_ms: 1000 }.problems().len() == 1 && seroni.longrun.Repairs { every_ms: 0 }.problems().is_empty() && seroni.longrun.Repairs {}.problems().is_empty()
+}
+
+layer Still: seroni.http.Hands { fn turn(_ms: i64) {} }
+
+test "without a platform the runs are delivered in this process, and only where that is right" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.background.Loops.Unwatched, seroni.metrics.Metrics.None, seroni.longrun.Journal.Silent } { provide { seroni.Ids.Live, seroni.trace.Spans.None, seroni.objectstore.Stores.None, Still } {
+        let pool = fresh("lr_local")?
+        defer sql.pg.Pool.close(move pool)
+        let r = runs()
+        r.target_url = seroni.longrun.LOCAL_TARGET
+        r.backoff_ms = 300
+        act(pool, r, someone("prn_1"), Act { step: seroni.longrun.start("export", seroni.longrun.new_run(), Pages { pages: 3, how: "flaky" }) })?
+        // Somebody else's job stays for a platform.
+        let _ = begin(pool, "single", 1, "")?
+        let state = "SELECT state FROM fw_long_runs WHERE kind = 'export'"
+        provide { Exports(pool) } {
+            let stop = std.sync.WaitFlag.new()
+            // It returns at once.
+            seroni.longrun.keep_delivering(r, pool, "production", stop)
+            seroni.longrun.keep_delivering(runs(), pool, "local", stop)
+            scope {
+                let delivering = fork { seroni.longrun.keep_delivering(r, pool, "local", stop) }
+                for _i in 0..200 {
+                    if (one(pool, state) ?? "") == "SUCCEEDED" { break }
+                    std.sys.Clock.sleep(std.time.millis(50))
+                }
+                stop.notify_all()
+                std.tasks.Task.join_ok(move delivering)
+            }
+            std.sync.WaitFlag.close(move stop)
+        }
+        assert one(pool, state)? == "SUCCEEDED" && one(pool, "SELECT state FROM fw_long_runs WHERE kind = 'single'")? == "QUEUED"
+        // The three work jobs are done. The timer and the other run's two are not.
+        assert one(pool, "SELECT string_agg(status::text, '' ORDER BY id) FROM outbox_messages WHERE type = 'DISPATCH_JOB'")? == "100011"
+    } }
+}
+
+test "the repair waits its turn, and one instance repairs at a time" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.background.Loops.Unwatched, seroni.metrics.Metrics.None, seroni.longrun.Journal.Silent } { provide { seroni.Ids.Live, seroni.trace.Spans.None, seroni.objectstore.Stores.None, Still, seroni.locks.Locks.Memory } {
+        let pool = fresh("lr_beside")?
+        defer sql.pg.Pool.close(move pool)
+        let _ = begin(pool, "export", 1, "")?
+        let _ = ask(pool, "UPDATE fw_long_runs SET deadline_at = now() - interval '1 hour' RETURNING id")?
+        let .Some(held) = seroni.locks.Locks.take(seroni.locks.service_key("fw-long-runs-repair"), 60000)? else { assert false; return }
+        let state = "SELECT state FROM fw_long_runs"
+        let (before, after) = ("", "")
+        provide { Exports(pool) } {
+            let stop = std.sync.WaitFlag.new()
+            seroni.longrun.keep_repairing(runs(), pool, seroni.longrun.Repairs { every_ms: 0 }, stop)
+            scope {
+                let repairing = fork { seroni.longrun.keep_repairing(runs(), pool, seroni.longrun.Repairs { every_ms: 20, first_ms: 20 }, stop) }
+                std.sys.Clock.sleep(std.time.millis(200))
+                before = one(pool, state) ?? "?"
+                let _ = try seroni.locks.Locks.release(held)
+                for _i in 0..100 {
+                    after = one(pool, state) ?? "?"
+                    if after == "FAILED" { break }
+                    std.sys.Clock.sleep(std.time.millis(20))
+                }
+                stop.notify_all()
+                std.tasks.Task.join_ok(move repairing)
+            }
+            std.sync.WaitFlag.close(move stop)
+        }
+        assert before == "QUEUED" && after == "FAILED"
+    } }
+}
+
+/// How often a line with these words was logged.
+shareable service Heard { fn times(words: str) -> u64 }
+layer Counted: seroni.longrun.Journal, Heard {
+    let lines: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn line(text: str) { std.sync.Shared.with_mutex(lines, { mut l => l.push(text.clone()) }) }
+    fn times(words: str) -> u64 { std.sync.Shared.with_mutex(lines, { mut l => [x.len() for x in l if x.contains(words)].len() }) }
+}
+
+test "without a platform a job that is put off waits, and the others go on" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.background.Loops.Unwatched, seroni.metrics.Metrics.None, Counted } { provide { seroni.Ids.Live, seroni.trace.Spans.None, seroni.objectstore.Stores.None, Still } {
+        let pool = fresh("lr_put_off")?
+        defer sql.pg.Pool.close(move pool)
+        let r = runs()
+        r.target_url = seroni.longrun.LOCAL_TARGET
+        for kind in ["single", "export"] { act(pool, r, someone("prn_1"), Act { step: seroni.longrun.start(kind, seroni.longrun.new_run(), Pages {}) })? }
+        // This process does not know the first kind.
+        r.kinds = [r.kinds[0].clone()]
+        provide { Exports(pool) } {
+            let stop = std.sync.WaitFlag.new()
+            scope {
+                let delivering = fork { seroni.longrun.keep_delivering(r, pool, "test", stop) }
+                std.sys.Clock.sleep(std.time.millis(900))
+                stop.notify_all()
+                std.tasks.Task.join_ok(move delivering)
+            }
+            std.sync.WaitFlag.close(move stop)
+        }
+        assert one(pool, "SELECT string_agg(state, ',' ORDER BY id) FROM fw_long_runs")? == "QUEUED,SUCCEEDED"
+        assert Heard.times("has no kind single") == 1
+    } }
+}

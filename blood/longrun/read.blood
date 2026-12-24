@@ -1,0 +1,236 @@
+/// Reading, listing and cancelling runs, and the routes for it (contract, sections 8, 11 and 12).
+namespace seroni.longrun
+
+/// Any JSON.
+pub struct AnyJson { pub value: std.json.Value }
+impl seroni.http.Described for AnyJson { fn describe(_probe: Option<Self>, mut _out: seroni.http.Shapes) -> seroni.http.Schema { seroni.http.Schema {} } }
+impl std.Json for AnyJson {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.value, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> AnyJson fails { std.json.Bad } { AnyJson { value: std.Json.from_json(bytes, mut at)? } }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> AnyJson fails { std.json.Bad } { AnyJson { value: std.Json.from_json_at(bytes, mut at, depth)? } }
+    fn absent() -> AnyJson fails { std.json.Bad } { AnyJson { value: .Null } }
+}
+
+/// How far a run is. `total` is 0 when nobody knows it.
+@derive(std.Json, seroni.http.Described)
+pub struct RunProgress { pub done: i64, pub total: i64, @std.Json(omit_empty: true) pub detail: Option<AnyJson> }
+/// The large result of a run. `href` is the route that gives it.
+@derive(std.Json, seroni.http.Described)
+pub struct RunObject { @std.Json(omit_empty: true) pub contentType: Option<str>, @std.Json(omit_empty: true) pub fileName: Option<str>, pub bytes: i64, @std.Json(omit_empty: true) pub href: Option<str> }
+@derive(std.Json, seroni.http.Described)
+pub struct RunError { pub code: str, pub message: str }
+/// A run as one reader may see it.
+@derive(std.Json, seroni.http.Described)
+pub struct RunView {
+    pub id: str, pub kind: str,
+    @seroni.http.Described(one_of: "QUEUED,RUNNING,SUCCEEDED,FAILED,CANCELLED") pub state: str,
+    pub createdAt: str,
+    @std.Json(omit_empty: true) pub startedAt: Option<str>,
+    pub updatedAt: str,
+    @std.Json(omit_empty: true) pub finishedAt: Option<str>,
+    pub cancelRequested: bool,
+    /// Whether this reader may ask for it to stop now.
+    pub canCancel: bool,
+    pub steps: i32,
+    /// Both only while a failed step waits to be tried again.
+    @std.Json(omit_empty: true) pub stepFailures: Option<i32>,
+    @std.Json(omit_empty: true) pub nextAttemptAt: Option<str>,
+    pub progress: RunProgress,
+    @std.Json(omit_empty: true) pub result: Option<AnyJson>,
+    @std.Json(omit_empty: true) pub resultObject: Option<RunObject>,
+    @std.Json(omit_empty: true) pub error: Option<RunError>,
+    /// What a page listens to.
+    @std.Json(omit_empty: true) pub topic: Option<str>,
+}
+@derive(std.Json, seroni.http.Described)
+pub struct RunPage { pub items: Vec<RunView>, @std.Json(omit_empty: true) pub nextCursor: Option<str> }
+
+priv fn json_of(text: Option<str>) -> Option<AnyJson> {
+    let t = match text { .Some(t) => t, .None => return .None }
+    let v: Option<AnyJson> = try { std.json.decode<AnyJson>(t)? }
+    v
+}
+priv fn text_at(t: Option<std.time.Timestamp>) -> Option<str> { match t { .Some(at) => .Some(seroni.instant_text(at)), .None => .None } }
+priv fn holds(cx: seroni.Context, permission: Option<str>) -> bool { match permission { .Some(p) => cx.may(p), .None => false } }
+priv fn is_starter(cx: seroni.Context, run: Run) -> bool { run.principal is .Some(_) && run.principal == cx.principal }
+priv fn may_read(r: LongRuns, cx: seroni.Context, run: Run) -> bool { is_starter(cx, run) || holds(cx, r.read_all) }
+priv fn may_cancel(r: LongRuns, cx: seroni.Context, run: Run) -> bool { is_starter(cx, run) || holds(cx, r.cancel_all) }
+priv fn no_such_run() -> seroni.Error { seroni.not_found("NOT_FOUND", "There is no such run.") }
+
+/// Where a run is read.
+pub fn LongRuns.path(r: LongRuns, run: str) -> str { "${r.base}/long-runs/$run" }
+
+priv fn view_of(r: LongRuns, cx: seroni.Context, run: Run) -> RunView {
+    let active = !is_ended(run.state)
+    let waits = run.state == "RUNNING" && run.next_attempt is .Some(_)
+    let won = run.state == "SUCCEEDED"
+    let object: Option<RunObject> = .None
+    if won && run.object is .Some(o) { object = .Some(RunObject { contentType: some_text(o.content_type), fileName: some_text(o.file_name), bytes: o.bytes, href: .Some("${r.path(run.id)}/result") }) }
+    RunView {
+        id: run.id.clone(), kind: run.kind.clone(), state: run.state.clone(), createdAt: seroni.instant_text(run.created), startedAt: text_at(run.started), updatedAt: seroni.instant_text(run.updated),
+        finishedAt: text_at(run.finished), cancelRequested: run.cancelled, canCancel: active && !run.cancelled && may_cancel(r, cx, run), steps: run.steps.to_i32(),
+        stepFailures: if waits { .Some(run.failures.to_i32()) } else { .None }, nextAttemptAt: if waits { text_at(run.next_attempt) } else { .None },
+        progress: RunProgress { done: run.done, total: run.total, detail: json_of(run.detail) }, result: if won { json_of(run.result) } else { .None }, resultObject: object,
+        error: if run.state == "FAILED" { .Some(RunError { code: run.code.clone() ?? "", message: run.message.clone() ?? "" }) } else { .None }, topic: topic_of(r, run),
+    }
+}
+
+/// The run of this client that the caller started or may read. For any other it is as if there were none.
+priv fn readable(r: LongRuns, mut db: pg.Conn, cx: seroni.Context, id: str) -> Run needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let run = match read_run(mut db, cx, id)? { .Some(x) => x.clone(), .None => fail no_such_run() }
+    if !may_read(r, cx, run) { fail no_such_run() }
+    run
+}
+
+/// A run as this caller may see it.
+pub fn view(r: LongRuns, mut db: pg.Conn, cx: seroni.Context, id: str) -> RunView needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    view_of(r, cx, readable(r, mut db, cx, id)?)
+}
+
+/// The answer of a route that has just started a run: 202, where the run is, and the run.
+pub fn accepted(r: LongRuns, mut db: pg.Conn, cx: seroni.Context, id: str) -> http.Response needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let run = match read_run(mut db, cx, id)? { .Some(x) => x.clone(), .None => fail no_such_run() }
+    http.Response.json(202, view_of(r, cx, run)).with_header("Location", r.path(id))
+}
+
+priv const ASK_TO_STOP: str = r"UPDATE fw_long_runs SET cancel_requested_at = $3, cancel_requested_by = $4, updated_at = $3
+    WHERE id = $1 AND client_id = $2 AND state IN ('QUEUED', 'RUNNING') AND cancel_requested_at IS NULL"
+
+/// Asks for a run to stop, which it does before its next step. It gives the run as it now is; asking twice does no harm.
+pub fn cancel(r: LongRuns, mut db: pg.Conn, cx: seroni.Context, id: str) -> RunView needs { Journal, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let run = readable(r, mut db, cx, id)?
+    if !may_cancel(r, cx, run) { fail seroni.Error.new(.Authorization, "FORBIDDEN", "You may not cancel this run.") }
+    if change(mut db, cx, sql(ASK_TO_STOP).bind(id).bind(cx.client).bind(seroni.instant_text(now())).bind_opt(cx.principal))? == 1 { Journal.line("info long run cancel requested run=$id kind=${run.kind}") }
+    view(r, mut db, cx, id)?
+}
+
+/// Which runs to list. An empty text is no condition.
+pub struct RunFilter {
+    pub kind: str = "", pub state: str = "",
+    /// Those of others too, for who may read them.
+    pub all: bool = false,
+    /// 1 to 100.
+    pub limit: i64 = 20,
+    /// The `nextCursor` of the page before.
+    pub after: str = "",
+}
+
+/// The caller's own runs, or with `all` those of the client, newest first.
+pub fn list(r: LongRuns, mut db: pg.Conn, cx: seroni.Context, f: RunFilter) -> RunPage needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    if f.all && !holds(cx, r.read_all) { fail seroni.Error.new(.Authorization, "FORBIDDEN", "You may not list the runs of others.") }
+    if !f.all && cx.principal is .None { return RunPage { items: [], nextCursor: .None } }
+    let text = "SELECT $COLUMNS FROM fw_long_runs WHERE client_id = $$1"
+    let values: Vec<str> = [cx.client.clone()]
+    for (column, value) in [("principal_id =", if f.all { "" } else { cx.principal.clone() ?? "" }), ("kind =", f.kind.clone()), ("state =", f.state.clone()), ("id <", f.after.clone())] {
+        if value.is_empty() { continue }
+        values.push(value.clone())
+        text.push(" AND $column $$${values.len()}")
+    }
+    let limit = std.num.min(std.num.max(f.limit, 1), 100)
+    text.push(" ORDER BY id DESC LIMIT ${limit + 1}")
+    let s = sql(text)
+    for v in values { s = s.bind(v) }
+    let items: Vec<RunView> = []
+    let next: Option<str> = .None
+    for row in rows(mut db, cx, s)? {
+        if items.len() == limit.to_u64() {
+            next = .Some(items[items.len() - 1].id.clone())
+            break
+        }
+        items.push(view_of(r, cx, run_of(row) catch { e => fail seroni.data.bad_column(e) }))
+    }
+    RunPage { items, nextCursor: next }
+}
+
+/// The routes, for the OpenAPI document as well. The one that gives a result is not in it: it answers with a file.
+pub fn routes(base: str = "/api") -> Vec<seroni.http.Route> {
+    let all = seroni.http.group("$base/long-runs", .Caller).tag("long-runs")
+    let one = all.group("/{id}").error(404, "NOT_FOUND", "there is no such run, or it is not the caller's to read")
+    [
+        one.get("getLongRun", "").describe("Read a long-running operation").answers(200, seroni.http.model<RunView>()),
+        all.get("listLongRuns", "").describe("List long-running operations, newest first")
+            .query(seroni.http.text("kind").optional()).query(seroni.http.choice("state", ["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"]).optional())
+            .query(seroni.http.flag("all").or("false")).query(seroni.http.int32("limit").or("20")).query(seroni.http.text("after").optional())
+            .answers(200, seroni.http.model<RunPage>()).error(403, "FORBIDDEN", "all=true needs the permission to read the runs of others"),
+        one.post("cancelLongRun", "/cancel", .Caller).describe("Ask for a long-running operation to be stopped").answers(200, seroni.http.model<RunView>())
+            .error(403, "FORBIDDEN", "the caller may read the run but not cancel it"),
+    ]
+}
+priv const RESULT: str = "getLongRunResult"
+
+priv fn inner_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn inner_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }
+
+/// Adds the routes to the service's own. They ask for no permission: whoever started a run may read it.
+pub layer WithLongRuns(r: LongRuns, pool: sql.pg.Pool): seroni.http.Api needs {
+    seroni.http.Api, seroni.objectstore.Stores, Journal, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = inner_routes()
+        for x in routes(r.base) { all.push(x.clone()) }
+        all.push(seroni.http.get(RESULT, "${r.base}/long-runs/{id}/result", .Caller))
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        let own: Vec<str> = ["getLongRun", "listLongRuns", "cancelLongRun", RESULT]
+        if !own.contains(call.route) { return inner_handle(call)? }
+        let cx = call.caller()?
+        if call.route == RESULT { return result(r, pool, cx, call.param("id")?)? }
+        let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+        defer seroni.data.give(pool, move lease)
+        match call.route {
+            "getLongRun" => http.Response.json(200, view(r, mut lease.conn, cx, call.param("id")?)?)
+            "cancelLongRun" => http.Response.json(200, cancel(r, mut lease.conn, cx, call.param("id")?)?)
+            _ => {
+                let limit = call.query_int("limit") ?? 20
+                if limit < 1 || limit > 100 { fail seroni.http.invalid("limit", "RANGE", "must be 1 to 100") }
+                let f = RunFilter { kind: call.query("kind") ?? "", state: call.query("state") ?? "", all: call.query("all") == .Some("true"), limit, after: call.query("after") ?? "" }
+                http.Response.json(200, list(r, mut lease.conn, cx, f)?)
+            }
+        }
+    }
+}
+
+priv const RESULT_SECONDS: i64 = 60
+priv fn gone() -> seroni.Error { seroni.not_found("NOT_FOUND", "The result of this run is no longer kept.") }
+
+/// The result object of a run: its bytes, or with `signed_results` the way to them at the store. No connection to the
+/// database is held meanwhile.
+priv fn result(r: LongRuns, pool: sql.pg.Pool, cx: seroni.Context, id: str) -> http.Response needs {
+    seroni.objectstore.Stores, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let run = {
+        let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+        defer seroni.data.give(pool, move lease)
+        readable(r, mut lease.conn, cx, id)?
+    }
+    let o = match run.object { .Some(o) if run.state == "SUCCEEDED" => o.clone(), _ => fail seroni.not_found("NOT_FOUND", "This run has no result to download.") }
+    if !seroni.objectstore.Stores.names().contains(o.store) { fail seroni.internal("LONG_RUN", "the result of run $id is in the store '${o.store}', which this service does not have") }
+    let named = is_file_name(o.file_name)
+    if r.signed_results {
+        let to = signed(o, if named { o.file_name.clone() } else { "result" }) catch { e => fail e.error() }
+        match to {
+            // The address is a right to read, so it goes nowhere but here.
+            .Url(url) => return http.Response.empty(303).with_header("Location", url).with_header("Cache-Control", "private, no-store").with_header("Referrer-Policy", "no-referrer")
+            .Gone => fail gone()
+            .Unable => {}
+        }
+    }
+    let found = seroni.objectstore.Stores.get(o.store, o.key) catch { e => fail e.error() }
+    let .Some(object) = move found else { fail gone() }
+    let kind = if o.content_type.is_empty() { seroni.objectstore.type_or_default(object.content_type) } else { o.content_type.clone() }
+    http.Response.bytes(200, object.content.clone()).with_content_type(kind).with_header("Content-Disposition", if named { "attachment; filename=\"${o.file_name}\"" } else { "attachment" })
+        .with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "private, no-store")
+}
+
+priv enum Signed { Url(str), Gone, Unable }
+/// It looks for the value first: the address of one that is gone would lead to the store's own error page.
+priv fn signed(o: Kept, name: str) -> Signed needs { seroni.objectstore.Stores } fails { seroni.objectstore.StoreError } {
+    let page = match (try seroni.objectstore.Stores.list(o.store, o.key, "", 1)) { .Ok(p) => p.clone(), .Err(.Unsupported { .. }) => return .Unable, .Err(e) => fail e.clone() }
+    if page.entries.is_empty() || page.entries[0].key != o.key { return .Gone }
+    match (try seroni.objectstore.Stores.read_url(o.store, o.key, seroni.objectstore.Link { seconds: RESULT_SECONDS, download_as: .Some(name.clone()) })) {
+        .Ok(u) => .Url(u.url.clone())
+        .Err(.Unsupported { .. }) => .Unable
+        .Err(e) => fail e.clone()
+    }
+}

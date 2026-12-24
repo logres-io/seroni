@@ -1,0 +1,124 @@
+/// The jobs as the platform sends them, and the panel of a run, on a real PostgreSQL.
+namespace seroni.logres.longruns
+
+@derive(std.Json)
+priv struct Whole { rows: i64 }
+priv layer OneStep: seroni.longrun.Work {
+    fn step(mut _tx: pg.Conn, _cx: seroni.Context, s: seroni.longrun.Step) -> seroni.longrun.Next fails { seroni.longrun.Failed, seroni.Error } {
+        if s.number == 0 { return seroni.longrun.go_on(Whole { rows: 1 }, 1, 2) }
+        seroni.longrun.done(Whole { rows: 2 })
+    }
+}
+priv layer Bare: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [] }
+    fn handle(_call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.empty(204) }
+}
+/// `Authorization` is the id of a person of `acme`. `boss` reads every run, and may stop none.
+priv layer People: seroni.http.Callers {
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        let who = head.header("authorization") ?? ""
+        if who.is_empty() { fail seroni.http.Refused.new(401, "UNAUTHENTICATED", "nobody") }
+        let cx = seroni.Context { client: "acme", correlation: "", principal: .Some(who.clone()), kind: "USER" }
+        if who == "boss" { cx.permissions.push("orders:admin:runs:read") }
+        seroni.http.Caller { context: cx }
+    }
+    fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
+}
+priv const NOW: i64 = 1794700800
+priv fn send(line: str, headers: str, body: str) -> seroni.http.Answer needs {
+    seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock
+} { seroni.http.read_answer(seroni.http.send("$line HTTP/1.1\r\nHost: a\r\n${headers}Content-Length: ${body.len()}\r\n\r\n$body") ?? "HTTP/1.1 998 x\r\n\r\n") }
+priv fn deliver(secret: str, data: str) -> seroni.http.Answer needs {
+    seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock
+} {
+    let body = "{\"id\":\"dj_1\",\"type\":\"orders:long-run:export\",\"attemptNumber\":1,\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":$data}"
+    let signature = seroni.logres.signature(secret, "$NOW", body)
+    send("POST /fc/dispatch/long-runs", "X-Dispatch-Job-Id: dj_1\r\nX-Event-Type: orders:long-run:export\r\nX-Logres-Client: clt_1:acme\r\nX-Logres-Timestamp: $NOW\r\nX-Logres-Signature: $signature\r\nContent-Type: application/json\r\n", body)
+}
+
+/// The body, of a service with these views only.
+priv fn on(p: Views, r: seroni.longrun.LongRuns, pool: sql.pg.Pool, line: str, headers: str) -> str needs {
+    seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, seroni.longrun.Journal, seroni.i18n.Words,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} { provide { Bare } { provide { WithViews(p, r, pool) } { send(line, headers, "").body.clone() } } }
+
+test "a run from its signed jobs to its last panel" {
+    provide { std.sys.Host, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet, seroni.metrics.Metrics.None, seroni.longrun.Journal.Silent, seroni.objectstore.Stores.None, People, Bare, OneStep, seroni.logres.ServiceAccount.Fixed("svc_1"), seroni.i18n.Reader.Unknown } {
+    provide { seroni.http.StoppedClock(std.time.Timestamp { ns: NOW * 1000000000 }), seroni.http.Limiters.Memory(100), seroni.i18n.Words.Of(seroni.i18n.Bundle.kit()?, []) } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+        let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+        let config = pg.Config.from_url(url)?
+        {
+            let first = pg.connect(config)?
+            defer pg.Conn.close(move first)
+            let _ = first.simple_query("DROP DATABASE IF EXISTS lr_panel WITH (FORCE)")?
+            let _ = first.simple_query("CREATE DATABASE lr_panel")?
+        }
+        config.database = "lr_panel"
+        let pool = sql.pg.Pool.open(sql.pg.PoolConfig.from_pg(config))?
+        defer sql.pg.Pool.close(move pool)
+        let receivers = seroni.logres.Receivers { application: "orders", signing: seroni.logres.Signing { secret: "whsec" } }
+        assert target("https://orders.example.com/", receivers) == "https://orders.example.com/fc/dispatch/long-runs"
+        let r = seroni.longrun.LongRuns { application: "orders", target_url: target("https://orders.example.com", receivers), read_all: .Some("orders:admin:runs:read"), kinds: [seroni.longrun.Kind { name: "export" }] }
+        let run = seroni.longrun.new_run()
+        {
+            let lease = pool.acquire()?
+            defer sql.pg.Pool.release(pool, move lease)
+            let all = seroni.data.outbox_migrations()
+            for m in seroni.longrun.migrations() { all.push(m.clone()) }
+            let _ = seroni.data.migrate(mut lease.conn, all)?
+            let _ = seroni.partitions.prepare(mut lease.conn, [seroni.longrun.table(.KeepForever)])?
+            let _ = lease.conn.simple_query("BEGIN")?
+            provide { seroni.data.Modules.None } { provide { seroni.longrun.Steps(r) } {
+                seroni.data.Modules.apply(mut lease.conn, seroni.Context { client: "acme", correlation: "c", principal: .Some("prn_1") }, seroni.longrun.start("export", run, Whole { rows: 0 }))?
+            } }
+            let _ = lease.conn.simple_query("COMMIT")?
+        }
+        let asking = Views { site: seroni.pages.Site {}, titles: [("export", "Orders <b>")] }
+        let listening = Views { site: seroni.pages.Site { gateway: .Some(seroni.pages.gateway_of("https://platform.example.com/api", false)?.gateway ?? { assert false; return }) }, prefix: "/pages", ticket_path: "/t" }
+        provide { WithDeliveries(receivers, r, pool), WithViews(asking, r, pool) } {
+            let refresh = "/ui/long-runs/$run/refresh"
+            let me = "Authorization: prn_1\r\n"
+            assert send("GET $refresh", "", "").status == 401 && send("GET $refresh", "Authorization: prn_2\r\n", "").status == 404
+            let first = send("GET $refresh", me, "")
+            assert first.status == 200 && first.header("content-type") == "text/event-stream"
+            assert first.body.contains("<div id=\"long-run-$run-panel\" data-refresh-url=\"$refresh\" data-on-interval__duration.15s=\"@get(el.dataset.refreshUrl)\">")
+            assert first.body.contains("Orders &lt;b&gt;") && first.body.contains("data-state=\"queued\"") && first.body.contains("data-action=\"/ui/long-runs/$run/cancel\"")
+            assert !first.body.contains("data-init") && !first.body.contains("fc-push")
+            // A gateway tells it, so it does not ask.
+            let told = on(listening, r, pool, "GET /pages/long-runs/$run/refresh", me)
+            assert told.contains("data-topics=\"orders:long-run:prn_1:$run\" data-ticket-url=\"/t\"") && told.contains("data-refresh-url=\"/pages/long-runs/$run/refresh\"") && !told.contains("data-on-interval")
+            // Who may only read gets no button, and is refused without one too.
+            assert !send("GET $refresh", "Authorization: boss\r\n", "").body.contains("data-action")
+            let refused = send("POST /ui/long-runs/$run/cancel", "Authorization: boss\r\n", "")
+            assert refused.status == 200 && refused.body.contains("data: selector #flash-stack") && refused.body.contains("fc-flash-error") && !refused.body.contains("long-run-$run-panel")
+
+            assert deliver("guess", "{\"run\":\"$run\",\"seq\":1}").status == 401
+            assert send("GET $refresh", me, "").body.contains("data-state=\"queued\"")
+            // What is no job of a run is not tried again.
+            assert deliver("whsec", "{\"other\":1}").status == 422
+            // A job for a run that is no more is done, and one that another delivery is busy with comes back.
+            assert deliver("whsec", "{\"run\":\"run_none\",\"seq\":1}").body == "{\"ack\":true}"
+            let early = deliver("whsec", "{\"run\":\"$run\",\"deadline\":true}")
+            assert early.status == 200 && early.body.contains("\"ack\":false") && early.body.contains("\"delaySeconds\":300")
+            assert deliver("whsec", "{\"run\":\"$run\",\"seq\":1}").body == "{\"ack\":true}"
+            for last in [send("GET $refresh", me, "").body, on(listening, r, pool, "GET /pages/long-runs/$run/refresh", me)] {
+                assert last.contains("data-state=\"succeeded\"") && last.contains("2 of 2")
+                // Nothing on the page asks any more.
+                assert !last.contains("data-on-interval") && !last.contains("fc-push") && !last.contains("data-action")
+            }
+            assert send("POST /ui/long-runs/$run/cancel", me, "").body.contains("data-state=\"succeeded\"")
+        }
+    } } }
+}
+
+test "what the service declares" {
+    assert ended("orders").code == "orders:long-run:run:ended"
+    let rules = topics("orders", .Some("orders:admin:runs:read"))
+    assert rules.len() == 2 && topics("orders", .None).len() == 1
+    for t in rules { assert t.problem("orders") is .None }
+    let me = seroni.Context { client: "acme", correlation: "", principal: .Some("prn_1") }
+    assert rules[0].allows(.Some(me.clone()), "orders:long-run:prn_1:run_1") && !rules[0].allows(.Some(me.clone()), "orders:long-run:prn_2:run_1") && !rules[1].allows(.Some(me.clone()), "orders:long-run:prn_2:run_1")
+    me.permissions.push("orders:admin:runs:read")
+    assert rules[1].allows(.Some(me.clone()), "orders:long-run:prn_2:run_1")
+}

@@ -1,0 +1,87 @@
+/// Ends the runs whose jobs were all lost (contract, section 9.1).
+namespace seroni.longrun
+
+/// Its condition on the state is that of the index of active runs.
+priv const OVERDUE: str = r"SELECT id, client_id, kind, correlation_id FROM fw_long_runs WHERE state IN ('QUEUED', 'RUNNING') AND deadline_at < $1 AND id > $2 ORDER BY id LIMIT $3"
+priv const PAGE: u64 = 100
+
+/// One pass: gives each run that is long past its deadline the delivery of its deadline. It gives how many runs that
+/// ended; normally none. Two at once do no harm.
+pub fn repair(r: LongRuns, pool: sql.pg.Pool, stop: || -> bool, trace: Option<seroni.Trace> = .None) -> u64 needs {
+    Work, Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let before = later_by(now(), -r.repair_grace_ms)
+    let after = ""
+    let repaired: u64 = 0
+    loop {
+        let page = seroni.data.ask(pool, sql(OVERDUE).bind(seroni.instant_text(before)).bind(after).bind(PAGE)) catch { e => fail seroni.internal("LONG_RUN", e.why) }
+        for o in page {
+            if stop() { return repaired }
+            let (run, client, kind, correlation) = try { (o.text(0)?, o.text(1)?, o.text(2)?, o.text(3)?) } catch { e => fail seroni.data.bad_column(e) }
+            after = run.clone()
+            let cx = seroni.trace.step(seroni.Context { client, correlation, principal: .Some("svc_longrun_repair"), kind: "SERVICE", trace: trace.clone() }, "long-run repair")
+            let done = try advance(r, pool, cx, Wake { run: run.clone(), deadline: true })
+            if done is .Err(e) { seroni.trace.failed_by(cx.trace, e) }
+            seroni.trace.end_step(cx)
+            match done {
+                .Err(e) => Journal.line("warning long run=$run kind=$kind could not be repaired, and is tried again at the next pass: ${e.code} ${if e.cause.is_empty() { e.message } else { e.cause }}")
+                .Ok((_, ended)) => if ended {
+                    repaired += 1
+                    seroni.metrics.Metrics.count("fw_longrun_repaired_total", [kind.clone()], 1)
+                    Journal.line("warning long run repaired: nothing had ended run=$run kind=$kind at its deadline, so its dispatch jobs were lost")
+                }
+            }
+        }
+        if page.len() < PAGE { return repaired }
+    }
+}
+
+@derive(Eq, Show)
+pub struct Repairs {
+    /// 0 is never.
+    pub every_ms: i64 = 3600000,
+    pub first_ms: i64 = 60000,
+}
+pub fn Repairs.problems(r: Repairs) -> Vec<str> {
+    if r.every_ms != 0 && (r.every_ms < 60000 || r.every_ms > 86400000) { ["longrun.repair-interval must be 0, or 1 minute to 24 hours"] } else { [] }
+}
+
+/// The names of the loops, for `seroni.background.LoopsCheck`.
+pub const LOOP: str = "long-runs-repair"
+pub const LOCAL_LOOP: str = "long-runs-local"
+priv const LEASE_MS: i64 = 300000
+
+/// Repairs until `stop`. One instance does at a time.
+pub fn keep_repairing(r: LongRuns, pool: sql.pg.Pool, repairs: Repairs, stop: std.sync.WaitFlag) needs {
+    Work, Journal, seroni.locks.Locks, seroni.background.Loops, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    if repairs.every_ms <= 0 { return }
+    let pause = repairs.first_ms
+    while !stop.wait_timeout(pause.to_u64() * 1000000) {
+        pause = repairs.every_ms
+        repair_once(r, pool, stop)
+    }
+}
+
+priv fn repair_once(r: LongRuns, pool: sql.pg.Pool, stop: std.sync.WaitFlag) needs {
+    Work, Journal, seroni.locks.Locks, seroni.background.Loops, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let began = seroni.background.began()
+    let took = seroni.locks.Locks.take(seroni.locks.service_key("fw-long-runs-repair"), LEASE_MS) catch { e => {
+        Journal.line("warning long runs were not repaired: ${e.why}")
+        seroni.background.finished(LOOP, false, began)
+        return
+    } }
+    let lease = match took { .Some(l) => l.clone(), .None => { seroni.background.skipped(LOOP); return } }
+    let pass: Option<seroni.Trace> = .Some(seroni.trace.Spans.root(.Internal, "loop $LOOP", .New))
+    seroni.trace.Spans.set(pass, [seroni.trace.text("fw.loop", LOOP)])
+    // A pass that outlives its lease does no harm: a run is locked while it is ended.
+    let done = try repair(r, pool, || -> bool { stop.wait_timeout(0) || lease.over() }, pass)
+    if done is .Err(e) {
+        seroni.trace.failed_by(pass, e)
+        Journal.line("error long runs were not repaired: ${e.code} ${if e.cause.is_empty() { e.message } else { e.cause }}")
+    }
+    seroni.trace.Spans.end(pass)
+    seroni.background.finished(LOOP, done is .Ok(_), began)
+    let _ = try seroni.locks.Locks.release(lease)
+}

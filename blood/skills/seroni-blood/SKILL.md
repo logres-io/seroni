@@ -17,6 +17,7 @@ Copy the orders example (`blood/examples/orders`): it has one of each thing belo
 | Handling an event of the platform | `parcels.blood` |
 | A scheduled job | `summary.blood` |
 | A workflow: states, a wait, a timeout | `chase.blood` |
+| Work that takes longer than a request: steps, progress, a file at the end | `archive.blood`, `api.blood` (`archiveOrders`) |
 | Tools for AI agents | `tools.blood` |
 | Files, and links to them | `api.blood` (`addPhoto`, `photo`), `main.blood` |
 | A page that shows a change at once | `order_page.blood` |
@@ -85,6 +86,24 @@ Use one for work that waits for people, for other services or for days. For one 
 - A run in flight continues with new code after a deploy. Keep the states it may be in, and what their data decodes into.
 - Test the rules as pure functions, and the graph with `flow.problems() == []`.
 
+## Long-running operations
+
+Use one when a request starts work that takes longer than it may, and somebody waits for the result. When it waits for people or
+branches, use a workflow.
+
+- Make the id with `seroni.longrun.new_run()` before the use case, `.step(seroni.longrun.start(kind, run, params))` on its plan, and
+  answer with `seroni.longrun.accepted(..)`.
+- `Work.step` does about a second of work and says `go_on(checkpoint, done, total)`, `done(result)` or `stop(code, message)`. The
+  checkpoint says where to go on, never what was found: it holds 64 KiB.
+- **A step may run twice.** Write to the database only through its `tx`, and give anything outside it a name that follows from
+  `s.run` and `s.number`.
+- `fail seroni.longrun.failed(why)` tries again, and `why` is only logged. `stop` ends the run, and people read its message.
+- A file is `.with_object(seroni.longrun.keep(..)?)`, in a store that all instances share. Its name is part of the address: put
+  nothing about people in it.
+- On a page use `Views.panel(seroni.longrun.view(..)?)` (`archive_html`), and put `seroni.logres.longruns.topics(..)` in the topic
+  rules.
+- Every kind of a run that is still going must stay in the code after a deploy, and its checkpoint must still decode.
+
 ## Push
 
 - Tell open pages of a change with `.push(seroni.data.Push.new(topic, kind, data))` on the plan, never by a call of your
@@ -141,7 +160,7 @@ Use one for work that waits for people, for other services or for days. For one 
   inside a cell, never straight into a row. One that is not possible now stays, with `refused: "why"`.
 - Numbers in a page: `bars`, `lines` or `spark`, never a script. A `calendar` is told what today is, and its month from a request is
   checked with `is_month`. Children of a `tree` that are fetched later: `branch: true`, an `id`, and `Changes.inside(id, ..)`.
-- Work that takes longer than a request is a workflow, shown with `long_run` and a push. `pick_list` is for several of many: read
+- Work that takes longer than a request is a long run, shown with `Views.panel`. `pick_list` is for several of many: read
   `form.all(name)`, and check the locked ones again.
 - Text with formatting from anybody is `h.markdown(source)`, never `raw`. `code_editor` and `diagram` need a `Site` of their own with
   `scripts` and `inline_styles: true`, and a diagram `WithMermaid` too; do not set `inline_styles` for all pages.

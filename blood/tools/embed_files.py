@@ -34,6 +34,9 @@ embed("go/usecase/migrations", "data/outbox_migrations.blood", "seroni.data",
 embed("go/workflow/migrations", "workflow/migrations.blood", "seroni.workflow",
       "The tables of the workflows. `tables` says how they are cut.", "migrations", "workflow", "seroni.data.Migration")
 
+embed("go/longrun/migrations", "longrun/migrations.blood", "seroni.longrun",
+      "The table of the runs. `table` says how it is cut.", "migrations", "longrun", "seroni.data.Migration")
+
 embed("go/partitions/migrations", "partitions/migrations.blood", "seroni.partitions",
       "What the last pass did, and what was archived.", "migrations", "partitions", "seroni.data.Migration")
 

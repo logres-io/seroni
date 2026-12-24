@@ -41,7 +41,10 @@ priv const ENGLISH: str = r#"{
     "app.not_cancelled": "The order was not cancelled.",
     "app.home": "Home",
     "app.operations": "Operations",
-    "app.signed_in": "Signed in"
+    "app.signed_in": "Signed in",
+    "app.archive": "Archive of the orders",
+    "app.archive_all": "Archive all",
+    "app.archive_help": "Every order in one file. You may leave this page; it goes on."
 }"#
 
 priv const AFRIKAANS: str = r#"{
@@ -77,5 +80,8 @@ priv const AFRIKAANS: str = r#"{
     "app.not_cancelled": "Die bestelling is nie gekanselleer nie.",
     "app.home": "Tuis",
     "app.operations": "Bedrywighede",
-    "app.signed_in": "Aangemeld"
+    "app.signed_in": "Aangemeld",
+    "app.archive": "Argief van die bestellings",
+    "app.archive_all": "Argiveer alles",
+    "app.archive_help": "Elke bestelling in een lêer. Jy mag hierdie blad verlaat; dit gaan voort."
 }"#
