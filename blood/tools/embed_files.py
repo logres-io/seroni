@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the *_migrations.blood files and pages/scripts.blood from the shared files. Run from blood/.
 
-Blood 0.0.19 has no way to embed a file, so they are generated into raw strings. Tests compare them
+Blood 0.0.22 has no way to embed a file, so they are generated into raw strings. Tests compare them
 with the shared files.
 """
 import glob

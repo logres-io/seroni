@@ -81,7 +81,8 @@ priv fn raw(c: std.json.Cursor) -> str {
 }
 priv fn pairs(c: std.json.Cursor, key: str) -> Vec<(str, str)> fails { std.json.Bad } {
     let out: Vec<(str, str)> = []
-    if c.opt_field(key)? is .Some(o) {
+    if c.opt_field(key)? is .Some(found) {
+        let o = found
         while o.next_field()? is .Some(f) { out.push((f.key_str()?, f.value.as_str()?)) }
     }
     out.sort_by(|a, b| std.text.cmp(a.0, b.0))
@@ -125,7 +126,8 @@ priv fn compare(case: std.json.Cursor, a: seroni.http.Answer, ran: Vec<str>) -> 
             wrong.push("details ${a.body}")
         }
     }
-    if want.opt_field("bodyMustNotContain")? is .Some(list) {
+    if want.opt_field("bodyMustNotContain")? is .Some(found) {
+        let list = found
         while list.next_elem()? is .Some(e) { if a.body.contains(e.as_str()?) { wrong.push("body ${a.body}") } }
     }
     wrong

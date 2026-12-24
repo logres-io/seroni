@@ -346,7 +346,7 @@ priv fn scalars(json: str, many: bool) -> Option<Vec<str>> {
 }
 
 priv fn body_of(r: http.Response) -> str {
-    match r.body { .Empty => "", .Text(t) => t.clone(), .Bytes(b) => std.text.from_utf8_lossy(b) }
+    match r.body { .Empty | .SizedEmpty(_) => "", .Text(t) => t.clone(), .Bytes(b) => std.text.from_utf8_lossy(b) }
 }
 
 /// A header that repeats a value: as it is, or `=?base64?...?=` when it is not ASCII.

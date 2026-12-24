@@ -159,7 +159,7 @@ priv fn first(call: Call, slot: KeySlot, token: str, hash: str) -> http.Response
         return r
     }
     let sent = std.bytes.Bytes.new()
-    match r.body { .Empty => {}, .Text(t) => sent.push_str(t), .Bytes(b) => sent.push_bytes(b) }
+    match r.body { .Empty | .SizedEmpty(_) => {}, .Text(t) => sent.push_str(t), .Bytes(b) => sent.push_bytes(b) }
     let body = sent.view_of().to_vec()
     // The work is done, so its answer goes out even when it cannot be kept.
     KeptAnswers.keep(slot, token, KeptAnswer { hash: hash.clone(), status: .Some(r.status), content_type: r.content_type.clone(), body }) catch {

@@ -16,7 +16,8 @@ priv fn text_of(c: std.json.Cursor, key: str) -> Option<str> { c.opt_str(key) ??
 /// The members of the object at `key`: name and JSON text.
 priv fn pairs(c: std.json.Cursor, key: str) -> Vec<(str, str)> fails { std.json.Bad } {
     let out: Vec<(str, str)> = []
-    if c.opt_field(key)? is .Some(o) {
+    if c.opt_field(key)? is .Some(found) {
+        let o = found
         while o.next_field()? is .Some(f) { out.push((f.key_str()?, raw(f.value))) }
     }
     out

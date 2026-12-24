@@ -1,6 +1,6 @@
 # Seroni on Blood
 
-Experimental. Built on Blood 0.0.19, which is a pre-alpha: do not run it in production.
+Experimental. Built on Blood 0.0.22, which is a pre-alpha: do not run it in production.
 
 For coding agents: [`skills/seroni-blood`](skills/seroni-blood/SKILL.md). It is not among the skills that `seroni new`
 writes, because the port is not released.

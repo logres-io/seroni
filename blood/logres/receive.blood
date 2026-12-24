@@ -269,7 +269,8 @@ priv fn envelope(mut d: Delivery, env: std.json.Cursor) -> Option<str> fails { s
     let _ = optional(env, "clientId")?
     let _ = optional(env, "clientCode")?
     d.data = match env.get_field("data")? { .Some(v) => json_of(v), .None => .None }
-    if env.get_field("contextData")? is .Some(list) && list.kind()? != .Null {
+    if env.get_field("contextData")? is .Some(found) && found.kind()? != .Null {
+        let list = found
         if list.kind()? != .Array { fail reject("contextData") }
         while list.next_elem()? is .Some(e) { d.context_data.push((e.field("key")?.as_str()?, e.field("value")?.as_str()?)) }
     }
