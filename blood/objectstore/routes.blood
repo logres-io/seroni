@@ -45,6 +45,14 @@ priv fn answer_write(links: Links, call: seroni.http.Call) -> http.Response need
     let a = allowed(links, "PUT", call)?
     if call.head.header("content-length") is .None { fail seroni.http.Refused.new(411, "LENGTH_REQUIRED", "a signed write needs a Content-Length") }
     if call.body.len() != a.size { fail seroni.http.invalid("body", "LENGTH", "must be exactly the ${a.size} bytes the URL was signed for") }
+    if a.part > 0 {
+        let up = PartUpload { key: a.key.clone(), id: a.upload.clone() }
+        let tag = Objects.write_part(up, a.part, std.slice.to_vec(call.body.view_of())) catch {
+            StoreError.NoUpload { .. } => fail seroni.http.Refused.new(404, "NOT_FOUND", "there is no unfinished upload with this id")
+            e => fail e.error()
+        }
+        return http.Response.empty(200).with_header("ETag", tag)
+    }
     if call.content_type.trim() != a.content_type { fail seroni.http.invalid("Content-Type", "INVALID", "must be exactly the one the URL was signed for") }
     let content = std.slice.to_vec(call.body.view_of())
     Objects.put(a.key, Object { content, content_type: a.content_type.clone() }) catch { e => fail e.error() }
@@ -57,6 +65,8 @@ pub fn settings() -> Vec<seroni.config.Declared> {
         of(seroni.config.secret("object-stores.signed-urls.key", "The keys that sign links to a store in memory or in a folder: {id}:{base64url of 32 to 64 random bytes}, separated by commas, the current one first, then the one before it. Without it the process makes one, only when APP_ENV is local or test.")),
         of(seroni.config.text("object-stores.signed-urls.public-base-url", "Where clients reach the service. Without it: auth.public-base-url.")),
         of(seroni.config.text("object-stores.signed-urls.path", "Where the routes behind the links are.").or(.Text("/object-stores"))),
+        of(seroni.config.duration("object-stores.uploads.max-age", "An upload in parts that is older than this is aborted (1h to 168h).").or(.Duration(24 * HOUR))),
+        of(seroni.config.duration("object-stores.uploads.cleanup-interval", "How often abandoned uploads in parts are looked for (1m to 24h).").or(.Duration(HOUR))),
     ]
 }
 priv fn of(move s: seroni.config.Setting) -> seroni.config.Declared { seroni.config.Declared { module: "object-stores", setting: s } }

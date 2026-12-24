@@ -15,6 +15,8 @@ pub enum StoreError {
     Refused { why: str },
     /// The store failed. Seroni does not try again.
     Failed { why: str },
+    /// There is no such upload in parts: it never began, or it was completed or aborted.
+    NoUpload { why: str },
     /// This store cannot do it.
     Unsupported { why: str },
 }
@@ -24,6 +26,7 @@ pub fn StoreError.error(e: StoreError) -> seroni.Error {
     match e {
         .Refused { why } => seroni.internal("OBJECT_REFUSED", why)
         .Failed { why } => seroni.internal("OBJECT_STORE_FAILED", why)
+        .NoUpload { why } => seroni.not_found("UPLOAD_NOT_FOUND", why)
         .Unsupported { why } => seroni.internal("OBJECT_STORE_UNSUPPORTED", why)
     }
 }
@@ -67,6 +70,23 @@ pub shareable service Objects {
     /// It does not look whether there is a value.
     fn read_url(key: str, link: Link) -> SignedUrl fails { StoreError }
     fn write_url(key: str, upload: Upload) -> SignedUrl fails { StoreError }
+
+    fn limits() -> Limits
+    /// At most `length` bytes from `from` on, or `.None` when there is no value. With the `version` of an earlier piece it
+    /// fails when the value was replaced. `Reading` does all this.
+    fn piece(key: str, version: str, from: u64, length: u64) -> Option<Piece> fails { StoreError }
+    /// Readers see an earlier value of the key until `complete`.
+    fn start_upload(key: str, content_type: str) -> PartUpload fails { StoreError }
+    /// Gives the part's tag. A part with the same number is replaced.
+    fn write_part(upload: PartUpload, number: u64, content: Vec<u8>) -> str fails { StoreError }
+    fn part_url(upload: PartUpload, link: PartLink) -> SignedUrl fails { StoreError }
+    /// Makes the parts one value, and gives its size. When it is larger than the store allows, the upload is aborted; after
+    /// another refusal it stays open.
+    fn complete(upload: PartUpload, parts: Vec<Part>) -> u64 fails { StoreError }
+    /// It is no error when there is none.
+    fn abort(upload: PartUpload) fails { StoreError }
+    /// Aborts what began before that moment, and gives how many. `keep_cleaning` does it for a service.
+    fn abort_before(moment: std.time.Timestamp) -> u64 fails { StoreError }
 }
 
 pub const DEFAULT_TYPE: str = "application/octet-stream"

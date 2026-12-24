@@ -103,6 +103,8 @@ priv fn start(args: [str]) -> u8 needs {
     if checked is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
     let photos = try seroni.objectstore.links_of(values, "photos", sign_in.base_url)
     if photos is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
+    let uploads = try seroni.objectstore.cleaning_of(values)
+    if uploads is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
     let agents = try seroni.mcp.endpoint_of(values, sign_in.base_url, issuer, seroni.http.Limit { name: "mcp", policy: seroni.http.per_minute(120).with_burst(60), by: .Principal })
     if agents is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
     // The platform's address as a browser reaches it. Here it is the one that signs people in.
@@ -114,6 +116,7 @@ priv fn start(args: [str]) -> u8 needs {
     let .Ok(tools) = move checked else { fail not_started("the tools are wrong") }
     let .Ok(endpoint) = move agents else { fail not_started("the MCP settings are wrong") }
     let .Ok(photo_links) = move photos else { fail not_started("the object store settings are wrong") }
+    let .Ok(cleaning) = move uploads else { fail not_started("the object store settings are wrong") }
     let told = definitions()
     if endpoint is .Some(e) { told.resources = [seroni.logres.ResourceDef { uri: e.resource.clone(), name: "orders tools" }] }
     let .Ok(topics) = move push else { fail not_started("the topics are wrong") }
@@ -168,9 +171,11 @@ priv fn start(args: [str]) -> u8 needs {
                             let ended: Result<(), seroni.http.NoDocument> = .Ok(())
                             scope {
                                 let sending = fork { seroni.trace.export.keep_sending(tracing.target, stop) }
+                                let cleaner = fork { seroni.objectstore.keep_cleaning(cleaning, stop) }
                                 ended = try seroni.logres.workflows.serve(seroni.http.Listen { port, workers, public }, times, chasing, pool, repairs)
                                 stop.notify_all()
                                 std.tasks.Task.join_ok(move sending)
+                                std.tasks.Task.join_ok(move cleaner)
                             }
                             std.sync.WaitFlag.close(move stop)
                             if ended is .Err(e) { fail not_started(std.text.join(e.problems, "\n  ")) }

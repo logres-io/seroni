@@ -1,32 +1,143 @@
 /// The store in memory, for tests, and the store in a folder, for local work.
 namespace seroni.objectstore
 
+priv struct Kept { object: Object, version: str }
+priv struct Begun { key: str, content_type: str, at: i64, parts: Map<u64, KeptPart> }
+priv struct KeptPart { content: Vec<u8>, tag: str }
+priv struct Everything { values: Map<str, Kept>, uploads: Map<str, Begun>, count: u64 }
+
+/// The tag that the stores in memory and in a folder give a part.
+priv fn tag_of(content: [u8]) -> str { "\"${std.enc.hex_str(std.crypto.sha256(content))[0..32]}\"" }
+
 /// It forgets everything when the process ends. Its links are routes of the service: `WithObjects` with the same `Links`.
-pub layer Objects.Memory(links: Links): Objects needs { std.sys.Clock } {
-    let kept: std.sync.Shared<std.sync.Mutex<Map<str, Object>>> = std.sync.Shared.new_mutex<Map<str, Object>>(Map.new())
+pub layer Objects.Memory(links: Links): Objects needs { std.sys.Clock, std.sys.Random } {
+    let kept: std.sync.Shared<std.sync.Mutex<Everything>> = std.sync.Shared.new_mutex<Everything>(Everything { values: Map.new(), uploads: Map.new(), count: 0 })
 
     fn put(key: str, value: Object) fails { StoreError } {
         check_put(key, value, links.max)?
-        std.sync.Shared.with_mutex(kept, { mut m => { m.insert(key.clone(), Object { content: value.content.clone(), content_type: type_or_default(value.content_type) }) } })
+        std.sync.Shared.with_mutex(kept, { mut m => m.store(key, Object { content: value.content.clone(), content_type: type_or_default(value.content_type) }) })
     }
     fn get(key: str) -> Option<Object> fails { StoreError } {
         check_key(key)?
-        std.sync.Shared.with_mutex(kept, { mut m => match m.lookup(key) { .Some(o) => .Some(o.twin()), .None => .None } })
+        std.sync.Shared.with_mutex(kept, { mut m => m.whole(key, links.max)? })
     }
     fn delete(key: str) fails { StoreError } {
         check_key(key)?
-        std.sync.Shared.with_mutex(kept, { mut m => { let _ = m.remove(key) } })
+        std.sync.Shared.with_mutex(kept, { mut m => { let _ = m.values.remove(key) } })
     }
     fn list(prefix: str, after: str, limit: u64) -> Page fails { StoreError } {
         check_page(prefix, after, limit)?
-        let all: Vec<Entry> = std.sync.Shared.with_mutex(kept, { mut m => sizes(m) })
+        let all: Vec<Entry> = std.sync.Shared.with_mutex(kept, { mut m => sizes(m.values) })
         page_of(mut all, prefix, after, limit)
     }
     fn read_url(key: str, link: Link) -> SignedUrl fails { StoreError } { links.read(key, link)? }
     fn write_url(key: str, upload: Upload) -> SignedUrl fails { StoreError } { links.write(key, upload)? }
+
+    fn limits() -> Limits { Limits { whole: links.max, parts: links.max_parts } }
+    fn piece(key: str, version: str, from: u64, length: u64) -> Option<Piece> fails { StoreError } {
+        check_key(key)?
+        std.sync.Shared.with_mutex(kept, { mut m => m.piece(key, version, from, length)? })
+    }
+    fn start_upload(key: str, content_type: str) -> PartUpload fails { StoreError } {
+        check_key(key)?
+        check_type(content_type)?
+        let id = new_upload_id()?
+        let at = now_ns()
+        std.sync.Shared.with_mutex(kept, { mut m => m.begin(id, key, type_or_default(content_type), at) })
+        PartUpload { key: key.clone(), id }
+    }
+    fn write_part(upload: PartUpload, number: u64, content: Vec<u8>) -> str fails { StoreError } {
+        check_part_upload(upload)?
+        check_part_number(number)?
+        check_size(content.len(), links.max)?
+        let tag = tag_of(content.view_of())
+        std.sync.Shared.with_mutex(kept, { mut m => m.add(upload, number, content, tag)? })
+        tag
+    }
+    fn part_url(upload: PartUpload, link: PartLink) -> SignedUrl fails { StoreError } {
+        let url = links.part(upload, link)?
+        if !std.sync.Shared.with_mutex(kept, { mut m => m.has(upload) }) { fail no_upload(upload) }
+        url
+    }
+    fn complete(upload: PartUpload, parts: Vec<Part>) -> u64 fails { StoreError } {
+        check_part_upload(upload)?
+        std.sync.Shared.with_mutex(kept, { mut m => m.complete(upload, parts, links.max_parts)? })
+    }
+    fn abort(upload: PartUpload) fails { StoreError } {
+        check_part_upload(upload)?
+        std.sync.Shared.with_mutex(kept, { mut m => { if m.has(upload) { let _ = m.uploads.remove(upload.id) } } })
+    }
+    fn abort_before(moment: std.time.Timestamp) -> u64 fails { StoreError } {
+        std.sync.Shared.with_mutex(kept, { mut m => m.drop_before(moment.ns) })
+    }
 }
 
-priv fn sizes(m: Map<str, Object>) -> Vec<Entry> { [Entry { key: k.clone(), size: match m.lookup(k) { .Some(o) => o.content.len(), .None => 0 } } for k in m.keys()] }
+priv fn Everything.store(mut m: Everything, key: str, move object: Object) {
+    m.count += 1
+    let version = "${m.count}"
+    m.values.insert(key.clone(), Kept { object, version })
+}
+priv fn Everything.begin(mut m: Everything, id: str, key: str, content_type: str, at: i64) {
+    m.uploads.insert(id.clone(), Begun { key: key.clone(), content_type: content_type.clone(), at, parts: Map.new() })
+}
+priv fn Everything.has(m: Everything, up: PartUpload) -> bool { match m.uploads.lookup(up.id) { .Some(b) => b.key == up.key, .None => false } }
+priv fn Everything.whole(m: Everything, key: str, max: u64) -> Option<Object> fails { StoreError } {
+    match m.values.lookup(key) {
+        .Some(k) => {
+            if k.object.content.len() > max { fail broken("read", key, "it has ${k.object.content.len()} bytes, more than $max") }
+            .Some(k.object.twin())
+        }
+        .None => .None
+    }
+}
+priv fn Everything.piece(m: Everything, key: str, version: str, from: u64, length: u64) -> Option<Piece> fails { StoreError } {
+    match m.values.lookup(key) {
+        .Some(k) => {
+            if !version.is_empty() && version != k.version { fail replaced(key) }
+            let size = k.object.content.len()
+            let begin = std.num.min(from, size)
+            .Some(Piece { content: std.slice.to_vec(k.object.content[begin..begin + std.num.min(length, size - begin)]), size, content_type: k.object.content_type.clone(), version: k.version.clone() })
+        }
+        .None => .None
+    }
+}
+priv fn Everything.add(mut m: Everything, up: PartUpload, number: u64, content: Vec<u8>, tag: str) fails { StoreError } {
+    if !m.has(up) { fail no_upload(up) }
+    let begun = m.uploads.remove(up.id) ?? Begun { key: "", content_type: "", at: 0, parts: Map.new() }
+    begun.parts.insert(number, KeptPart { content: content.clone(), tag: tag.clone() })
+    m.uploads.insert(up.id.clone(), begun)
+}
+priv fn Everything.complete(mut m: Everything, up: PartUpload, parts: Vec<Part>, max: u64) -> u64 fails { StoreError } {
+    if !m.has(up) { fail no_upload(up) }
+    let total = m.checked(up, parts)?
+    let begun = m.uploads.remove(up.id) ?? Begun { key: "", content_type: "", at: 0, parts: Map.new() }
+    // Nothing can make it smaller, so the upload is gone.
+    check_size(total, max)?
+    let all = std.bytes.Bytes.new()
+    for p in parts { if begun.parts.lookup(p.number) is .Some(x) { all.push_bytes(x.content.view_of()) } }
+    m.store(up.key, Object { content: std.slice.to_vec(all.view_of()), content_type: begun.content_type.clone() })
+    total
+}
+priv fn Everything.checked(m: Everything, up: PartUpload, parts: Vec<Part>) -> u64 fails { StoreError } {
+    let stored: Map<u64, Stored> = Map.new()
+    if m.uploads.lookup(up.id) is .Some(b) {
+        for n in b.parts.keys() { if b.parts.lookup(n) is .Some(p) { stored.insert(n, Stored { size: p.content.len(), tag: p.tag.clone() }) } }
+    }
+    check_parts(parts, stored)?
+}
+priv fn Everything.drop_before(mut m: Everything, ns: i64) -> u64 {
+    let old: Vec<str> = []
+    for id in m.uploads.keys() { if m.uploads.lookup(id) is .Some(b) && b.at < ns { old.push(id.clone()) } }
+    for id in old { let _ = m.uploads.remove(id) }
+    old.len()
+}
+priv fn replaced(key: str) -> StoreError { .Failed { why: "'$key' was replaced while it was read" } }
+priv fn now_ns() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns }
+priv fn new_upload_id() -> str needs { std.sys.Random } fails { StoreError } {
+    std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => fail StoreError.Failed { why: "no system randomness" } })
+}
+
+priv fn sizes(m: Map<str, Kept>) -> Vec<Entry> { [Entry { key: k.clone(), size: match m.lookup(k) { .Some(o) => o.object.content.len(), .None => 0 } } for k in m.keys()] }
 
 priv fn check_put(key: str, value: Object, max: u64) fails { StoreError } {
     check_key(key)?
@@ -54,10 +165,7 @@ pub layer Objects.Folder(at: Folder, links: Links): Objects needs { std.sys.Fs, 
         std.sys.Fs.make_dir_all(dir) catch { e => fail broken("write", key, "$e") }
         if !inside(at.root, dir, key)? { fail broken("write", key, "it leads outside the folder") }
         replace(dir, name, value.content, key)?
-        let kind = "$dir/.$name.content-type"
-        if type_or_default(value.content_type) == DEFAULT_TYPE { forget(kind, key)? } else {
-            replace(dir, ".$name.content-type", bytes_of(value.content_type), key)?
-        }
+        write_kind(dir, name, value.content_type, key)?
     }
     fn get(key: str) -> Option<Object> fails { StoreError } {
         check_key(key)?
@@ -66,12 +174,7 @@ pub layer Objects.Folder(at: Folder, links: Links): Objects needs { std.sys.Fs, 
         if !inside(at.root, "$dir/$name", key)? { fail broken("read", key, "it leads outside the folder") }
         if size > links.max { fail broken("read", key, "it has $size bytes, more than ${links.max}") }
         let content = std.sys.Fs.read("$dir/$name") catch { e => fail broken("read", key, "$e") }
-        let kind = "$dir/.$name.content-type"
-        let content_type = DEFAULT_TYPE
-        if look(kind, key)? is .Some(_) {
-            content_type = std.sys.Fs.read_text(kind) catch { _ => fail broken("read", key, "its content type cannot be read") }
-            if content_type.is_empty() || (try check_type(content_type)) is .Err(_) { fail broken("read", key, "its content type is not one") }
-        }
+        let content_type = kind_of(dir, name, key)?
         .Some(Object { content, content_type })
     }
     fn delete(key: str) fails { StoreError } {
@@ -103,6 +206,162 @@ pub layer Objects.Folder(at: Folder, links: Links): Objects needs { std.sys.Fs, 
     }
     fn read_url(key: str, link: Link) -> SignedUrl fails { StoreError } { links.read(key, link)? }
     fn write_url(key: str, upload: Upload) -> SignedUrl fails { StoreError } { links.write(key, upload)? }
+
+    fn limits() -> Limits { Limits { whole: links.max, parts: links.max_parts } }
+    fn piece(key: str, version: str, from: u64, length: u64) -> Option<Piece> fails { StoreError } {
+        check_key(key)?
+        let (dir, name) = place(at.root, key)
+        let path = "$dir/$name"
+        if look(path, key)? is .None { return .None }
+        if !inside(at.root, path, key)? { fail broken("read", key, "it leads outside the folder") }
+        let content_type = kind_of(dir, name, key)?
+        let fd = std.sys.Fs.open(path, .Read) catch { e => fail broken("read", key, "$e") }
+        defer { std.sys.Fs.close(move fd) ?? () }
+        // What is open stays the same value when another one takes its place, so ask it and not the path.
+        let s = std.sys.Fs.stat_fd(fd) catch { e => fail broken("read", key, "$e") }
+        let now = "${s.inode}-${s.modified.ns}-${s.len}"
+        if !version.is_empty() && version != now { fail replaced(key) }
+        let into = std.bytes.Bytes.new()
+        while into.len() < length && from + into.len() < s.len {
+            let n = std.sys.Fs.read_at(fd, from + into.len(), std.num.min(length, s.len - from) - into.len(), mut into) catch { e => fail broken("read", key, "$e") }
+            if n == 0 { break }
+        }
+        .Some(Piece { content: std.slice.to_vec(into.view_of()), size: s.len, content_type, version: now })
+    }
+    fn start_upload(key: str, content_type: str) -> PartUpload fails { StoreError } {
+        check_key(key)?
+        check_type(content_type)?
+        let id = new_upload_id()?
+        let dir = "${at.root}/.uploads/$id"
+        std.sys.Fs.make_dir_all(dir) catch { e => fail broken("start an upload to", key, "$e") }
+        if !inside(at.root, dir, key)? { fail broken("start an upload to", key, "it leads outside the folder") }
+        replace(dir, "meta", bytes_of("$key\n${type_or_default(content_type)}\n${now_ns() / 1000000000}\n"), key)?
+        PartUpload { key: key.clone(), id }
+    }
+    fn write_part(upload: PartUpload, number: u64, content: Vec<u8>) -> str fails { StoreError } {
+        check_part_number(number)?
+        check_size(content.len(), links.max)?
+        let (dir, _) = begun(at.root, upload)?
+        let tag = tag_of(content.view_of())
+        // The old tag goes first: a part and the tag of another one are never together.
+        forget("$dir/$number.tag", upload.key)?
+        replace(dir, "$number", content, upload.key)?
+        replace(dir, "$number.tag", bytes_of(tag), upload.key)?
+        tag
+    }
+    fn part_url(upload: PartUpload, link: PartLink) -> SignedUrl fails { StoreError } {
+        let url = links.part(upload, link)?
+        let _ = begun(at.root, upload)?
+        url
+    }
+    fn complete(upload: PartUpload, parts: Vec<Part>) -> u64 fails { StoreError } {
+        let (from, kind) = begun(at.root, upload)?
+        let key = upload.key.clone()
+        let stored: Map<u64, Stored> = Map.new()
+        for p in parts {
+            let size = look("$from/${p.number}", key)?
+            if size is .Some(n) && look("$from/${p.number}.tag", key)? is .Some(_) {
+                let tag = std.sys.Fs.read_text("$from/${p.number}.tag") catch { _ => fail broken("complete the upload of", key, "a tag cannot be read") }
+                stored.insert(p.number, Stored { size: n, tag })
+            }
+        }
+        let total = check_parts(parts, stored)?
+        if (try check_size(total, links.max_parts)) is .Err(e) {
+            // Nothing can make it smaller.
+            clear_upload(from, key)?
+            fail e
+        }
+        let (dir, name) = place(at.root, key)
+        std.sys.Fs.make_dir_all(dir) catch { e => fail broken("write", key, "$e") }
+        if !inside(at.root, dir, key)? { fail broken("write", key, "it leads outside the folder") }
+        if (try std.sys.Fs.stat("$dir/$name")) is .Ok(s) && s.kind == .Dir { fail broken("write", key, "other keys begin with it") }
+        let temporary = temporary_in(dir, key)?
+        if (try join(from, parts, temporary, key)) is .Err(e) { let _ = try std.sys.Fs.remove(temporary); fail e }
+        std.sys.Fs.rename(temporary, "$dir/$name") catch { e => { let _ = try std.sys.Fs.remove(temporary); fail broken("write", key, "$e") } }
+        write_kind(dir, name, kind, key)?
+        clear_upload(from, key)?
+        total
+    }
+    fn abort(upload: PartUpload) fails { StoreError } {
+        let (dir, _) = begun(at.root, upload) catch { StoreError.NoUpload { .. } => return, e => fail e }
+        clear_upload(dir, upload.key)?
+    }
+    fn abort_before(moment: std.time.Timestamp) -> u64 fails { StoreError } {
+        let base = "${at.root}/.uploads"
+        if !(std.sys.Fs.exists(base) catch { e => fail broken("list", ".uploads", "$e") }) { return 0 }
+        if !inside(at.root, base, ".uploads")? { fail broken("list", ".uploads", "it leads outside the folder") }
+        let count: u64 = 0
+        for e in std.sys.Fs.list(base) catch { x => fail broken("list", ".uploads", "$x") } {
+            if e.kind != .Dir || !is_upload_id(e.name) { continue }
+            let dir = "$base/${e.name}"
+            // Without `meta` it is just beginning, or a part arrived while it was aborted. The time of the folder tells.
+            match meta_of(dir) {
+                .Some((_, _, began)) => if began * 1000000000 < moment.ns { clear_upload(dir, ".uploads")?; count += 1 }
+                .None => if (try std.sys.Fs.stat(dir)) is .Ok(s) && s.modified.ns < moment.ns { let _ = try std.sys.Fs.remove_tree(dir) }
+            }
+        }
+        count
+    }
+}
+
+priv fn is_upload_id(id: str) -> bool {
+    for c in bytes_of(id) { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false } }
+    id.len() == 32
+}
+
+/// The key, the type and the time in seconds of an unfinished upload.
+priv fn meta_of(dir: str) -> Option<(str, str, i64)> needs { std.sys.Fs } {
+    let text: str = std.sys.Fs.read_text("$dir/meta") catch { _ => return .None }
+    let lines = text.split("\n")
+    if lines.len() < 3 { return .None }
+    let at: i64 = std.num.parse_i64(lines[2]) catch { _ => return .None }
+    .Some((lines[0].clone(), lines[1].clone(), at))
+}
+
+/// The folder of an unfinished upload, and the type of its value.
+priv fn begun(root: str, up: PartUpload) -> (str, str) needs { std.sys.Fs } fails { StoreError } {
+    check_part_upload(up)?
+    if !is_upload_id(up.id) { fail no_upload(up) }
+    let dir = "$root/.uploads/${up.id}"
+    let .Some((key, kind, _)) = meta_of(dir) else { fail no_upload(up) }
+    if key != up.key { fail no_upload(up) }
+    if !inside(root, dir, up.key)? { fail broken("use the upload of", up.key, "it leads outside the folder") }
+    (dir, kind)
+}
+
+/// `meta` goes first: without it there is no upload, whatever happens to the rest.
+priv fn clear_upload(dir: str, key: str) needs { std.sys.Fs } fails { StoreError } {
+    forget("$dir/meta", key)?
+    std.sys.Fs.remove_tree(dir) catch { e => fail broken("clear the upload of", key, "$e") }
+}
+
+priv fn join(from: str, parts: Vec<Part>, to: str, key: str) needs { std.sys.Fs } fails { StoreError } {
+    let out = std.sys.Fs.open(to, .CreateNew) catch { e => fail broken("write", key, "$e") }
+    defer { std.sys.Fs.close(move out) ?? () }
+    for p in parts {
+        let part = std.sys.Fs.open("$from/${p.number}", .Read) catch { _ => fail StoreError.NoUpload { why: "the upload of '$key' was aborted meanwhile" } }
+        defer { std.sys.Fs.close(move part) ?? () }
+        while true {
+            let some = std.bytes.Bytes.new()
+            let n = std.sys.Fs.read_some(part, mut some) catch { e => fail broken("write", key, "$e") }
+            if n == 0 { break }
+            std.sys.Fs.write_all(out, some.view_of()) catch { e => fail broken("write", key, "$e") }
+        }
+    }
+}
+
+priv fn write_kind(dir: str, name: str, content_type: str, key: str) needs { std.sys.Fs, std.sys.Random } fails { StoreError } {
+    if type_or_default(content_type) == DEFAULT_TYPE { forget("$dir/.$name.content-type", key)? } else { replace(dir, ".$name.content-type", bytes_of(content_type), key)? }
+}
+priv fn kind_of(dir: str, name: str, key: str) -> str needs { std.sys.Fs } fails { StoreError } {
+    let path = "$dir/.$name.content-type"
+    if look(path, key)? is .None { return DEFAULT_TYPE }
+    let kind = std.sys.Fs.read_text(path) catch { _ => fail broken("read", key, "its content type cannot be read") }
+    if kind.is_empty() || (try check_type(kind)) is .Err(_) { fail broken("read", key, "its content type is not one") }
+    kind
+}
+priv fn temporary_in(dir: str, key: str) -> str needs { std.sys.Random } fails { StoreError } {
+    "$dir/.${std.enc.hex_str(std.sys.Random.bytes(12) catch { _ => fail broken("write", key, "no system randomness") })}.tmp"
 }
 
 priv fn broken(what: str, key: str, why: str) -> StoreError { .Failed { why: "cannot $what '$key': $why" } }
@@ -130,8 +389,7 @@ priv fn inside(root: str, path: str, key: str) -> bool needs { std.sys.Fs } fail
 }
 
 priv fn replace(dir: str, name: str, content: Vec<u8>, key: str) needs { std.sys.Fs, std.sys.Random } fails { StoreError } {
-    let id = std.enc.hex_str(std.sys.Random.bytes(12) catch { _ => fail broken("write", key, "no system randomness") })
-    let temporary = "$dir/.$id.tmp"
+    let temporary = temporary_in(dir, key)?
     std.sys.Fs.write(temporary, content) catch { e => { let _ = try std.sys.Fs.remove(temporary); fail broken("write", key, "$e") } }
     std.sys.Fs.rename(temporary, "$dir/$name") catch { e => { let _ = try std.sys.Fs.remove(temporary); fail broken("write", key, "$e") } }
 }

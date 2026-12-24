@@ -203,6 +203,24 @@ size and type. **A link is a credential:** check the caller first, keep it short
 those of the other two stores are routes of the service, `WithObjects(links)`, with the settings `object-stores.signed-urls.*`.
 A browser may call S3 only when the bucket's CORS rules allow the page. The example does this with the photo of a parcel.
 
+A value that does not fit in memory is read and written a piece at a time. Readers see a written value only after `finish`:
+
+```blood
+let w = seroni.objectstore.Writing.begin("exports/2026-12.csv", "text/csv", .None)?
+w.push(bytes)?                       // as often as needed; 8 MiB are held
+let size = w.finish()?               // after a failure of your own: w.give_up()
+
+let .Some(r) = seroni.objectstore.Reading.open(key)? else { .. }
+while r.next()? is .Some(bytes) { .. }
+```
+
+`Reading` fails when the value is replaced or deleted meanwhile. A client sends a large value in parts: `start_upload`, a
+`part_url` for each part, and `complete` with the numbers and the tags, which are the `ETag` headers of its answers. Every part
+but the last has 5 MiB or more. Until then the earlier value stays. Fork `keep_cleaning(cleaning_of(values)?, stop)` beside the
+server: it aborts uploads that nobody finished, with the settings `object-stores.uploads.*`. On S3 the role needs
+`s3:ListBucketMultipartUploads` and `s3:AbortMultipartUpload` for it; a lifecycle rule of the bucket does the same while the
+service is down.
+
 The tests of `objectstore-s3` need a server that checks signatures, with a bucket `seroni-test` (`SERONI_TEST_S3_ENDPOINT`):
 
 ```sh
@@ -461,9 +479,10 @@ A test provides `seroni.trace.Spans.None`.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
 - **Of pages, these are not built:** the kit's components and its style sheet, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
-- **Of object stores, these are not built:** streams, uploads in parts and their clean-up (`object-stores.uploads.*`), several
-  named stores. A value is held in memory, 64 MiB at most unless a store says
-  otherwise; an upload by a link to S3 may have 5 GiB. It was tested with RustFS and LocalStack, not with Amazon S3.
+- **Of object stores, these are not built:** several named stores, and the health check of the clean-up. The routes behind the
+  links of a store in memory or in a folder hold the whole body, so a value or a part has 64 MiB at most there unless the store
+  says otherwise; links to S3 do not have this limit. Reading a value that is replaced meanwhile fails, where the other
+  languages go on with the old one. It was tested with RustFS and LocalStack, not with Amazon S3.
 - **Of secrets, these are not built:** the platform's admin page for them, and so eviction when somebody changes one there. No language
   has a store for AWS Secrets Manager or Parameter Store yet.
 - **AWS keys** come from the environment or an ECS task's role. Profiles, instance roles and web identities are not read.

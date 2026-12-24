@@ -72,10 +72,122 @@ pub fn check_links() -> Vec<str> needs { Objects, http.Client } fails { StoreErr
     if Objects.get("u/one.txt")? is .Some(o) && o.content_type == "text/plain; charset=utf-8" && o.content == bytes_of("hello") {} else { wrong.push("the value that was uploaded") }
     let read = send("GET", down.url, "", "")
     if read != (200, "hello", "attachment; filename=\"note.txt\"") { wrong.push("a download: ${read.0} ${read.1} ${read.2}") }
+    // An upload in parts, by its client.
+    let upload = Objects.start_upload("u/parts.txt", "text/plain")?
+    let link = Objects.part_url(upload, PartLink { number: 1, size: 5 })?
+    if link.method != "PUT" || link.headers != [] { wrong.push("what a link for a part says") }
+    if send("PUT", link.url, "", "hello!").0 != 403 && send("PUT", link.url, "", "hello!").0 != 400 { wrong.push("a part of another length is refused") }
+    let sent = http.Client.execute(http.ClientRequest.put(link.url).with_bytes_body(bytes_of("parts"))) catch { e => { wrong.push("$e"); return wrong } }
+    if sent.status != 200 { wrong.push("a part: ${sent.status} ${std.text.from_utf8_lossy(sent.bytes())}") }
+    if Objects.complete(upload, [Part { number: 1, tag: sent.header("etag") ?? "" }])? != 5 || get("u/parts.txt") != "text/plain|parts" { wrong.push("the value of the parts: ${get("u/parts.txt")}") }
+    let late = send("PUT", link.url, "", "parts").0
+    if late != 404 { wrong.push("a part after the end: $late") }
     for (what, url) in [("another key", down.url.replace("one.txt", "two.txt")), ("another signature", "${down.url[0..down.url.len() - 1]}${if down.url.ends_with("0") { "1" } else { "0" }}")] {
         let s = send("GET", url, "", "").0
         if s != 403 { wrong.push("$what is refused: $s") }
     }
     if send("PUT", down.url, "", "hello").0 != 403 { wrong.push("a link to read does not write") }
+    wrong
+}
+
+priv fn many(n: u64, from: u64) -> Vec<u8> { std.Vec.from_fn(n, { i => ((from + i) % 251).to_u8() }) }
+/// Everything that `Reading` gives, and how many pieces it took.
+priv fn read_all(key: str) -> (std.bytes.Bytes, u64) needs { Objects } fails { StoreError } {
+    let all = std.bytes.Bytes.new()
+    let pieces: u64 = 0
+    let .Some(r) = Reading.open(key)? else { return (all, 0) }
+    while r.next()? is .Some(b) { all.push_bytes(b.view_of()); pieces += 1 }
+    (all, pieces)
+}
+priv fn holds(key: str, want: Vec<u8>, kind: str) -> bool needs { Objects } {
+    match (try Reading.open(key)) { .Ok(.Some(r)) => r.size == want.len() && r.content_type == kind && match (try read_all(key)) { .Ok((b, _)) => std.slice.to_vec(b.view_of()) == want, .Err(_) => false }, _ => false }
+}
+priv fn refused<T>(r: Result<T, StoreError>) -> bool { r is .Err(.Refused { .. }) }
+
+/// Everything about values in parts and in pieces that the provided store does otherwise. It writes about 60 MB.
+pub fn check_parts_and_pieces() -> Vec<str> needs { Objects } fails { StoreError } {
+    let wrong: Vec<str> = []
+    // Pieces.
+    Objects.put("n/ten", Object { content: many(10, 0), content_type: "text/plain" })?
+    let .Some(p) = Objects.piece("n/ten", "", 2, 3)? else { return ["there is no piece"] }
+    if p.content != [2, 3, 4] || p.size != 10 || p.content_type != "text/plain" { wrong.push("a piece from the middle") }
+    if Objects.piece("n/ten", p.version, 8, 100)? is .Some(q) && q.content == [8, 9] {} else { wrong.push("a piece at the end") }
+    if Objects.piece("n/none", "", 0, 1)? is .Some(_) || Reading.open("n/none")? is .Some(_) { wrong.push("a piece of nothing") }
+    Objects.put("n/ten", Object { content: many(10, 5) })?
+    if !((try Objects.piece("n/ten", p.version, 0, 1)) is .Err(.Failed { .. })) { wrong.push("a piece of a value that was replaced") }
+    Objects.put("n/empty", Object { content: [], content_type: "text/plain" })?
+    if !holds("n/empty", [], "text/plain") { wrong.push("an empty value in pieces") }
+
+    // Writing: nothing, one part exactly, and several.
+    for (name, size, pieces) in [("none", 0u64, 0u64), ("one", PIECE, 1), ("more", PIECE + 1, 2), ("three", 2 * PIECE + 77, 3)] {
+        let all = many(size, 3)
+        let w = Writing.begin("w/$name", "text/csv", .Some(size))?
+        // Not the size of a part.
+        let from: u64 = 0
+        while from < size { let n = std.num.min(3000001, size - from); w.push(all[from..from + n])?; from += n }
+        if w.finish()? != size { wrong.push("the size of what was written: $name") }
+        if !holds("w/$name", all, "text/csv") { wrong.push("what was written: $name") }
+        if read_all("w/$name")?.1 != pieces { wrong.push("the pieces of $name: ${read_all("w/$name")?.1}") }
+        if !refused(try w.push([1])) || !refused(try w.finish()) { wrong.push("writing after the end") }
+    }
+    // What does not end well leaves the earlier value.
+    let long = Writing.begin("w/one", "", .Some(3))?
+    if !refused(try long.push([1, 2, 3, 4])) { wrong.push("more than was said") }
+    let short = Writing.begin("w/one", "", .Some(3))?
+    short.push([1, 2])?
+    if !refused(try short.finish()) { wrong.push("less than was said") }
+    let given = Writing.begin("w/one", "", .None)?
+    given.push(many(PIECE + 1, 0).view_of())?
+    given.give_up()
+    if !holds("w/one", many(PIECE, 3), "text/csv") { wrong.push("a failed write changed the value") }
+
+    // An upload in parts.
+    let up = Objects.start_upload("u/v", "text/csv")?
+    Objects.put("u/v", Object { content: [9] })?
+    let first = Objects.write_part(up, 2, many(10, 0))?
+    let two = Objects.write_part(up, 2, many(MIN_PART, 7))?
+    let seven = Objects.write_part(up, 7, many(5, 1))?
+    if first == two || two.is_empty() { wrong.push("the tag of a part that was replaced") }
+    let good: Vec<Part> = [Part { number: 2, tag: bare_tag(two) }, Part { number: 7, tag: seven.clone() }]
+    let small = Objects.write_part(up, 1, many(5, 1))?
+    let bad: Vec<(str, Vec<Part>)> = [
+        ("no parts", []),
+        ("another order", [good[1].clone(), good[0].clone()]),
+        ("the same part twice", [good[0].clone(), good[0].clone()]),
+        ("another tag", [good[0].clone(), Part { number: 7, tag: two.clone() }]),
+        ("a part that is not there", [good[0].clone(), Part { number: 8, tag: seven.clone() }]),
+        ("a small part that is not the last", [Part { number: 1, tag: small.clone() }, good[0].clone()]),
+        ("a number that is none", [Part { number: 0, tag: small.clone() }]),
+    ]
+    for (what, parts) in bad { if !refused(try Objects.complete(up, parts.clone())) { wrong.push("$what is refused") } }
+    if get("u/v") != "application/octet-stream|\t" { wrong.push("the value before an upload is complete") }
+    if Objects.complete(up, good.clone())? != MIN_PART + 5 { wrong.push("the size of an upload") }
+    let whole = many(MIN_PART, 7)
+    for b in many(5, 1) { whole.push(b) }
+    if !holds("u/v", whole, "text/csv") { wrong.push("the value of an upload") }
+
+    // Nothing works on an upload that is over, or that never was.
+    if !((try Objects.write_part(up, 1, [1])) is .Err(.NoUpload { .. })) || !((try Objects.complete(up, good.clone())) is .Err(.NoUpload { .. })) { wrong.push("an upload that is complete") }
+    let gone = Objects.start_upload("u/gone", "")?
+    let _ = Objects.write_part(gone, 1, [1])?
+    Objects.abort(gone)?
+    Objects.abort(gone)?
+    if !((try Objects.write_part(gone, 1, [1])) is .Err(.NoUpload { .. })) || get("u/gone") != "none" { wrong.push("an upload that was aborted") }
+    let mine = Objects.start_upload("u/mine", "")?
+    let theirs = PartUpload { key: "u/theirs", id: mine.id.clone() }
+    if !((try Objects.write_part(theirs, 1, [1])) is .Err(.NoUpload { .. })) { wrong.push("an upload belongs to its key") }
+    Objects.abort(theirs)?
+    let _ = Objects.write_part(mine, 1, [1])?
+    for id in ["", "a b", "x".repeat(1025)] { if !refused(try Objects.write_part(PartUpload { key: "u/mine", id: id.clone() }, 1, [1])) { wrong.push("the id '$id'") } }
+    if !refused(try Objects.write_part(mine, 0, [1])) || !refused(try Objects.write_part(mine, 10001, [1])) { wrong.push("the number of a part") }
+    if !refused(try Objects.start_upload("../a", "")) || !refused(try Objects.start_upload("a", "no type")) { wrong.push("the key and the type of an upload") }
+    if !refused(try Objects.part_url(mine, PartLink { number: 1, size: 0 })) || !refused(try Objects.part_url(mine, PartLink { number: 0, size: 1 })) { wrong.push("a link for a part") }
+
+    // The clean-up.
+    if Objects.abort_before(std.time.Timestamp { ns: 1000000000 })? != 0 { wrong.push("a new upload was cleaned up") }
+    let _ = Objects.write_part(mine, 1, [1])?
+    let n = Objects.abort_before(std.time.Timestamp { ns: 4102444800000000000 })?
+    if n != 1 || !((try Objects.write_part(mine, 1, [1])) is .Err(.NoUpload { .. })) { wrong.push("the clean-up aborted $n uploads") }
+    for e in Objects.list("", "", 1000)?.entries { if e.key.contains("upload") || e.key.ends_with(".tag") { wrong.push("${e.key} is listed") } }
     wrong
 }

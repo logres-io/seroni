@@ -16,6 +16,7 @@ test "S3 does what every store does, and its links too" {
         provide { seroni.objectstore.s3.Objects(b) } {
             assert seroni.objectstore.check_objects()? == []
             assert seroni.objectstore.check_links()? == []
+            assert seroni.objectstore.check_parts_and_pieces()? == []
             // More than a page of S3's, and one of ours at a time.
             for i in 0u64..7 { seroni.objectstore.Objects.put("p/$i", seroni.objectstore.Object { content: [1] })? }
             let seen: Vec<str> = []

@@ -9,6 +9,8 @@ pub struct Links {
     pub base: str = "",
     /// The largest value the store takes, and so the largest upload.
     pub max: u64 = DEFAULT_MAX_BYTES,
+    /// The largest value that is written in parts.
+    pub max_parts: u64 = DEFAULT_MAX_UPLOAD,
     pub path: str = "/object-stores",
     /// The key that signs first, then the one before it.
     pub keys: Vec<LinkKey> = [],
@@ -56,7 +58,7 @@ priv fn Links.sign(l: Links, method: str, move f: Fields, seconds: i64) -> Signe
     let until = std.sys.Clock.wall().ns / 1000000000 + seconds
     f.exp = "$until"
     let url = "${l.base}${l.path}/${l.store}?v=1"
-    for (name, value) in [("key", f.key.clone()), ("exp", f.exp.clone()), ("ct", f.ct.clone()), ("len", f.len.clone()), ("dl", f.dl.clone()), ("kid", l.keys[0].id.clone()), ("sig", std.enc.base64_str(mac(l.keys[0], method, l.store, f), .UrlNoPad))] {
+    for (name, value) in [("key", f.key.clone()), ("exp", f.exp.clone()), ("ct", f.ct.clone()), ("len", f.len.clone()), ("dl", f.dl.clone()), ("upload", f.upload.clone()), ("part", f.part.clone()), ("kid", l.keys[0].id.clone()), ("sig", std.enc.base64_str(mac(l.keys[0], method, l.store, f), .UrlNoPad))] {
         if value.is_empty() { continue }
         url.push("&$name=")
         std.url.encode_form(mut url, value)
@@ -78,9 +80,15 @@ pub fn Links.write(l: Links, key: str, upload: Upload) -> SignedUrl needs { std.
     l.sign("PUT", Fields { key: key.clone(), exp: "", ct, len: "${upload.size}" }, upload.seconds)?
 }
 
+/// A part comes through this service, so it is no larger than a value that is held in memory.
+pub fn Links.part(l: Links, up: PartUpload, link: PartLink) -> SignedUrl needs { std.sys.Clock } fails { StoreError } {
+    check_part_link(up, link, l.max)?
+    l.sign("PUT", Fields { key: up.key.clone(), exp: "", len: "${link.size}", upload: up.id.clone(), part: "${link.number}" }, link.seconds)?
+}
+
 /// What a good link allows.
 @derive(Eq, Show)
-pub struct Allowed { pub key: str, pub content_type: str = "", pub size: u64 = 0, pub download_as: str = "" }
+pub struct Allowed { pub key: str, pub content_type: str = "", pub size: u64 = 0, pub download_as: str = "", pub upload: str = "", pub part: u64 = 0 }
 
 @derive(Eq, Show)
 pub enum BadLink {
@@ -114,25 +122,27 @@ pub fn Links.check(l: Links, method: str, store: str, query: str) -> Allowed nee
     }
     if at(p, "v") != "1" { fail bad("v is not 1") }
     let .Some(exp) = decimal(at(p, "exp")) else { fail bad("exp is not a time") }
-    if p.contains("upload") || p.contains("part") { fail bad("this service has no uploads in parts") }
+    let in_parts = p.contains("upload") || p.contains("part")
     let size: i64 = 0
     if method == "PUT" {
-        if p.contains("dl") || !p.contains("ct") { fail bad("a write has ct and len, and no dl") }
+        if p.contains("dl") || p.contains("ct") == in_parts || p.contains("upload") != p.contains("part") { fail bad("a write has len, and either ct or upload and part, and no dl") }
         size = decimal(at(p, "len")) ?? 0
         if size < 1 { fail bad("len is not a length") }
-    } else if method != "GET" || p.contains("ct") || p.contains("len") { fail bad("a read has no ct and no len") }
+    } else if method != "GET" || p.contains("ct") || p.contains("len") || in_parts { fail bad("a read has only a key") }
     let kid = at(p, "kid")
     let signer: Option<u64> = .None
     for i in 0..l.keys.len() { if l.keys[i].id == kid { signer = .Some(i) } }
     let .Some(which) = signer else { fail bad("no key has this kid") }
     let sent = std.enc.base64_decode_vec(at(p, "sig"), .UrlNoPad) catch { _ => fail bad("sig is not base64url") }
-    let f = Fields { key: at(p, "key"), exp: at(p, "exp"), ct: at(p, "ct"), len: at(p, "len"), dl: at(p, "dl") }
+    let f = Fields { key: at(p, "key"), exp: at(p, "exp"), ct: at(p, "ct"), len: at(p, "len"), dl: at(p, "dl"), upload: at(p, "upload"), part: at(p, "part") }
     if !std.crypto.ct_eq(sent.view_of(), mac(l.keys[which], method, store, f)) { fail bad("the signature is another one") }
     if std.sys.Clock.wall().ns >= exp * 1000000000 { fail BadLink.Expired }
     if store != l.store { fail bad("no such store") }
     // They were checked when the link was signed. The key may have signed something else since.
     if (try check_key(f.key)) is .Err(_) { fail bad("the key is not one") }
     if !f.dl.is_empty() && (try check_download_name(f.dl)) is .Err(_) { fail bad("the download name is not one") }
-    if method == "PUT" && (f.ct.is_empty() || (try check_type(f.ct)) is .Err(_)) { fail bad("the content type is not one") }
-    Allowed { key: f.key.clone(), content_type: f.ct.clone(), size: size.to_u64(), download_as: f.dl.clone() }
+    let number = (decimal(f.part) ?? 0).to_u64()
+    if in_parts && ((try check_part_number(number)) is .Err(_) || (try check_part_upload(PartUpload { key: f.key.clone(), id: f.upload.clone() })) is .Err(_)) { fail bad("the part is not one") }
+    if method == "PUT" && !in_parts && (f.ct.is_empty() || (try check_type(f.ct)) is .Err(_)) { fail bad("the content type is not one") }
+    Allowed { key: f.key.clone(), content_type: f.ct.clone(), size: size.to_u64(), download_as: f.dl.clone(), upload: f.upload.clone(), part: number }
 }

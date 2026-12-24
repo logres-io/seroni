@@ -1,0 +1,204 @@
+/// Values that do not fit in memory: an upload in parts, by the service or by its clients, and a value read in pieces.
+namespace seroni.objectstore
+
+/// 5 MiB: every part but the last has at least that many bytes.
+pub const MIN_PART: u64 = 5242880
+pub const MAX_PARTS: u64 = 10000
+/// 8 MiB, what `Reading` and `Writing` hold.
+pub const PIECE: u64 = 8388608
+
+/// An upload that is not finished. Whoever knows the id can do nothing with it: only the service completes it.
+@derive(Eq, Show)
+pub struct PartUpload { pub key: str, pub id: str }
+
+/// A stored part. A client reads its tag from the `ETag` header of the answer to its `PUT`.
+@derive(Eq, Show)
+pub struct Part { pub number: u64, pub tag: str }
+
+/// A link for one part of exactly this many bytes.
+pub struct PartLink { pub number: u64, pub size: u64, pub seconds: i64 = 900 }
+
+/// Some of the bytes of a value, and what is known of the whole.
+@derive(Eq, Show)
+pub struct Piece {
+    pub content: Vec<u8>,
+    /// Of the whole value.
+    pub size: u64,
+    pub content_type: str,
+    /// Another one means that the value was replaced.
+    pub version: str,
+}
+
+@derive(Eq, Show)
+pub struct Limits {
+    /// Of a value that is held in memory.
+    pub whole: u64,
+    /// Of a value that is written in parts.
+    pub parts: u64,
+}
+
+pub fn check_part_number(n: u64) fails { StoreError } { if n < 1 || n > MAX_PARTS { fail no("a part has a number from 1 to 10000, not $n") } }
+
+pub fn check_part_upload(up: PartUpload) fails { StoreError } {
+    check_key(up.key)?
+    if up.id.is_empty() || up.id.len() > 1024 { fail no("the id of an upload is 1 to 1024 characters") }
+    for c in bytes_of(up.id) { if c < 33 || c > 126 { fail no("the id of an upload is printable ASCII without spaces") } }
+}
+
+pub fn check_part_link(up: PartUpload, link: PartLink, max: u64) fails { StoreError } {
+    check_part_upload(up)?
+    check_part_number(link.number)?
+    check_seconds(link.seconds)?
+    if link.size < 1 { fail no("a part has 1 byte or more") }
+    check_size(link.size, max)?
+}
+
+pub fn no_upload(up: PartUpload) -> StoreError { .NoUpload { why: "there is no unfinished upload of '${up.key}' with this id" } }
+
+pub fn bare_tag(tag: str) -> str {
+    let t = tag.trim()
+    if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") { t[1..t.len() - 1].clone() } else { t }
+}
+
+/// What a store keeps of a part.
+pub struct Stored { pub size: u64, pub tag: str }
+
+/// Checks what a client says it uploaded against what is stored. It gives the size of the value.
+pub fn check_parts(parts: Vec<Part>, stored: Map<u64, Stored>) -> u64 fails { StoreError } {
+    if parts.is_empty() { fail no("an upload has at least one part") }
+    let total: u64 = 0
+    let before: u64 = 0
+    for i in 0..parts.len() {
+        let p = parts[i]
+        check_part_number(p.number)?
+        if p.number <= before { fail no("the parts are not in the order of their numbers") }
+        before = p.number
+        let size: u64 = match stored.lookup(p.number) {
+            .Some(s) => { if bare_tag(s.tag) != bare_tag(p.tag) { fail no("part ${p.number} has another tag") }; s.size }
+            .None => fail no("part ${p.number} was not uploaded")
+        }
+        if i + 1 < parts.len() && size < MIN_PART { fail no("part ${p.number} has $size bytes; every part but the last has at least $MIN_PART") }
+        total += size
+    }
+    total
+}
+
+/// Reads a value of any size, a piece at a time.
+///
+///     let .Some(r) = seroni.objectstore.Reading.open(key)? else { .. }
+///     while r.next()? is .Some(bytes) { .. }
+pub struct Reading {
+    pub size: u64,
+    pub content_type: str,
+    priv key: str,
+    priv version: str,
+    priv at: u64,
+    priv first: Option<Vec<u8>>,
+}
+
+pub fn Reading.open(key: str) -> Option<Reading> needs { Objects } fails { StoreError } {
+    let found = Objects.piece(key, "", 0, PIECE)?
+    let .Some(p) = move found else { return .None }
+    .Some(Reading { size: p.size, content_type: p.content_type.clone(), key: key.clone(), version: p.version.clone(), at: 0, first: .Some(p.content.clone()) })
+}
+
+/// The next bytes, or `.None` at the end. It fails when somebody replaced or deleted the value meanwhile: what was read so
+/// far is then the beginning of a value that is gone.
+pub fn Reading.next(mut r: Reading) -> Option<Vec<u8>> needs { Objects } fails { StoreError } {
+    if r.at >= r.size { return .None }
+    let kept = r.first.take()
+    let bytes: Vec<u8> = match move kept {
+        .Some(b) => b
+        .None => match Objects.piece(r.key, r.version, r.at, PIECE)? {
+            .Some(p) => p.content.clone()
+            .None => fail StoreError.Failed { why: "'${r.key}' was deleted while it was read" }
+        }
+    }
+    if bytes.is_empty() { fail StoreError.Failed { why: "'${r.key}' ends at ${r.at} of ${r.size} bytes" } }
+    r.at += bytes.len()
+    .Some(bytes)
+}
+
+/// Writes a value of any size with about one part of it in memory. Readers see the value only after `finish`. After a
+/// failure of your own call `give_up`; a failure of `push` or `finish` has done so already.
+///
+///     let w = seroni.objectstore.Writing.begin(key, "text/csv", .None)?
+///     w.push(bytes)?
+///     let size = w.finish()?
+pub struct Writing {
+    priv key: str,
+    priv content_type: str,
+    /// How many bytes there will be, when it is known.
+    priv size: Option<u64>,
+    priv part: u64,
+    priv max: u64,
+    priv held: std.bytes.Bytes,
+    priv written: u64,
+    priv upload: Option<PartUpload>,
+    priv parts: Vec<Part>,
+    priv ended: bool,
+}
+
+pub fn Writing.begin(key: str, content_type: str, size: Option<u64>) -> Writing needs { Objects } fails { StoreError } {
+    check_key(key)?
+    check_type(content_type)?
+    let limits = Objects.limits()
+    if size is .Some(n) { check_size(n, limits.parts)? }
+    // Ten thousand parts must be enough for the largest value.
+    let part = std.num.max(PIECE, (limits.parts + MAX_PARTS - 1) / MAX_PARTS)
+    Writing { key: key.clone(), content_type: content_type.clone(), size: size.clone(), part, max: limits.parts, held: std.bytes.Bytes.new(), written: 0, upload: .None, parts: [], ended: false }
+}
+
+pub fn Writing.push(mut w: Writing, bytes: [u8]) needs { Objects } fails { StoreError } {
+    if w.ended { fail no("the writing of '${w.key}' has ended") }
+    let total = w.written + w.held.len() + bytes.len()
+    if w.size is .Some(n) && total > n { w.give_up(); fail no("the content is longer than the $n bytes that were said") }
+    if (try check_size(total, w.max)) is .Err(e) { w.give_up(); fail e }
+    let from: u64 = 0
+    while from < bytes.len() {
+        // A full part waits for one more byte: a value of one part is one request.
+        if w.held.len() == w.part { w.send()? }
+        let n = std.num.min(w.part - w.held.len(), bytes.len() - from)
+        w.held.push_bytes(bytes[from..from + n])
+        from += n
+    }
+}
+
+priv fn Writing.send(mut w: Writing) needs { Objects } fails { StoreError } {
+    if w.upload is .None {
+        w.upload = .Some(Objects.start_upload(w.key, w.content_type) catch { e => { w.ended = true; fail e } })
+    }
+    let up: PartUpload = match w.upload { .Some(u) => u.clone(), .None => return }
+    let number = w.parts.len() + 1
+    let content = std.slice.to_vec(w.held.view_of())
+    w.held.clear()
+    w.written += content.len()
+    let tag = Objects.write_part(up, number, content) catch { e => { w.give_up(); fail e } }
+    w.parts.push(Part { number, tag })
+}
+
+/// Gives the size of the value.
+pub fn Writing.finish(mut w: Writing) -> u64 needs { Objects } fails { StoreError } {
+    if w.ended { fail no("the writing of '${w.key}' has ended") }
+    let total = w.written + w.held.len()
+    if w.size is .Some(n) && total != n { w.give_up(); fail no("the content is $total bytes, not the $n that were said") }
+    if w.upload is .None && total <= Objects.limits().whole {
+        w.ended = true
+        Objects.put(w.key, Object { content: std.slice.to_vec(w.held.view_of()), content_type: w.content_type.clone() })?
+        return total
+    }
+    w.send()?
+    let up: PartUpload = match w.upload { .Some(u) => u.clone(), .None => return total }
+    let _ = Objects.complete(up, w.parts.clone()) catch { e => { w.give_up(); fail e } }
+    w.ended = true
+    total
+}
+
+/// Forgets what was written. It never fails: `abort_before` finds what could not be removed.
+pub fn Writing.give_up(mut w: Writing) needs { Objects } {
+    if w.ended { return }
+    w.ended = true
+    w.held.clear()
+    let up: PartUpload = match w.upload { .Some(u) => u.clone(), .None => return }
+    let _ = try Objects.abort(up)
+}

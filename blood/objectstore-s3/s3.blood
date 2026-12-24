@@ -11,7 +11,7 @@ pub struct Bucket {
     pub endpoint: str = "",
     /// Of a value that is held in memory.
     pub max_bytes: u64 = seroni.objectstore.DEFAULT_MAX_BYTES,
-    /// Of an upload that a client sends to S3 itself.
+    /// Of an upload that a client sends to S3 itself, and of a value that is written in parts.
     pub max_upload: u64 = seroni.objectstore.DEFAULT_MAX_UPLOAD,
 }
 
@@ -61,10 +61,7 @@ pub layer Objects(bucket: Bucket): seroni.objectstore.Objects needs { seroni.aws
         let r = send(http.ClientRequest.get(signed.url), signed, [], bucket.max_bytes, "read", key)?
         if r.status == 404 && code_of(r) == "NoSuchKey" { return .None }
         if r.status != 200 { fail refused("read", key, r) }
-        let kind = r.header("content-type") ?? ""
-        // What S3 says of an object that was stored without a type.
-        if kind == "binary/octet-stream" { kind = "" }
-        .Some(seroni.objectstore.Object { content: r.body.clone(), content_type: seroni.objectstore.type_or_default(kind) })
+        .Some(seroni.objectstore.Object { content: r.body.clone(), content_type: kind_of(r) })
     }
     fn delete(key: str) fails { seroni.objectstore.StoreError } {
         seroni.objectstore.check_key(key)?
@@ -116,6 +113,176 @@ pub layer Objects(bucket: Bucket): seroni.objectstore.Objects needs { seroni.aws
         made.headers = [("Content-Type", kind)]
         made
     }
+
+    fn limits() -> seroni.objectstore.Limits { seroni.objectstore.Limits { whole: bucket.max_bytes, parts: bucket.max_upload } }
+    fn piece(key: str, version: str, from: u64, length: u64) -> Option<seroni.objectstore.Piece> fails { seroni.objectstore.StoreError } {
+        seroni.objectstore.check_key(key)?
+        if length < 1 { fail failed("read", key, "a piece has 1 byte or more") }
+        let options = aws.S3GetObjectOptions { range: "bytes=$from-${from + length - 1}" }
+        let more: Vec<(str, str)> = [("Range", options.range.clone())]
+        if !version.is_empty() { more.push(("If-Match", version.clone())) }
+        let (creds, _) = keys()?
+        let signed = aws.s3_get_object_request(bucket.name, bucket.key(key), bucket.config(), date(), creds, options)
+        let r = send(http.ClientRequest.get(signed.url), signed, more, length + 65536, "read", key)?
+        if r.status == 404 && code_of(r) == "NoSuchKey" { return .None }
+        if r.status == 412 { fail failed("read", key, "it was replaced while it was read") }
+        if r.status == 416 && from == 0 {
+            // Nothing can be cut from an empty value.
+            let all = ask(bucket, "GET", bucket.key(key), [], [], [], "read", key)?
+            if all.status == 404 && code_of(all) == "NoSuchKey" { return .None }
+            if all.status != 200 || !all.body.is_empty() { fail refused("read", key, all) }
+            return .Some(seroni.objectstore.Piece { content: [], size: 0, content_type: kind_of(all), version: "" })
+        }
+        if r.status != 206 { fail refused("read", key, r) }
+        // bytes 0-9/100
+        let range = r.header("content-range") ?? ""
+        let halves = range.split("/")
+        let size = std.num.parse_u64(halves.pop() ?? "") catch { _ => fail failed("read", key, "the answer does not say how large it is") }
+        if !range.starts_with("bytes $from-") || r.body.len() != std.num.min(length, size - from) { fail failed("read", key, "the answer has other bytes than were asked for") }
+        .Some(seroni.objectstore.Piece { content: r.body.clone(), size, content_type: kind_of(r), version: r.header("etag") ?? "" })
+    }
+    fn start_upload(key: str, content_type: str) -> seroni.objectstore.PartUpload fails { seroni.objectstore.StoreError } {
+        seroni.objectstore.check_key(key)?
+        seroni.objectstore.check_type(content_type)?
+        let r = ask(bucket, "POST", bucket.key(key), [("uploads", "")], [], [("Content-Type", seroni.objectstore.type_or_default(content_type))], "start an upload to", key)?
+        if r.status != 200 { fail refused("start an upload to", key, r) }
+        let id = aws.parse_initiate_multipart_upload_id(r.bytes()) catch { e => fail failed("start an upload to", key, e.message()) }
+        seroni.objectstore.PartUpload { key: key.clone(), id }
+    }
+    fn write_part(upload: seroni.objectstore.PartUpload, number: u64, content: Vec<u8>) -> str fails { seroni.objectstore.StoreError } {
+        seroni.objectstore.check_part_upload(upload)?
+        seroni.objectstore.check_part_number(number)?
+        seroni.objectstore.check_size(content.len(), std.num.max(bucket.max_bytes, seroni.objectstore.PIECE))?
+        let r = ask(bucket, "PUT", bucket.key(upload.key), [("partNumber", "$number"), ("uploadId", upload.id.clone())], content, [], "write a part of", upload.key)?
+        if code_of(r) == "NoSuchUpload" { fail seroni.objectstore.no_upload(upload) }
+        if r.status != 200 { fail refused("write a part of", upload.key, r) }
+        r.header("etag") ?? ""
+    }
+    /// S3 itself refuses another length, because it is signed.
+    fn part_url(upload: seroni.objectstore.PartUpload, link: seroni.objectstore.PartLink) -> seroni.objectstore.SignedUrl fails { seroni.objectstore.StoreError } {
+        // S3 takes no part over 5 GiB.
+        seroni.objectstore.check_part_link(upload, link, std.num.min(bucket.max_upload, 5368709120))?
+        presign(bucket, "PUT", upload.key, "partNumber=${link.number}&uploadId=${upload.id}", link.seconds, [("content-length", "${link.size}")])?
+    }
+    fn complete(upload: seroni.objectstore.PartUpload, parts: Vec<seroni.objectstore.Part>) -> u64 fails { seroni.objectstore.StoreError } {
+        seroni.objectstore.check_part_upload(upload)?
+        let what = "complete the upload of"
+        let stored: Map<u64, seroni.objectstore.Stored> = Map.new()
+        let after = ""
+        while true {
+            let query: Vec<(str, str)> = [("uploadId", upload.id.clone())]
+            if !after.is_empty() { query.push(("part-number-marker", after.clone())) }
+            let r = ask(bucket, "GET", bucket.key(upload.key), query, [], [], what, upload.key)?
+            if code_of(r) == "NoSuchUpload" { fail seroni.objectstore.no_upload(upload) }
+            if r.status != 200 { fail refused(what, upload.key, r) }
+            let xml = std.text.from_utf8_lossy(r.bytes())
+            if !xml.contains("<ListPartsResult") { fail failed(what, upload.key, "the answer is not a list of parts") }
+            for p in blocks(xml, "Part") {
+                let number = std.num.parse_u64(text(p, "PartNumber")) catch { _ => fail failed(what, upload.key, "a part has no number") }
+                let size = std.num.parse_u64(text(p, "Size")) catch { _ => fail failed(what, upload.key, "a part has no size") }
+                stored.insert(number, seroni.objectstore.Stored { size, tag: text(p, "ETag") })
+            }
+            let next = text(xml, "NextPartNumberMarker")
+            if text(xml, "IsTruncated") != "true" { break }
+            if next.is_empty() || next == after { fail failed(what, upload.key, "the list of parts does not go on") }
+            after = next
+        }
+        let total = seroni.objectstore.check_parts(parts, stored)?
+        if (try seroni.objectstore.check_size(total, bucket.max_upload)) is .Err(e) {
+            // Nothing can make it smaller.
+            abort_one(bucket, bucket.key(upload.key), upload.id, upload.key)?
+            fail e
+        }
+        let listed: Vec<(u64, str)> = [(p.number, "\"${seroni.objectstore.bare_tag(p.tag)}\"") for p in parts]
+        let sent = aws.build_complete_multipart_xml(listed.view_of())
+        let r = ask(bucket, "POST", bucket.key(upload.key), [("uploadId", upload.id.clone())], std.slice.to_vec(bytes(sent)), [("Content-Type", "application/xml")], what, upload.key)?
+        let code = code_of(r)
+        if code == "NoSuchUpload" { fail seroni.objectstore.no_upload(upload) }
+        if code == "EntityTooSmall" || code == "InvalidPart" || code == "InvalidPartOrder" { fail seroni.objectstore.StoreError.Refused { why: "S3 refused the parts of '${upload.key}': $code" } }
+        // S3 may answer 200 and only then fail; the body tells.
+        if r.status != 200 || !std.text.from_utf8_lossy(r.bytes()).contains("<CompleteMultipartUploadResult") { fail refused(what, upload.key, r) }
+        total
+    }
+    fn abort(upload: seroni.objectstore.PartUpload) fails { seroni.objectstore.StoreError } {
+        seroni.objectstore.check_part_upload(upload)?
+        abort_one(bucket, bucket.key(upload.key), upload.id, upload.key)?
+    }
+    /// The role needs `s3:ListBucketMultipartUploads` and `s3:AbortMultipartUpload` for it.
+    fn abort_before(moment: std.time.Timestamp) -> u64 fails { seroni.objectstore.StoreError } {
+        let what = "list the unfinished uploads of"
+        let root = if bucket.prefix.is_empty() { "" } else { "${bucket.prefix}/" }
+        let old: Vec<(str, str)> = []
+        let (key_after, id_after) = ("", "")
+        while true {
+            let query: Vec<(str, str)> = [("uploads", "")]
+            if !root.is_empty() { query.push(("prefix", root.clone())) }
+            if !key_after.is_empty() { query.push(("key-marker", key_after.clone())); query.push(("upload-id-marker", id_after.clone())) }
+            let r = ask(bucket, "GET", "", query, [], [], what, bucket.name)?
+            if r.status != 200 { fail refused(what, bucket.name, r) }
+            let xml = std.text.from_utf8_lossy(r.bytes())
+            if !xml.contains("<ListMultipartUploadsResult") { fail failed(what, bucket.name, "the answer is not a list of uploads") }
+            for u in blocks(xml, "Upload") {
+                let key = text(u, "Key")
+                let at = std.time.parse_rfc3339(text(u, "Initiated")) catch { _ => fail failed(what, bucket.name, "an upload has no time") }
+                // Something else began what has another kind of name.
+                if at.ns < moment.ns && (try seroni.objectstore.check_key(key.strip_prefix(root) ?? "")) is .Ok(_) { old.push((key, text(u, "UploadId"))) }
+            }
+            if text(xml, "IsTruncated") != "true" { break }
+            let next = (text(xml, "NextKeyMarker"), text(xml, "NextUploadIdMarker"))
+            if next.0.is_empty() || (next.0 == key_after && next.1 == id_after) { fail failed(what, bucket.name, "the list does not go on") }
+            key_after = next.0.clone()
+            id_after = next.1.clone()
+        }
+        for (key, id) in old { abort_one(bucket, key, id, key)? }
+        old.len()
+    }
+}
+
+priv fn bytes(s: str) -> [u8] { s }
+
+priv fn abort_one(b: Bucket, full: str, id: str, key: str) needs { seroni.aws.Credentials, http.Client, std.sys.Clock } fails { seroni.objectstore.StoreError } {
+    let r = ask(b, "DELETE", full, [("uploadId", id.clone())], [], [], "abort the upload of", key)?
+    if r.status != 204 && r.status != 200 && code_of(r) != "NoSuchUpload" { fail refused("abort the upload of", key, r) }
+}
+
+/// A request that blood-aws has no function for. Its signature is still blood-aws's.
+priv fn ask(b: Bucket, method: str, full: str, query: Vec<(str, str)>, body: Vec<u8>, more: Vec<(str, str)>, what: str, key: str) -> http.ClientResponse
+    needs { seroni.aws.Credentials, http.Client, std.sys.Clock } fails { seroni.objectstore.StoreError } {
+    let (creds, _) = keys()?
+    let now = date()
+    let at = aws.s3_head_object_request(b.name, full, b.config(), now, creds)
+    let hash = aws.sha256_hex(body.view_of())
+    // It is encoded for the signature by `sign_v4`, and here for the address.
+    let raw = std.text.join(["$k=$v" for (k, v) in query], "&")
+    let sent = std.text.join(["$k=${aws.aws_uri_encode(v, true)}" for (k, v) in query], "&")
+    let headers = aws.sign_v4(aws.SigV4Request { method: method.clone(), service: "s3", aws_region: b.zone.clone(), host: at.host.clone(), path: at.path.clone(), query: raw, payload_sha256: hash, amz_date: now }, creds)
+    let url = if sent.is_empty() { at.url.clone() } else { "${at.url}?$sent" }
+    let signed = aws.SignedS3Request { method: method.clone(), url: url.clone(), host: at.host.clone(), path: at.path.clone(), query: sent, headers, extra_headers: [] }
+    let request = match method {
+        "GET" => http.ClientRequest.get(url)
+        "DELETE" => http.ClientRequest.delete(url)
+        "PUT" => http.ClientRequest.put(url).with_bytes_body(body.clone())
+        _ => http.ClientRequest.post(url).with_bytes_body(body.clone())
+    }
+    send(request, signed, more, 16777216, what, key)?
+}
+
+/// What is between each `<name>` and `</name>`. S3's answers have no attributes there.
+priv fn blocks(xml: str, name: str) -> Vec<str> {
+    let all = xml.split("<$name>")
+    let found: Vec<str> = []
+    for i in 1..all.len() { if (try all[i].find("</$name>")) is .Ok(end) { found.push(all[i][0..end].clone()) } }
+    found
+}
+priv fn text(xml: str, name: str) -> str {
+    let all = blocks(xml, name)
+    if all.is_empty() { return "" }
+    all[0].replace("&quot;", "\"").replace("&#34;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+priv fn kind_of(r: http.ClientResponse) -> str {
+    let kind = r.header("content-type") ?? ""
+    // What S3 says of an object that was stored without a type.
+    seroni.objectstore.type_or_default(if kind == "binary/octet-stream" { "" } else { kind })
 }
 
 /// Whether the bucket is there and may be used, for the start of a service. The role needs `s3:ListBucket` for it.

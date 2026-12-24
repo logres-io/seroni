@@ -1,0 +1,39 @@
+/// The clean-up of uploads in parts that nobody finished: their parts are stored, and on S3 paid for, but nobody sees them.
+namespace seroni.objectstore
+
+/// In nanoseconds.
+priv const HOUR: i64 = 3600000000000
+
+@derive(Eq, Show)
+pub struct Cleaning {
+    /// Longer than the longest upload that the service allows: an older one is aborted even while a client sends to it.
+    pub max_age_ms: i64 = 86400000,
+    pub every_ms: i64 = 3600000,
+}
+
+/// Reads `object-stores.uploads.*`.
+pub fn cleaning_of(values: seroni.config.Values) -> Cleaning fails { BadStores } {
+    let problems: Vec<str> = []
+    let age = values.duration("object-stores.uploads.max-age") ?? 24 * HOUR
+    let every = values.duration("object-stores.uploads.cleanup-interval") ?? HOUR
+    if age < HOUR || age > 168 * HOUR { problems.push("object-stores.uploads.max-age must be 1h to 168h") }
+    if every < HOUR / 60 || every > 24 * HOUR { problems.push("object-stores.uploads.cleanup-interval must be 1m to 24h") }
+    if !problems.is_empty() { fail BadStores { problems } }
+    Cleaning { max_age_ms: age / 1000000, every_ms: every / 1000000 }
+}
+
+/// Aborts what is too old in the provided store, at once and then every `every_ms`, until `stop`. Fork it beside the server.
+/// It takes no lock: two instances that clean at the same time do no harm.
+pub fn keep_cleaning(c: Cleaning, stop: std.sync.WaitFlag) needs { Objects, seroni.http.RequestLog, std.sys.Clock, std.sys.Random } {
+    while true {
+        let before = std.time.Timestamp { ns: std.sys.Clock.wall().ns - c.max_age_ms * 1000000 }
+        match (try Objects.abort_before(before)) {
+            .Ok(n) => if n > 0 { seroni.http.RequestLog.line("object store: $n abandoned uploads were aborted") }
+            .Err(e) => seroni.http.RequestLog.line("warning abandoned uploads were not cleaned up: $e")
+        }
+        // A tenth more or less, so that the instances do not run in step.
+        let dice: Vec<u8> = std.sys.Random.bytes(1) catch { _ => [128] }
+        let pause = c.every_ms * (900 + dice[0].to_i64() * 200 / 255) / 1000
+        if stop.wait_timeout(pause.to_u64() * 1000000) { return }
+    }
+}

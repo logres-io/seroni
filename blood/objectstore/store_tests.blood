@@ -109,7 +109,7 @@ priv fn wrong(pairs: Vec<(str, str)>, base: str) -> u64 needs { std.sys.Random }
 test "both stores do what every store does" {
     provide { std.sys.Host } {
         let l = links(K1)?
-        provide { seroni.objectstore.Objects.Memory(l) } { assert seroni.objectstore.check_objects()? == [] }
+        provide { seroni.objectstore.Objects.Memory(l) } { assert seroni.objectstore.check_objects()? == [] && seroni.objectstore.check_parts_and_pieces()? == [] }
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let root = tmp.path().clone()
@@ -117,10 +117,17 @@ test "both stores do what every store does" {
         assert (try seroni.objectstore.Folder.open("relative", "local")) is .Err(_)
         let folder = seroni.objectstore.Folder.open("$root/store", "test")?
         provide { seroni.objectstore.Objects.Folder(folder, l) } {
-            assert seroni.objectstore.check_objects()? == []
+            assert seroni.objectstore.check_objects()? == [] && seroni.objectstore.check_parts_and_pieces()? == []
             // The files are the other languages'.
             seroni.objectstore.Objects.put("a/note", seroni.objectstore.Object { content: [104, 105], content_type: "text/plain" })?
             assert std.sys.Fs.read_text("$root/store/a/note")? == "hi" && std.sys.Fs.read_text("$root/store/a/.note.content-type")? == "text/plain"
+            for e in std.sys.Fs.list("$root/store/a")? { assert !e.name.ends_with(".tmp") }
+            let up = seroni.objectstore.Objects.start_upload("a/parts", "text/plain")?
+            let tag = seroni.objectstore.Objects.write_part(up, 3, [104, 105])?
+            let dir = "$root/store/.uploads/${up.id}"
+            assert std.sys.Fs.read_text("$dir/meta")?.starts_with("a/parts\ntext/plain\n1") && std.sys.Fs.read_text("$dir/3")? == "hi"
+            assert tag == "\"8f434346648f6b96df89dda901c5176b\"" && std.sys.Fs.read_text("$dir/3.tag")? == tag
+            assert seroni.objectstore.Objects.complete(up, [seroni.objectstore.Part { number: 3, tag }])? == 2 && !std.sys.Fs.exists(dir)?
             for e in std.sys.Fs.list("$root/store/a")? { assert !e.name.ends_with(".tmp") }
             // A key cannot be a value and the beginning of another, and a link out of the folder is not followed.
             assert (try seroni.objectstore.Objects.put("a/note/b", seroni.objectstore.Object { content: [] })) is .Err(.Failed { .. })
@@ -134,6 +141,61 @@ test "both stores do what every store does" {
             assert (try seroni.objectstore.Objects.put("way/new", seroni.objectstore.Object { content: [] })) is .Err(.Failed { .. })
             assert (try seroni.objectstore.Objects.delete("way/secret")) is .Err(.Failed { .. })
             assert std.sys.Fs.exists("$root/outside/secret")? && !std.sys.Fs.exists("$root/outside/new")?
+        }
+    }
+}
+
+layer Nothing: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [] }
+    fn handle(_call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.empty(500) }
+}
+
+test "a part by a link of the service" {
+    let l = links(K1)?
+    provide { std.sys.Host } { provide { At(AT) } { provide { seroni.objectstore.Objects.Memory(l) } {
+        let up = seroni.objectstore.Objects.start_upload("a/b", "text/plain")?
+        let url = seroni.objectstore.Objects.part_url(up, seroni.objectstore.PartLink { number: 2, size: 5 })?.url
+        let q = query(url)
+        assert url.contains("&len=5&upload=${up.id}&part=2&kid=k1&sig=")
+        assert verdict(l, "PUT", "t", q) == "ok a/b 5"
+        for changed in [q.replace("part=2", "part=3"), q.replace("&part=2", ""), "$q&ct=text%2Fplain", "$q&dl=x", q.replace("upload=", "upload=0"), q.replace("len=5", "len=6")] { assert !verdict(l, "PUT", "t", changed).starts_with("ok") }
+        assert !verdict(l, "GET", "t", q).starts_with("ok")
+        provide { Nothing, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(1000), seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet, seroni.Ids.Live } {
+            provide { seroni.objectstore.WithObjects(l) } {
+                let sent = seroni.http.read_answer(seroni.http.send("PUT /object-stores/t?$q HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello") ?? "HTTP/1.1 998 x\r\n\r\n")
+                assert sent.status == 200
+                assert seroni.objectstore.Objects.complete(up, [seroni.objectstore.Part { number: 2, tag: sent.header("etag") }])? == 5
+                assert seroni.http.read_answer(seroni.http.send("PUT /object-stores/t?$q HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello") ?? "HTTP/1.1 998 x\r\n\r\n").status == 404
+            }
+        }
+    } } }
+}
+
+test "limits of values in parts, and their clean-up" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.http.RequestLog.Quiet } {
+        let l = links(K1)?
+        l.max = 6000000
+        l.max_parts = 6000000
+        provide { seroni.objectstore.Objects.Memory(l) } {
+            let up = seroni.objectstore.Objects.start_upload("a", "")?
+            let parts: Vec<seroni.objectstore.Part> = []
+            for n in 1u64..3 { parts.push(seroni.objectstore.Part { number: n, tag: seroni.objectstore.Objects.write_part(up, n, std.Vec.from_fn(5500000, { _ => 1u8 }))? }) }
+            assert (try seroni.objectstore.Objects.complete(up, parts.clone())) is .Err(.Refused { .. })
+            assert (try seroni.objectstore.Objects.complete(up, parts.clone())) is .Err(.NoUpload { .. })
+            let w = seroni.objectstore.Writing.begin("a", "", .None)?
+            assert (try w.push(std.Vec.from_fn(6000001, { _ => 1u8 }).view_of())) is .Err(.Refused { .. })
+            assert (try seroni.objectstore.Writing.begin("a", "", .Some(6000001))) is .Err(.Refused { .. })
+            // It cleans at once. The age is below what the setting allows, so that the test need not wait.
+            let old = seroni.objectstore.Objects.start_upload("a", "")?
+            let stop = std.sync.WaitFlag.new()
+            scope {
+                let cleaning = fork { seroni.objectstore.keep_cleaning(seroni.objectstore.Cleaning { max_age_ms: -1000 }, stop) }
+                for _i in 0..100 { if (try seroni.objectstore.Objects.write_part(old, 1, [1])) is .Err(_) { break }; std.sys.Clock.sleep(std.time.millis(10)) }
+                stop.notify_all()
+                std.tasks.Task.join_ok(move cleaning)
+            }
+            std.sync.WaitFlag.close(move stop)
+            assert (try seroni.objectstore.Objects.write_part(old, 1, [1])) is .Err(.NoUpload { .. })
         }
     }
 }
