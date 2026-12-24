@@ -221,10 +221,11 @@ contract (section 18). It composes the kit's `tag`, `progress`, `alert` and `but
 original. The decisions are in the contract's section 18; for a template author:
 
 - **The component opens its own stream** while the run is active: the root carries
-  `data-live-url` and `data-init="@get(el.dataset.liveUrl, {retry: 'always'})"`. A patch morphs the root
+  `data-live-url` and `data-init="@get(el.dataset.liveUrl, {retry: 'always', retryMaxCount: Infinity})"`. A patch morphs the root
   by id and leaves the attribute as it was, so Datastar does not run `data-init` again (the mechanism
   of the form-dialog note above, used on purpose here). A final state renders without the attribute.
-- **`retry: 'always'`** reopens a stream that a replica ended at shutdown; the server answers `204`
+- **`retry: 'always', retryMaxCount: Infinity`** reopens a stream that a replica ended at shutdown (Datastar
+  counts every reopening for the life of the element and stops at ten by default); the server answers `204`
   for a run that has ended, which is the one answer that stops Datastar 1.0.5's retries (checked in
   the bundle: a non-200 answer other than 204 and a redirect is retried under `always`).
 - **The cancel button posts JSON (the signals) to the UI module's route**, not to the API's JSON

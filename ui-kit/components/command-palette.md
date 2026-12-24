@@ -10,7 +10,7 @@ A keyboard-first way to go somewhere or start something: Ctrl+K (⌘K on a Mac) 
 ## Structure
 
 ```html
-<dialog id="cmd" class="fc-command" aria-label="Command palette" data-signals:cmd-query="''" data-on:keydown__window="…" data-on:keydown="…" data-on:click="(evt.target === el || evt.target.closest('.fc-command-item')) && el.close()" data-on:close="$cmdQuery = ''">
+<dialog id="cmd" data-preserve-attr="open" class="fc-command" aria-label="Command palette" data-signals:cmd-query="''" data-on:keydown__window="…" data-on:keydown="…" data-on:click="(evt.target === el || evt.target.closest('.fc-command-item')) && el.close()" data-on:close="$cmdQuery = ''">
   <div class="fc-command-panel">
     <div class="fc-command-search"><svg width="1em" height="1em" class="size-4" aria-hidden="true"><use href="/icons/lucide-sprite.svg#i-search"/></svg><input type="search" class="fc-command-input" placeholder="Search commands" aria-label="Search commands" autocomplete="off" autofocus data-bind:cmd-query></div>
     <div id="cmd-list" class="fc-command-list">
@@ -33,7 +33,7 @@ A keyboard-first way to go somewhere or start something: Ctrl+K (⌘K on a Mac) 
 
 | Part | Element | Classes / attributes | Role |
 |---|---|---|---|
-| Root | `<dialog id="{id}" class="fc-command">` | `aria-label` = `label`; `data-signals:{kebab-signal}="''"`; the handlers under Behaviour | a modal dialog near the top of the page; its backdrop is the mask |
+| Root | `<dialog id="{id}" data-preserve-attr="open" class="fc-command">` | `aria-label` = `label`; `data-signals:{kebab-signal}="''"`; the handlers under Behaviour | a modal dialog near the top of the page; its backdrop is the mask |
 | Panel | `<div class="fc-command-panel">` | covers the dialog's box, so a click on the dialog element itself is a click on the mask | |
 | Search | `<div class="fc-command-search">` with the icon `search` and `<input type="search" class="fc-command-input" autocomplete="off" autofocus data-bind:{kebab-signal}>` | `placeholder` and `aria-label` = `placeholder`; `inputAttrs` | no `name`: never submitted |
 | List | `<div id="{id}-list" class="fc-command-list">` | scrolls | a patch target for a server search |

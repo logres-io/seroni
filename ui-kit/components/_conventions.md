@@ -65,7 +65,7 @@ event: datastar-patch-signals
 data: signals {q: 'patched'}
 ```
 
-- Default mode is `outer`: the element in `elements` **morphs** into the page element with the same `id` (so give every patch target a stable `id`; ids also preserve focus, scroll and open `<details>` state).
+- Default mode is `outer`: the element in `elements` **morphs** into the page element with the same `id` (so give every patch target a stable `id`; ids also preserve focus, scroll and open `<details>` state). A modal `<dialog>` that is open carries an `open` attribute the server does not know, so every dialog has `data-preserve-attr="open"`: without it a refresh of the page around it takes the attribute away, the dialog disappears, and the page stays blocked behind it.
 - Modes: `outer` (default), `inner`, `replace`, `prepend`, `append`, `before`, `after`, `remove`. `selector` is required for all but `outer`/`replace`.
 - A blank line ends each event.
 - Multi-line `elements` use one `data: elements ` prefix per line.

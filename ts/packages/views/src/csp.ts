@@ -56,6 +56,22 @@ function sourceList(directive: string, kind: "image" | "connect", sources: reado
 }
 
 /**
+ * The island scripts that write a `<style>` element: CodeMirror for its layout and Mermaid into its
+ * drawing. Without it the editor has no form and a diagram is black shapes.
+ */
+const STYLE_SCRIPTS: readonly string[] = ["fc-code-editor.js", "fc-diagram.js"];
+
+/**
+ * The policy of a document that loads these island scripts (contract section 6 rule 1, amended
+ * 2026-12-24): with the code editor or the diagram script `style-src` also takes `'unsafe-inline'`,
+ * and nothing else changes.
+ */
+export function policyForScripts(policy: string, scripts: readonly string[]): string {
+  if (!scripts.some((s) => STYLE_SCRIPTS.includes(s))) return policy;
+  return policy.replace("; style-src 'self';", "; style-src 'self' 'unsafe-inline';");
+}
+
+/**
  * The `Content-Security-Policy` of a document, exactly as the contract writes it; with no hash and no extra source
  * it is the base policy byte for byte. A malformed hash or source is refused (a build error).
  */

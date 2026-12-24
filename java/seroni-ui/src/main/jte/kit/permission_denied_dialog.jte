@@ -2,7 +2,7 @@
 @import static io.logres.seroni.ui.kit.Markup.*
 @param Props.PermissionDeniedDialog p
 !{var expired = p.expired();}
-<dialog id="${id(p.id())}" class="fc-dialog w-[26rem] max-w-[calc(100vw-2rem)]" role="alertdialog" aria-labelledby="${p.id() + "-title"}" aria-describedby="${p.id() + "-desc"}"$unsafe{attrs(p.dialogAttrs())}>
+<dialog id="${id(p.id())}" data-preserve-attr="open" class="fc-dialog w-[26rem] max-w-[calc(100vw-2rem)]" role="alertdialog" aria-labelledby="${p.id() + "-title"}" aria-describedby="${p.id() + "-desc"}"$unsafe{attrs(p.dialogAttrs())}>
 <div class="fc-dialog-header"><span id="${p.id() + "-title"}">${expired ? Kit.t("kit.permission_denied.expired_title") : Kit.t("kit.permission_denied.denied_title")}</span></div>
 <div class="fc-dialog-body flex flex-col items-center gap-3 text-center">
 @if(expired)<span class="flex size-16 items-center justify-center rounded-full bg-yellow-500/15 text-yellow-600">@template.kit.icon(name = "clock", cls = "size-7")</span>@else<span class="flex size-16 items-center justify-center rounded-full bg-red-500/15 text-red-600">@template.kit.icon(name = "lock", cls = "size-7")</span>@endif

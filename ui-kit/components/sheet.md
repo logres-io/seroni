@@ -12,7 +12,7 @@ A modal `<dialog>` with an edge panel that slides in from the left, right, top o
 ```html
 <button type="button" data-on:click="document.getElementById('sh-right').showModal()" aria-haspopup="dialog" class="...">Open</button>
 
-<dialog id="sh-right" aria-labelledby="sh-right-title" data-on:click="evt.target === el && el.close()" class="fixed inset-0 z-50 size-full max-h-none max-w-none overflow-hidden bg-background/80 text-foreground backdrop-blur-sm open:flex opacity-0 open:opacity-100 starting:open:opacity-0 [transition:opacity_200ms_ease-out,display_200ms_allow-discrete]">
+<dialog id="sh-right" data-preserve-attr="open" aria-labelledby="sh-right-title" data-on:click="evt.target === el && el.close()" class="fixed inset-0 z-50 size-full max-h-none max-w-none overflow-hidden bg-background/80 text-foreground backdrop-blur-sm open:flex opacity-0 open:opacity-100 starting:open:opacity-0 [transition:opacity_200ms_ease-out,display_200ms_allow-discrete]">
   <div class="flex flex-col gap-4 overflow-y-auto border-border bg-card p-6 text-card-foreground shadow-sm [transition:translate_200ms_ease-out] ml-auto h-full w-full max-w-sm border-l translate-x-full in-[[open]]:translate-x-0 starting:in-[[open]]:translate-x-full">
     <div class="flex flex-col gap-1.5"><h2 id="sh-right-title" class="text-lg leading-none font-semibold">Title</h2><p class="text-sm text-muted-foreground">Description</p></div>
     <div class="flex-1"><!-- slot: body --></div>

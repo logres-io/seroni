@@ -112,7 +112,7 @@ templ FormDialog(p FormDialogProps) {
 			}
 			{ children... }
 		</form>
-		<dialog id={ p.ID + "-discard" } role="alertdialog" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" aria-labelledby={ p.ID + "-discard-title" } aria-describedby={ p.ID + "-discard-desc" } data-on:click={ LightDismiss }>
+		<dialog id={ p.ID + "-discard" } data-preserve-attr="open" role="alertdialog" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" aria-labelledby={ p.ID + "-discard-title" } aria-describedby={ p.ID + "-discard-desc" } data-on:click={ LightDismiss }>
 			<div class="fc-dialog-header"><span id={ p.ID + "-discard-title" }>{ i18n.T(ctx, "kit.form_dialog.discard_title") }</span></div>
 			<div class="fc-dialog-body flex items-start gap-3 text-subtle-foreground">
 				@Icon(IconProps{Name: "triangle-alert", Class: "size-6 mt-0.5 shrink-0 text-red-600"})

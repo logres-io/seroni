@@ -1,4 +1,4 @@
-<dialog id="dlg-confirm" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" closedby="any" aria-labelledby="dlg-confirm-title"
+<dialog id="dlg-confirm" data-preserve-attr="open" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" closedby="any" aria-labelledby="dlg-confirm-title"
         data-on:click="evt.target === el && el.close()">
   <form method="post" action="#" data-on:submit="el.closest('dialog').close()">
     <div class="fc-dialog-header"><span id="dlg-confirm-title">Reset 2FA</span></div>

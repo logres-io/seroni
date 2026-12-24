@@ -12,7 +12,7 @@ The component renders what it is given. Reading the run, the read rule, the canc
 ## Structure
 
 ```html
-<div class="fc-long-run" id="long-run-run_0HZXEQ5Y8JY5Z" data-state="running" role="group" aria-labelledby="long-run-run_0HZXEQ5Y8JY5Z-title" data-live-url="/ui/long-runs/run_0HZXEQ5Y8JY5Z/live" data-init="@get(el.dataset.liveUrl, {retry: 'always'})">
+<div class="fc-long-run" id="long-run-run_0HZXEQ5Y8JY5Z" data-state="running" role="group" aria-labelledby="long-run-run_0HZXEQ5Y8JY5Z-title" data-live-url="/ui/long-runs/run_0HZXEQ5Y8JY5Z/live" data-init="@get(el.dataset.liveUrl, {retry: 'always', retryMaxCount: Infinity})">
   <div class="fc-long-run-head"><span class="fc-long-run-title" id="long-run-run_0HZXEQ5Y8JY5Z-title">Orders export</span><span role="status"><span class="fc-tag fc-tag-info">Running</span></span></div>
   <progress class="h-2 w-full appearance-none overflow-hidden rounded-full bg-foreground/10 [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary [&::-webkit-progress-value]:transition-all [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-primary" value="300" max="1000" aria-label="Orders export"></progress>
   <p class="fc-long-run-count">300 of 1000</p>
@@ -56,7 +56,7 @@ The same run in gateway mode (the rest of the component is unchanged):
 | Part | Element | Classes / attributes | Role |
 |---|---|---|---|
 | Root | `<div class="fc-long-run">` | `id`; `data-state` = the state in lower case; `role="group"`, `aria-labelledby` = the title's id; + `class` | names the group by the title |
-| Live hook | on the root, only while the state is `QUEUED` or `RUNNING` and `live` is given (stream mode) | `data-live-url` = `live`; `data-init="@get(el.dataset.liveUrl, {retry: 'always'})"` | (c) opens the stream; the URL never enters the expression |
+| Live hook | on the root, only while the state is `QUEUED` or `RUNNING` and `live` is given (stream mode) | `data-live-url` = `live`; `data-init="@get(el.dataset.liveUrl, {retry: 'always', retryMaxCount: Infinity})"` | (c) opens the stream; the URL never enters the expression |
 | Push listener | `<fc-push>` (`push-listener.md`), the root's first child, only while the state is `QUEUED` or `RUNNING` in gateway mode | `id` = the root's id + `-push`; `gateway`, `ticketUrl` and `refresh` as given; `topics` = the one `topic`; the default event | (d) listens at the gateway; its event fetches `refresh`, and the answer patches the root by id |
 | Head | `<div class="fc-long-run-head">` | the title, then the state | |
 | Title | `<span class="fc-long-run-title">` | `id` = the root's id + `-title`; text `title`, else `kit.long_run.title` ("Background work") | |

@@ -2,7 +2,7 @@
 @import static io.logres.seroni.ui.kit.Markup.*
 @param Props.ConfirmDialog p
 !{var tone = Classes.oneOf(p.tone(), "default", "confirm tone", "default", "danger", "warn");}
-<dialog id="${id(p.id())}" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" closedby="any" aria-labelledby="${p.id() + "-title"}" data-on:click="${LIGHT_DISMISS}">
+<dialog id="${id(p.id())}" data-preserve-attr="open" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" closedby="any" aria-labelledby="${p.id() + "-title"}" data-on:click="${LIGHT_DISMISS}">
 <form method="post" action="${url(p.action())}"$unsafe{attrs(p.formAttrs())}>
 <div class="fc-dialog-header"><span id="${p.id() + "-title"}">${p.title()}</span></div>
 <div class="fc-dialog-body flex items-start gap-3 text-subtle-foreground">

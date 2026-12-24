@@ -128,7 +128,10 @@ pub fn dialog(ctx: &RenderCtx, p: &DialogProps, slot: &Html, footer: &Html) -> H
     let desc_id = format!("{id}-desc");
 
     let mut b = HtmlBuf::new();
-    b.open("dialog").attr("id", id).opt_attr("role", &p.role);
+    b.open("dialog")
+        .attr("id", id)
+        .attr("data-preserve-attr", "open")
+        .opt_attr("role", &p.role);
     b.attr("aria-labelledby", &title_id);
     if !p.description.is_empty() {
         b.attr("aria-describedby", &desc_id);
@@ -235,6 +238,7 @@ pub fn confirm_dialog(ctx: &RenderCtx, p: &ConfirmDialogProps) -> Html {
     let mut b = HtmlBuf::new();
     b.open("dialog")
         .attr("id", id)
+        .attr("data-preserve-attr", "open")
         .attr("class", "fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]")
         .attr("closedby", "any")
         .attr("aria-labelledby", &title_id)
@@ -332,6 +336,7 @@ pub fn sheet(_ctx: &RenderCtx, p: &SheetProps, slot: &Html, footer: &Html) -> Ht
     let mut b = HtmlBuf::new();
     b.open("dialog")
         .attr("id", id)
+        .attr("data-preserve-attr", "open")
         .attr("aria-labelledby", &title_id)
         .attr("data-on:click", LIGHT_DISMISS)
         .attr("class", SHEET_OVERLAY)
@@ -658,6 +663,7 @@ pub fn form_dialog(ctx: &RenderCtx, p: &FormDialogProps, slot: &Html) -> Html {
 
     body.open("dialog")
         .attr("id", &discard_id)
+        .attr("data-preserve-attr", "open")
         .attr("role", "alertdialog")
         .attr("class", "fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]")
         .attr("aria-labelledby", &discard_title_id)
@@ -800,6 +806,7 @@ pub fn alert_dialog(ctx: &RenderCtx, p: &AlertDialogProps) -> Html {
     b.open("dialog")
         .attr("role", "alertdialog")
         .attr("id", id)
+        .attr("data-preserve-attr", "open")
         .attr("aria-labelledby", &title_id)
         .attr("aria-describedby", &desc_id)
         .attr("class", &overlay_cls)

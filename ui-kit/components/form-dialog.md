@@ -10,7 +10,7 @@ One pattern for every create and edit form: a modal dialog holding a `<form>` th
 ## Structure
 
 ```html
-<dialog id="pool-form" aria-labelledby="pool-form-title" aria-describedby="pool-form-desc" open
+<dialog id="pool-form" data-preserve-attr="open" aria-labelledby="pool-form-title" aria-describedby="pool-form-desc" open
         data-init="el.removeAttribute('open'); el.showModal()"
         data-on:click="evt.target === el && ($poolFormDirty ? document.getElementById('pool-form-discard').showModal() : document.getElementById('pool-form').close())"
         data-on:cancel="$poolFormDirty && (evt.preventDefault(), document.getElementById('pool-form-discard').showModal())"
@@ -35,7 +35,7 @@ One pattern for every create and edit form: a modal dialog holding a `<form>` th
         <input id="pool-form-code" name="code" required autofocus class="{input classes}">
       </div>
     </form>
-    <dialog id="pool-form-discard" role="alertdialog" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" aria-labelledby="pool-form-discard-title" aria-describedby="pool-form-discard-desc" data-on:click="evt.target === el && el.close()">
+    <dialog id="pool-form-discard" data-preserve-attr="open" role="alertdialog" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" aria-labelledby="pool-form-discard-title" aria-describedby="pool-form-discard-desc" data-on:click="evt.target === el && el.close()">
       <div class="fc-dialog-header"><span id="pool-form-discard-title">Discard Changes</span></div>
       <div class="fc-dialog-body flex items-start gap-3 text-subtle-foreground">
         <svg width="1em" height="1em" class="size-6 mt-0.5 shrink-0 text-red-600" aria-hidden="true"><use href="/icons/lucide-sprite.svg#i-triangle-alert"/></svg>
@@ -66,7 +66,7 @@ The class lists in braces are `dialog.md`'s (overlay, content, `width` option), 
 | Error region | `<div id="{id}-error">` | empty, or a destructive `alert.md` with `role="alert"` (icon `circle-x`, the message as its title) | the form-level error; always present so the server can patch it |
 | Hidden fields | `<input type="hidden">` | `attrs` (e.g. `data-attr:value` bound to a page signal) | state the server needs (which record a drawer shows) |
 | Fields | slot | `field.md` fields whose root carries `id="{control id}-field"` | each one a patch target |
-| Discard dialog | `<dialog id="{id}-discard" role="alertdialog">` | the confirm dialog look (`fc-dialog`), danger icon | "You have unsaved changes. Discard them?": Keep Editing (autofocus) / Discard |
+| Discard dialog | `<dialog id="{id}-discard" data-preserve-attr="open" role="alertdialog">` | the confirm dialog look (`fc-dialog`), danger icon | "You have unsaved changes. Discard them?": Keep Editing (autofocus) / Discard |
 | Footer | `dialog_footer` | Cancel (`button` ghost, md), Submit (`button` primary, md, `type="submit" form="{id}-form"`) | outside the form, linked by `form=` |
 
 ## Options

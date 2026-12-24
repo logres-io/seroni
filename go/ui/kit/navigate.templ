@@ -513,7 +513,7 @@ templ CommandPaletteList(p CommandPaletteProps) {
 // page, in the layout, outside any form; open it from a visible button with
 // OpenModal(id) as well as by the shortcut.
 templ CommandPalette(p CommandPaletteProps) {
-	<dialog id={ ID(p.ID) } class="fc-command" aria-label={ p.label(ctx) } { p.dialogAttrs()... } data-on:keydown={ commandKeyExpr } data-on:click={ commandClickExpr } data-on:close={ "$" + Signal(p.Signal) + " = ''" }>
+	<dialog id={ ID(p.ID) } data-preserve-attr="open" class="fc-command" aria-label={ p.label(ctx) } { p.dialogAttrs()... } data-on:keydown={ commandKeyExpr } data-on:click={ commandClickExpr } data-on:close={ "$" + Signal(p.Signal) + " = ''" }>
 		<div class="fc-command-panel">
 			<div class="fc-command-search">
 				@Icon(IconProps{Name: "search", Class: "size-4"})

@@ -700,6 +700,7 @@ pub fn command_palette(ctx: &RenderCtx, p: &CommandPaletteProps) -> Html {
     let mut b = HtmlBuf::new();
     b.open("dialog")
         .attr("id", id)
+        .attr("data-preserve-attr", "open")
         .attr("class", "fc-command")
         .attr("aria-label", &text_or(ctx, &p.label, "kit.command.label"))
         .attr(&format!("data-signals:{sig_attr}"), "''");

@@ -19,7 +19,8 @@ import java.util.regex.Pattern;
  *   <li>{@code style-src-attr 'unsafe-inline'}: the kit's markup carries a few {@code style="..."}
  *       attributes (a hidden panel before Datastar runs, the select's check-mark custom property,
  *       the sidebar logo size). {@code <style>} elements and external styles stay limited to {@code
- *       'self'}.
+ *       'self'}, except in a document that loads the code editor or the diagram script, which write
+ *       a {@code <style>} themselves.
  * </ul>
  *
  * <p>Because of the first difference this policy is weaker against an XSS that can write attribute
@@ -146,6 +147,21 @@ public final class ViewCsp {
         + connect
         + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self';"
         + " object-src 'none'";
+  }
+
+  /**
+   * The island scripts that write a {@code <style>} element: CodeMirror for its layout and Mermaid
+   * into its drawing. Without it the editor has no form and a diagram is black shapes.
+   */
+  static final List<String> STYLE_SCRIPTS = List.of("fc-code-editor.js", "fc-diagram.js");
+
+  /**
+   * The policy of a document that loads one of {@link #STYLE_SCRIPTS} (contract section 6 rule 1,
+   * amended 2026-12-24): {@code style-src} also takes {@code 'unsafe-inline'}, and nothing else
+   * changes.
+   */
+  static String withInlineStyles(String policy) {
+    return policy.replace("; style-src 'self';", "; style-src 'self' 'unsafe-inline';");
   }
 
   /** A directive followed by its extra sources: each checked and lower-cased, once, in the order given. */

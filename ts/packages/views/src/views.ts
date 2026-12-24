@@ -4,7 +4,7 @@ import { route, type Route } from "@seroni/http";
 import { kitBundle, type Bundle, type LocaleResolver } from "@seroni/i18n";
 import { checkThemeFile, clientThemeProblem, tokenValuesCss, tokenValuesEmpty, type Brand, type ClientTheme } from "@seroni/theme";
 import type { Assets } from "./assets.ts";
-import { pagePolicy, type PagePolicyOptions } from "./csp.ts";
+import { pagePolicy, policyForScripts, type PagePolicyOptions } from "./csp.ts";
 import {
   closeDialogEvent,
   datastarAnswer,
@@ -356,7 +356,7 @@ export class Views {
       );
     const headers = new Headers({
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": this.#csp,
+      "Content-Security-Policy": policyForScripts(this.#csp, seen),
       "Cross-Origin-Opener-Policy": "same-origin",
       "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
       "X-Content-Type-Options": "nosniff",

@@ -164,7 +164,7 @@ templ LongRun(p LongRunProps) {
 		aria-labelledby={ p.titleID() }
 		if p.live() != "" {
 			data-live-url={ p.live() }
-			data-init="@get(el.dataset.liveUrl, {retry: 'always'})"
+			data-init="@get(el.dataset.liveUrl, {retry: 'always', retryMaxCount: Infinity})"
 		}
 	>
 		if listener, ok := p.push(); ok {

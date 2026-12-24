@@ -39,6 +39,7 @@ templ AlertDialog(p AlertDialogProps) {
 	<dialog
 		role="alertdialog"
 		id={ ID(p.ID) }
+		data-preserve-attr="open"
 		aria-labelledby={ p.ID + "-title" }
 		aria-describedby={ p.ID + "-desc" }
 		class={ cx(dialogOverlay, p.Class) }

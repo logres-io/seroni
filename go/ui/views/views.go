@@ -366,7 +366,9 @@ func WithPageFlashes(messages ...look.Flash) PageOption {
 }
 
 // WithScripts lists the island scripts the page uses, by asset name ("fc-code-editor.js"); each
-// becomes a <script type="module"> in the head. Only the assets' JavaScript files can be named.
+// becomes a <script type="module"> in the head. Only the assets' JavaScript files can be named. The
+// code editor and the diagram script write a <style> element, so the policy of a document with one of
+// them allows inline styles.
 func WithScripts(names ...string) PageOption {
 	return func(c *pageConfig) { c.scripts = append(c.scripts, names...) }
 }
@@ -457,13 +459,17 @@ func (v *Views) document(w http.ResponseWriter, r *http.Request, c pageConfig, t
 			p.scripts = append(p.scripts, v.assets.URL(s))
 		}
 	}
+	csp := v.csp
+	if slices.ContainsFunc(styleScripts, func(s string) bool { return slices.Contains(seen, s) }) {
+		csp = withInlineStyles(csp)
+	}
 	var buf bytes.Buffer
 	if err := document(p, wrapPage(content)).Render(v.context(r), &buf); err != nil {
 		return fmt.Errorf("views: render %q: %w", title, err)
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", v.csp)
+	h.Set("Content-Security-Policy", csp)
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 	h.Set("X-Content-Type-Options", "nosniff")

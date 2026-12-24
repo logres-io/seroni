@@ -12,7 +12,7 @@ A confirm-then-POST modal (the SPA's `useConfirm` + `ConfirmDialog`): a warning 
 ```html
 <button type="button" class="fc-btn fc-btn-danger-outline" data-on:click="document.getElementById('dlg-confirm').showModal()" aria-haspopup="dialog">Reset 2FA</button>
 
-<dialog id="dlg-confirm" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" closedby="any" aria-labelledby="dlg-confirm-title"
+<dialog id="dlg-confirm" data-preserve-attr="open" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" closedby="any" aria-labelledby="dlg-confirm-title"
         data-on:click="evt.target === el && el.close()">
   <form method="post" action="/users/42/reset-2fa">
     <div class="fc-dialog-header"><span id="dlg-confirm-title">Reset 2FA</span></div>
@@ -76,7 +76,7 @@ Language-neutral parameters (see `_conventions.md`, Props). Fixtures, from the u
 
 Open: `data-on:click="document.getElementById('{id}').showModal()"`. Close: Cancel `data-on:click="el.closest('dialog').close()"`; Escape native; mask click `data-on:click="evt.target === el && el.close()"` on the `<dialog>` (the dialog has no padding overlay here, so only a `::backdrop` click, which targets the dialog, matches; `closedby="any"` does the same natively where supported). Replaces fc-web's `commandfor`/`command` and inline `ui.js`.
 
-Submit is a normal POST (a). **(c):** put `data-on:submit="@post('/users/42/reset-2fa', {contentType: 'form'})"` on the form; reply: patch a flash into `#flash-stack`, patch the changed record region, and close the dialog by patching `<dialog id="dlg-confirm" data-init="el.close()">` or by adding `el.closest('dialog').close()` after the action in the same `data-on:submit` expression.
+Submit is a normal POST (a). **(c):** put `data-on:submit="@post('/users/42/reset-2fa', {contentType: 'form'})"` on the form; reply: patch a flash into `#flash-stack`, patch the changed record region, and close the dialog by patching `<dialog id="dlg-confirm" data-preserve-attr="open" data-init="el.close()">` or by adding `el.closest('dialog').close()` after the action in the same `data-on:submit` expression.
 
 ### One dialog for many records (c)
 
@@ -86,7 +86,7 @@ A list whose rows share an action (Suspend, Delete) renders **one** confirm dial
 <button type="button" class="fc-menu-item" data-action="/pools/7/suspend" aria-haspopup="dialog"
         data-on:click="const d = document.getElementById('pool-suspend'); d.querySelector('form').action = el.dataset.action; d.showModal()">Suspend</button>
 
-<dialog id="pool-suspend" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" closedby="any" aria-labelledby="pool-suspend-title" data-on:click="evt.target === el && el.close()">
+<dialog id="pool-suspend" data-preserve-attr="open" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" closedby="any" aria-labelledby="pool-suspend-title" data-on:click="evt.target === el && el.close()">
   <form method="post" action="/pools" data-on:submit="@post(el.action, {contentType: 'form', retryMaxCount: 0}); el.closest('dialog').close()">
     …
     <input type="hidden" name="drawer" value="" data-attr:value="$selPool">

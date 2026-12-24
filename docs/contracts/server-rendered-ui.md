@@ -213,6 +213,12 @@ TypeScript has no `NOT_YET` list.
    be ignored" and blocks the request, so a platform that listens on `[::1]` is named as `localhost`. An image
    source is never plain `http`. The accepted and refused lists are in Go's `views/views_test.go`
    (`TestLoopbackConnectSourcesAreTakenOnlyWithTheOption`); a new implementation copies them.
+   *Amended 2026-12-24 (owner ruling):* a document that loads `fc-code-editor.js` or `fc-diagram.js` (named for the
+   page or for every document) has `style-src 'self' 'unsafe-inline'`; every other document keeps `style-src
+   'self'`, byte for byte. CodeMirror writes its layout, and Mermaid the colours of its drawing, as a `<style>`
+   element that neither can do without: under the plain policy the editor had no form and a diagram was black
+   shapes. There is no option: naming the script is the option. A page that shows an editor or a diagram only in a
+   later patch names the script too, which it had to do already for the script to run.
 2. The answer helpers (Java `Patches`, Go `views.Patches`), each one `datastar-patch-elements` event unless said:
    `outer(content)` (morph by root ids), `page(content)` (the wrapped page), `replace(selector, content)` (mode
    `replace`: remove and insert, for a modal dialog the answer closes), `inner`, `append`, `prepend`,
@@ -469,12 +475,15 @@ stream mode.
 Rules it adds:
 
 1. **The component opens its own stream** while the run is active, from an attribute: `data-live-url` holds the
-   path and `data-init` reads it (`@get(el.dataset.liveUrl, {retry: 'always'})`), so the path never enters the
+   path and `data-init` reads it (`@get(el.dataset.liveUrl, {retry: 'always', retryMaxCount: Infinity})`), so the path never enters the
    expression. The path and the cancel path are local paths (the check of `autocomplete.md`'s `path`); anything
    else is refused.
 2. **A patch of the component is a morph by its id** (`long-run-{run id}`), which leaves the live attribute as it
    was, so the stream is never opened twice. The server ends the stream after rendering a final state and answers
    `204` to a stream asked for a run that has ended.
+   *Corrected 2026-12-24:* `retryMaxCount: Infinity` is needed beside `retry: 'always'`. Datastar 1.0.5 counts
+   every stream it opens again, also after one that ended as it should, never sets the count back, and stops at
+   ten by default, so a page that was open long enough stopped showing progress without a word.
 3. Refused, as section 3 rule 5 refuses a variant: an unknown state, a negative count, a live or cancel path that
    is not a local path.
 4. **Superseded 2026-12-18** ([push](push.md) section 18): a service has no in-process push stream, so

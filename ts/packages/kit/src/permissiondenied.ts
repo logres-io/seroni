@@ -50,6 +50,7 @@ export function PermissionDeniedDialog(p: PermissionDeniedDialogProps): Html {
       "dialog",
       {
         id: did,
+        "data-preserve-attr": "open",
         class: "fc-dialog w-[26rem] max-w-[calc(100vw-2rem)]",
         role: "alertdialog",
         "aria-labelledby": `${did}-title`,

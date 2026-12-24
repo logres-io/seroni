@@ -552,7 +552,8 @@ public final class Views {
   /**
    * A page that uses island scripts (the code editor, the diagram): each name becomes a {@code
    * <script type="module">} in the head of the document, after Datastar. A Datastar answer ignores
-   * them (the document already loaded them).
+   * them (the document already loaded them). Those two scripts write a {@code <style>} element, so
+   * the policy of a document with one of them allows inline styles.
    *
    * @param request the request
    * @param status the status of the full document
@@ -607,6 +608,12 @@ public final class Views {
       return stream(request, patches -> patches.outer(wrapped));
     }
     return document(request, status, title, wrapped, flashes, urls, shellEdit);
+  }
+
+  /** The page policy of a document with the scripts at these URLs. */
+  private String policyFor(List<String> scriptUrls) {
+    boolean styled = ViewCsp.STYLE_SCRIPTS.stream().anyMatch(s -> scriptUrls.contains(assets.url(s)));
+    return styled ? ViewCsp.withInlineStyles(csp) : csp;
   }
 
   /** The URLs of the named island scripts; Datastar and repeats are loaded once. */
@@ -798,7 +805,7 @@ public final class Views {
             stylesheets);
     String markup = render(messages, Kit.document(doc, body));
     Response answer = Response.html(status, markup)
-        .header("Content-Security-Policy", csp)
+        .header("Content-Security-Policy", policyFor(scripts))
         .header("Cross-Origin-Opener-Policy", "same-origin")
         .header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         .header("X-Content-Type-Options", "nosniff")

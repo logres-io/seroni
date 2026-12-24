@@ -156,8 +156,10 @@ pub fn long_run(ctx: &RenderCtx, p: &LongRunProps) -> Html {
         .attr("role", "group")
         .attr("aria-labelledby", &title_id);
     if !live.is_empty() {
-        b.attr("data-live-url", live)
-            .attr("data-init", "@get(el.dataset.liveUrl, {retry: 'always'})");
+        b.attr("data-live-url", live).attr(
+            "data-init",
+            "@get(el.dataset.liveUrl, {retry: 'always', retryMaxCount: Infinity})",
+        );
     }
     b.gt();
 

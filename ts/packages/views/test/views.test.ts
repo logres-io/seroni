@@ -89,6 +89,19 @@ test("request data and the title are escaped in both answers", async () => {
   assert.ok(doc.includes("<title>&lt;b&gt;&#34;&gt;&lt;script&gt;alert(1)&lt;/script&gt; - Demo</title>"));
 });
 
+test("only a document with a script that writes a <style> allows inline styles", async () => {
+  const policy = async (o: Partial<ViewsOptions>, scripts: readonly string[]): Promise<string> =>
+    (await views(o).page(nav("/"), "X", h("p"), { scripts })).headers.get("content-security-policy") ?? "";
+  const plain = await policy({}, ["fc-push.js"]);
+  assert.equal(plain, WANT_CSP);
+  const styled = plain.replace("; style-src 'self';", "; style-src 'self' 'unsafe-inline';");
+  assert.notEqual(styled, plain);
+  assert.equal(await policy({}, []), plain);
+  assert.equal(await policy({}, ["fc-code-editor.js"]), styled);
+  assert.equal(await policy({}, ["fc-diagram.js"]), styled);
+  assert.equal(await policy({ documentScripts: ["fc-diagram.js"] }, []), styled);
+});
+
 test("status, island scripts and document scripts", async () => {
   const v = views({ documentScripts: ["fc-push.js", "datastar.js"] });
   const req = nav("/x");

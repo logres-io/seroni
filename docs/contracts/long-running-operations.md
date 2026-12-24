@@ -754,7 +754,7 @@ serves these routes under a prefix given in code (default `/ui`), each requiring
 | `GET {prefix}/long-runs/{id}/refresh` (added 2026-12-18, Go) | One render of the component as a patch, then the response ends; `200` for a final run too. It is what the component's push listener fetches in gateway mode (decision 7 below). The read rule is its guard, as for the stream. |
 
 The component opens the stream itself, from an attribute (`data-init` reads the path from
-`data-live-url`, with Datastar's `retry: 'always'`, so a stream a shutting-down replica ended is
+`data-live-url`, with Datastar's `retry: 'always', retryMaxCount: Infinity`, so a stream a shutting-down replica ended is
 opened again elsewhere), only while the run is active. The live route's own guard is the read rule:
 the bridge does not apply the push module's topic rules, and needs none, because `Runs.View` already
 decided that this caller may see this run. A run's title for the reader comes from the application

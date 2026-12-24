@@ -8,7 +8,7 @@
 @if(p.hidden() != null)@for(var h : p.hidden())<input type="hidden" name="${h.name()}" value="${h.value()}"$unsafe{attrs(h.attrs())}>@endfor@endif
 @if(body != null)${body}@endif
 </form>
-<dialog id="${p.id() + "-discard"}" role="alertdialog" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" aria-labelledby="${p.id() + "-discard-title"}" aria-describedby="${p.id() + "-discard-desc"}" data-on:click="${LIGHT_DISMISS}">
+<dialog id="${p.id() + "-discard"}" data-preserve-attr="open" role="alertdialog" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" aria-labelledby="${p.id() + "-discard-title"}" aria-describedby="${p.id() + "-discard-desc"}" data-on:click="${LIGHT_DISMISS}">
 <div class="fc-dialog-header"><span id="${p.id() + "-discard-title"}">${Kit.t("kit.form_dialog.discard_title")}</span></div>
 <div class="fc-dialog-body flex items-start gap-3 text-subtle-foreground">
 @template.kit.icon(name = "triangle-alert", cls = "size-6 mt-0.5 shrink-0 text-red-600")

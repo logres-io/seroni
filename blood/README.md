@@ -323,7 +323,7 @@ h.confirm(seroni.kit.Confirm { id: "cancel-order", action: "/orders/${o.id}/page
 ```
 
 The route that it posts to has `.forms()`. A dialog, a menu and an unfolded part stay open when a push makes the page fetch
-itself again: they have `data-preserve-attr`. The other languages do not write it yet, nor the attributes that `only_here` in the tests names. `tab_list` writes the selected tab
+itself again: they have `data-preserve-attr`. For menus and unfolded parts the other languages do not write it yet, nor the attributes that `only_here` in the tests names. `tab_list` writes the selected tab
 to the address: give it `selected` from `seroni.pages.signal(call, "orderTab") ?? call.query("tab")`, so that neither a reload nor a
 push changes it.
 
@@ -793,7 +793,7 @@ provides `Flags.Pinned([("orders.parcel-photos", .On(false))])`.
 
 The flags can also be kept elsewhere: provide another source, and call its `sync_flags` in place of `database.sync`.
 
-- `seroni.redis.FlagSource(server, seroni.redis.FLAGS)` reads the records of the other languages in Redis. Give each service on
+- `seroni.redis.FlagSource(server, seroni.redis.flags_prefix("orders"))` reads the records of the other languages in Redis. Give each service on
   one Redis a prefix of its own, because `sync_flags` marks every flag that this service does not have as gone.
 - `seroni.logres.FlagSource(issuer, application)` reads them from Logres, where operators change them in its console. The service's
   account needs the permissions there to read the snapshot and to sync the flags.

@@ -51,6 +51,7 @@ export function Dialog(p: DialogProps, ...children: Child[]): Html {
       spread(
         {
           id: id(p.id),
+          "data-preserve-attr": "open",
           role: p.role ? p.role : undefined,
           "aria-labelledby": `${p.id}-title`,
           "aria-describedby": desc !== "" ? `${p.id}-desc` : undefined,
@@ -125,6 +126,7 @@ export function ConfirmDialog(p: ConfirmDialogProps): Html {
       "dialog",
       {
         id: id(p.id),
+        "data-preserve-attr": "open",
         class: "fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]",
         closedby: "any",
         "aria-labelledby": `${p.id}-title`,
@@ -173,7 +175,7 @@ export function Sheet(p: SheetProps, ...children: Child[]): Html {
   const desc = p.description ?? "";
   return h(
     "dialog",
-    { id: id(p.id), "aria-labelledby": `${p.id}-title`, "data-on:click": LIGHT_DISMISS, class: SHEET_OVERLAY },
+    { id: id(p.id), "data-preserve-attr": "open", "aria-labelledby": `${p.id}-title`, "data-on:click": LIGHT_DISMISS, class: SHEET_OVERLAY },
     h(
       "div",
       { class: cls(SHEET_CONTENT, pick("sheet side", SHEET_SIDES, p.side, "right"), p.class) },

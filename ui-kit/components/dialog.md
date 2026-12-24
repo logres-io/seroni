@@ -12,7 +12,7 @@ A modal panel over the page: a full-viewport `<dialog>` whose own mask is the ov
 ```html
 <button type="button" class="..." data-on:click="document.getElementById('dlg-edit').showModal()" aria-haspopup="dialog">Edit profile</button>
 
-<dialog id="dlg-edit" aria-labelledby="dlg-edit-title" aria-describedby="dlg-edit-desc" data-on:click="evt.target === el && el.close()" class="fixed inset-0 z-50 size-full max-h-none max-w-none items-start justify-center overflow-y-auto bg-background/80 p-4 text-foreground backdrop-blur-sm open:flex opacity-0 open:opacity-100 starting:open:opacity-0 [transition:opacity_200ms_ease-out,display_200ms_allow-discrete]">
+<dialog id="dlg-edit" data-preserve-attr="open" aria-labelledby="dlg-edit-title" aria-describedby="dlg-edit-desc" data-on:click="evt.target === el && el.close()" class="fixed inset-0 z-50 size-full max-h-none max-w-none items-start justify-center overflow-y-auto bg-background/80 p-4 text-foreground backdrop-blur-sm open:flex opacity-0 open:opacity-100 starting:open:opacity-0 [transition:opacity_200ms_ease-out,display_200ms_allow-discrete]">
   <div class="relative my-auto flex w-full max-w-lg flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm scale-95 opacity-0 in-[[open]]:scale-100 in-[[open]]:opacity-100 starting:in-[[open]]:scale-95 starting:in-[[open]]:opacity-0 [transition:scale_200ms_ease-out,opacity_200ms_ease-out]">
     <div class="flex flex-col gap-1.5">
       <h2 id="dlg-edit-title" class="text-lg leading-none font-semibold">Edit profile</h2>
@@ -94,7 +94,7 @@ Language-neutral parameters (see `_conventions.md`, Props). Fixtures, from the u
 
 **Closing.** Close buttons: `data-on:click="el.closest('dialog').close()"` (or `commandfor`/`command="close"`). Escape: native. Mask click: `data-on:click="evt.target === el && el.close()"` on the `<dialog>`: the overlay fills the viewport, so a click on blank space lands on the `<dialog>` itself (`evt.target === el`); clicks inside the panel have a different target. This replaces fc-web's `ui.js` `data-light-dismiss`. (`closedby="any"` would do it natively but is Safari-preview only.)
 
-**Server-opened (c).** The server may patch a dialog into the page already open: SSE `event: datastar-patch-elements`, `data: mode append`, `data: selector body`, `data: elements <dialog id="dlg-x" data-init="el.showModal()" ...>...</dialog>`. `data-init` runs when the element is patched in. Remove it afterwards with `mode remove`, or close it from the form's success reply by patching a script/`data-init="el.close()"`.
+**Server-opened (c).** The server may patch a dialog into the page already open: SSE `event: datastar-patch-elements`, `data: mode append`, `data: selector body`, `data: elements <dialog id="dlg-x" data-preserve-attr="open" data-init="el.showModal()" ...>...</dialog>`. `data-init` runs when the element is patched in. Remove it afterwards with `mode remove`, or close it from the form's success reply by patching a script/`data-init="el.close()"`.
 
 **One-time dialogs** (fc-web `data-open-on-load`, a secret shown once, not dismissible): add `data-init="el.showModal()"` and `data-on:cancel__prevent` so Escape does nothing; give it its own Done button.
 

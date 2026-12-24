@@ -352,6 +352,7 @@ export function CommandPalette(p: CommandPaletteProps): Html {
       "dialog",
       {
         id: id(p.id),
+        "data-preserve-attr": "open",
         class: "fc-command",
         "aria-label": some(p.label) ?? cx.messages.t("kit.command.label"),
         ...dialogAttrs(p),

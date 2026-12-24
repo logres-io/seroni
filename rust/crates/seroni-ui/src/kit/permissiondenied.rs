@@ -88,6 +88,7 @@ pub fn permission_denied_dialog(ctx: &RenderCtx, p: &PermissionDeniedDialogProps
     let mut b = HtmlBuf::new();
     b.open("dialog")
         .attr("id", id)
+        .attr("data-preserve-attr", "open")
         .attr("class", "fc-dialog w-[26rem] max-w-[calc(100vw-2rem)]")
         .attr("role", "alertdialog")
         .attr("aria-labelledby", &title_id)

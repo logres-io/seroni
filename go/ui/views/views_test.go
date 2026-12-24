@@ -1048,6 +1048,35 @@ func TestLoopbackConnectSourcesAreTakenOnlyWithTheOption(t *testing.T) {
 	}
 }
 
+// The code editor and the diagram write a <style>: only the documents that load one allow it.
+func TestOnlyADocumentWithAScriptThatWritesAStyleAllowsInlineStyles(t *testing.T) {
+	styled := strings.Replace(wantCSP, "; style-src 'self';", "; style-src 'self' 'unsafe-inline';", 1)
+	for _, c := range []struct {
+		script, want string
+		every        bool
+	}{
+		{"fc-code-editor.js", styled, false},
+		{"fc-diagram.js", styled, false},
+		{"fc-diagram.js", styled, true},
+		{"fc-push.js", wantCSP, false},
+	} {
+		var opts []views.Option
+		var page []views.PageOption
+		if c.every {
+			opts = append(opts, views.WithDocumentScripts(c.script))
+		} else {
+			page = append(page, views.WithScripts(c.script))
+		}
+		rec := httptest.NewRecorder()
+		if err := newRig(t, false, opts...).views.Page(rec, httptest.NewRequest("GET", "/", http.NoBody), "T", text("x"), page...); err != nil {
+			t.Fatal(err)
+		}
+		if got := rec.Header().Get("Content-Security-Policy"); got != c.want {
+			t.Errorf("%s (every document: %t):\n got %s\nwant %s", c.script, c.every, got, c.want)
+		}
+	}
+}
+
 func TestPageOptionsStatusAndIslandScripts(t *testing.T) {
 	g := newRig(t, false)
 	page := func(opts ...views.PageOption) (*httptest.ResponseRecorder, error) {

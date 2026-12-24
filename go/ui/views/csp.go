@@ -34,7 +34,9 @@ var loopbackSourcePattern = regexp.MustCompile(`^http://(localhost|127\.0\.0\.1)
 // 'unsafe-eval' is there because Datastar compiles every data-* expression with the Function
 // constructor (its 1.0.5 bundle has no CSP-safe build); style-src-attr because a few kit components
 // carry style attributes. Nothing else is relaxed: there is no inline script, so no nonce, and an
-// injected script element is still refused. scriptHashes are the hashes of an application's own
+// injected script element is still refused. A document that loads the code editor or the diagram
+// script gets 'unsafe-inline' in style-src too, because both write a <style> element ([WithScripts],
+// [WithDocumentScripts]). scriptHashes are the hashes of an application's own
 // inline scripts (normally none), each sha256-, sha384- or sha512- followed by base64 and given
 // without quotes; a malformed one is an error.
 //
@@ -91,6 +93,16 @@ func CSPWithSources(scriptHashes, imageSources, connectSources []string) (string
 // ([WithLoopbackConnectSources]); nothing here reads the environment.
 func CSPWithLoopbackSources(scriptHashes, imageSources, connectSources []string) (string, error) {
 	return policy(scriptHashes, imageSources, connectSources, true)
+}
+
+// styleScripts are the island scripts that write a <style> element: CodeMirror for its layout and
+// Mermaid into its drawing. Without it the editor has no form and a diagram is black shapes.
+var styleScripts = []string{"fc-code-editor.js", "fc-diagram.js"}
+
+// withInlineStyles is the policy of a document that loads one of [styleScripts] (contract section 6
+// rule 1, amended 2026-12-24): style-src also takes 'unsafe-inline', and nothing else changes.
+func withInlineStyles(policy string) string {
+	return strings.Replace(policy, "; style-src 'self';", "; style-src 'self' 'unsafe-inline';", 1)
 }
 
 func policy(scriptHashes, imageSources, connectSources []string, loopback bool) (string, error) {

@@ -54,6 +54,7 @@ export function AlertDialog(p: AlertDialogProps): Html {
     {
       role: "alertdialog",
       id: id(p.id),
+      "data-preserve-attr": "open",
       "aria-labelledby": `${p.id}-title`,
       "aria-describedby": `${p.id}-desc`,
       class: cls(DIALOG_OVERLAY, p.class),

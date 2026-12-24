@@ -87,7 +87,7 @@ func (p PermissionDeniedDialogProps) dialogAttrs() templ.Attributes {
 // PermissionDeniedDialog is permission-denied-dialog.md: the modal the SPA
 // shows on a 403 or an expired session.
 templ PermissionDeniedDialog(p PermissionDeniedDialogProps) {
-	<dialog id={ ID(p.ID) } class="fc-dialog w-[26rem] max-w-[calc(100vw-2rem)]" role="alertdialog" aria-labelledby={ p.ID + "-title" } aria-describedby={ p.ID + "-desc" } { Attrs(p.dialogAttrs())... }>
+	<dialog id={ ID(p.ID) } data-preserve-attr="open" class="fc-dialog w-[26rem] max-w-[calc(100vw-2rem)]" role="alertdialog" aria-labelledby={ p.ID + "-title" } aria-describedby={ p.ID + "-desc" } { Attrs(p.dialogAttrs())... }>
 		<div class="fc-dialog-header"><span id={ p.ID + "-title" }>{ p.title(ctx) }</span></div>
 		<div class="fc-dialog-body flex flex-col items-center gap-3 text-center">
 			if p.expired() {

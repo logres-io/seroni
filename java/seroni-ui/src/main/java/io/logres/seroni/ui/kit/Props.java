@@ -4930,7 +4930,7 @@ public final class Props {
      * @return the expression, or null
      */
     public @Nullable String liveInit() {
-      return livePath() == null ? null : "@get(el.dataset.liveUrl, {retry: 'always'})";
+      return livePath() == null ? null : "@get(el.dataset.liveUrl, {retry: 'always', retryMaxCount: Infinity})";
     }
 
     /**
@@ -5186,7 +5186,7 @@ public final class Props {
      * @return expression or null
      */
     public @Nullable String liveInit() {
-      return livePath() == null ? null : "@get(el.dataset.liveUrl, {retry: 'always'})";
+      return livePath() == null ? null : "@get(el.dataset.liveUrl, {retry: 'always', retryMaxCount: Infinity})";
     }
 
     /**

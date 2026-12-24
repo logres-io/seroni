@@ -103,6 +103,7 @@ export function FormDialog(p: FormDialogProps, ...children: Child[]): Html {
         "dialog",
         {
           id: `${p.id}-discard`,
+          "data-preserve-attr": "open",
           role: "alertdialog",
           class: "fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]",
           "aria-labelledby": `${p.id}-discard-title`,

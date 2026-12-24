@@ -98,7 +98,7 @@ export function WorkflowProgress(p: WorkflowProgressProps): Html {
         role: "group",
         "aria-labelledby": titleId,
         "data-live-url": live !== "" ? live : undefined,
-        "data-init": live !== "" ? "@get(el.dataset.liveUrl, {retry: 'always'})" : undefined,
+        "data-init": live !== "" ? "@get(el.dataset.liveUrl, {retry: 'always', retryMaxCount: Infinity})" : undefined,
       },
       push !== undefined ? PushListener(push) : null,
       h(

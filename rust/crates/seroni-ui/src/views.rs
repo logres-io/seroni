@@ -194,6 +194,16 @@ fn csp_with_connects(
     build_csp(script_hashes, image_sources, &connect)
 }
 
+/// The island scripts that write a `<style>` element: `CodeMirror` for its layout and Mermaid into its
+/// drawing. Without it the editor has no form and a diagram is black shapes.
+const STYLE_SCRIPTS: [&str; 2] = ["fc-code-editor.js", "fc-diagram.js"];
+
+/// The policy of documents that load one of [`STYLE_SCRIPTS`] (contract section 6 rule 1, amended
+/// 2026-12-24): `style-src` also takes `'unsafe-inline'`, and nothing else changes.
+fn with_inline_styles(policy: &str) -> String {
+    policy.replace("; style-src 'self';", "; style-src 'self' 'unsafe-inline';")
+}
+
 /// The policy over connect sources that are already checked.
 fn build_csp(
     script_hashes: &[&str],
@@ -765,7 +775,13 @@ impl Views {
                 )));
             }
         }
-        let csp = build_csp(&hashes, &imgs, &connects)?;
+        let mut csp = build_csp(&hashes, &imgs, &connects)?;
+        if document_scripts
+            .iter()
+            .any(|s| STYLE_SCRIPTS.contains(&s.as_str()))
+        {
+            csp = with_inline_styles(&csp);
+        }
 
         for key in cfg.flashes.keys() {
             if !is_valid_flash_key(key) {
@@ -1453,6 +1469,21 @@ mod tests {
 
     const APP_THEME: &str =
         ":root { --primary: #4f46e5; --radius-md: 6px; }\n.dark { --primary: #818cf8; }\n";
+
+    #[test]
+    fn only_a_script_that_writes_a_style_allows_inline_styles() {
+        let policy = |script: &str| {
+            let config = ViewsConfig::default().with_document_scripts([script.to_owned()]);
+            let views = Views::new(Arc::new(Assets::load()), config).unwrap();
+            views.csp_header().to_owned()
+        };
+        let plain = csp(&[]).unwrap();
+        let styled = plain.replace("; style-src 'self';", "; style-src 'self' 'unsafe-inline';");
+        assert_ne!(styled, plain);
+        assert_eq!(policy("fc-push.js"), plain);
+        assert_eq!(policy("fc-code-editor.js"), styled);
+        assert_eq!(policy("fc-diagram.js"), styled);
+    }
 
     fn poll_immediate<F: Future>(fut: F) -> F::Output {
         let mut cx = TaskContext::from_waker(Waker::noop());

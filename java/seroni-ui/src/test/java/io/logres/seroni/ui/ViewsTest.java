@@ -338,6 +338,16 @@ class ViewsTest {
   }
 
   @Test
+  void onlyADocumentWithAScriptThatWritesAStyleAllowsInlineStyles() {
+    String styled = DEFAULT_CSP.replace("; style-src 'self';", "; style-src 'self' 'unsafe-inline';");
+    TestClient c = scriptsClient();
+    assertThat(styled).isNotEqualTo(DEFAULT_CSP);
+    assertThat(c.get("/bad?s=fc-code-editor.js").send().header("Content-Security-Policy")).isEqualTo(styled);
+    assertThat(c.get("/bad?s=fc-diagram.js").send().header("Content-Security-Policy")).isEqualTo(styled);
+    assertThat(c.get("/bad?s=fc-push.js").send().header("Content-Security-Policy")).isEqualTo(DEFAULT_CSP);
+  }
+
+  @Test
   void onlyJavaScriptAssetsCanBeNamedAsPageScripts() {
     TestClient c = scriptsClient();
     // a refusal fails the request (500) before anything is written

@@ -74,6 +74,7 @@ func (p DialogProps) overlayClasses() string {
 templ Dialog(p DialogProps) {
 	<dialog
 		id={ ID(p.ID) }
+		data-preserve-attr="open"
 		if p.Role != "" {
 			role={ p.Role }
 		}
@@ -154,7 +155,7 @@ func (p ConfirmDialogProps) iconClass() string {
 
 // ConfirmDialog is confirm-dialog.md: confirm-then-POST in a native modal.
 templ ConfirmDialog(p ConfirmDialogProps) {
-	<dialog id={ ID(p.ID) } class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" closedby="any" aria-labelledby={ p.ID + "-title" } data-on:click={ LightDismiss }>
+	<dialog id={ ID(p.ID) } data-preserve-attr="open" class="fc-dialog w-[28rem] max-w-[calc(100vw-2rem)]" closedby="any" aria-labelledby={ p.ID + "-title" } data-on:click={ LightDismiss }>
 		<form method="post" action={ SafeURL(p.Action) } { Attrs(p.FormAttrs)... }>
 			<div class="fc-dialog-header"><span id={ p.ID + "-title" }>{ p.Title }</span></div>
 			<div class="fc-dialog-body flex items-start gap-3 text-subtle-foreground">
@@ -203,7 +204,7 @@ type SheetProps struct {
 
 // Sheet is sheet.md: a modal <dialog> with an edge panel.
 templ Sheet(p SheetProps) {
-	<dialog id={ ID(p.ID) } aria-labelledby={ p.ID + "-title" } data-on:click={ LightDismiss } class={ sheetOverlay }>
+	<dialog id={ ID(p.ID) } data-preserve-attr="open" aria-labelledby={ p.ID + "-title" } data-on:click={ LightDismiss } class={ sheetOverlay }>
 		<div class={ cx(sheetContent, pick("sheet side", sheetSides, p.Side, SideRight), p.Class) }>
 			<div class={ dialogHeader }>
 				<h2 id={ p.ID + "-title" } class={ dialogTitle }>{ p.Title }</h2>

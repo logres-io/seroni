@@ -117,7 +117,7 @@ pub fn Html.long_run(mut h: Html, p: LongRun) {
     h.attr("aria-labelledby", "${p.id}-title")
     if going && !p.live.is_empty() {
         h.attr("data-live-url", p.live)
-        h.raw(" data-init=\"@get(el.dataset.liveUrl, {retry: 'always'})\"")
+        h.raw(" data-init=\"@get(el.dataset.liveUrl, {retry: 'always', retryMaxCount: Infinity})\"")
     }
     h.body()
     if p.push is .Some(l) {
