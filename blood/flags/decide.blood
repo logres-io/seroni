@@ -228,3 +228,21 @@ priv fn digits(s: str) -> Option<u64> {
     let n = std.text.parse_u64(s) catch { _ => return .None }
     .Some(n)
 }
+
+/// What is wrong with a clause of a rule that somebody wrote.
+pub fn clause_problem(attribute: str, op: str, values: Vec<str>) -> Option<str> {
+    let named: Vec<str> = ["client", "principal", "principalKind", "tier", "role"]
+    let ops: Vec<str> = ["eq", "neq", "in", "not_in", "prefix", "semver_gte", "semver_lt"]
+    if !named.contains(attribute) && !is_attr(attribute) { return .Some("there is no attribute '$attribute'") }
+    if !ops.contains(op) { return .Some("there is no operator '$op'") }
+    if values.is_empty() { return .Some("the clause on '$attribute' needs a value") }
+    if op.starts_with("semver") && version(values[0]) is .None { return .Some("'${values[0]}' is no version") }
+    .None
+}
+/// What is wrong with the share of a rule. An empty `by` means the client.
+pub fn share_problem(percent: i64, by: str) -> Option<str> {
+    if percent < 0 || percent > 100 { return .Some("the percentage must be 0 to 100") }
+    if !by.is_empty() && by != "client" && by != "principal" && !is_attr(by) { return .Some("a share cannot be taken by '$by'") }
+    .None
+}
+priv fn is_attr(s: str) -> bool { s.starts_with("attr.") && s.len() > 5 && s.len() <= 69 }

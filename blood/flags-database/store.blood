@@ -70,10 +70,14 @@ pub fn sync(pool: sql.pg.Pool, flags: Vec<seroni.flags.Flag>) needs {
         value_type = EXCLUDED.value_type, allowed_values = EXCLUDED.allowed_values, code_default = EXCLUDED.code_default,
         description = EXCLUDED.description, lifecycle = EXCLUDED.lifecycle, governance = EXCLUDED.governance,
         expose_to_client = EXCLUDED.expose_to_client, review_after = EXCLUDED.review_after, in_code = TRUE, updated_at = EXCLUDED.updated_at
+    RETURNING 1
 ), gone AS (
     UPDATE fw_feature_flags SET in_code = FALSE, updated_at = now() WHERE in_code AND flag_key NOT IN (SELECT key FROM told)
+    RETURNING 1
 ), revised AS (
-    INSERT INTO fw_feature_flag_revisions AS r (singleton, revision, updated_at) VALUES (1, 1, now())
+    INSERT INTO fw_feature_flag_revisions AS r (singleton, revision, updated_at)
+    -- After the flags, in the order of every other writer, so that two of them cannot wait for each other.
+    SELECT 1, 1, now() WHERE (SELECT count(*) FROM written) + (SELECT count(*) FROM gone) >= 0
     ON CONFLICT (singleton) DO UPDATE SET revision = r.revision + 1, updated_at = EXCLUDED.updated_at
     RETURNING revision
 )

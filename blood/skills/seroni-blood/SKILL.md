@@ -142,6 +142,8 @@ Use one for work that waits for people, for other services or for days. For one 
 - The default is what holds when nothing can be read: make it the safe one.
 - A flag is no permission and no setting. Check the permission as well, and put a client's own data in a table.
 - Ask once at the start of a workflow or of work on a device, and keep the answer with the record.
+- Operators change it at `/api/admin/flags` (`WithAdmin`). Use `for_clients_to_manage()` only where a client may decide for itself, and give
+  `manage` to no role that clients manage.
 - Test both ways with `seroni.flags.Flags.Pinned([("key", .On(true))])`.
 
 ## Traces

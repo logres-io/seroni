@@ -164,6 +164,8 @@ pub fn Definitions.problems(d: Definitions, application: str, reach: Reach) -> V
     for x in d.roles {
         if x.name.contains(":") { c.say(x.name, "the name of a role must not include the application; the platform adds it") } else { c.code("role", x.name) }
         for p in x.permissions { c.four("a role's permission", p, false) }
+        // A client's own administrators would change the flags of every client.
+        if x.client_managed && x.permissions.contains("${c.app}:admin:flags:manage") { c.say(x.name, "a role that clients manage must not have ${c.app}:admin:flags:manage, which is for operators only") }
         c.unique("role", x.name)
     }
     for x in d.event_types { c.four("an event type", x.code, true); c.filled(x.code, "name", x.name); c.unique("event type", x.code) }

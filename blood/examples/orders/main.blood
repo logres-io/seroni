@@ -32,6 +32,7 @@ pub fn main() -> u8 {
         let all = seroni.auth.routes()
         for r in routes() { all.push(r.clone()) }
         for r in seroni.logres.workflows.admin_routes("orders") { all.push(r.clone()) }
+        for r in seroni.flags.database.admin_routes("orders") { all.push(r.clone()) }
         let args = std.os.args()
         if seroni.mcp.tools_command(args, offer(), all) is .Some(code) { return code }
         let to_sync = args.len() > 0 && args[0] == "sync"
@@ -164,7 +165,7 @@ priv fn start(args: [str]) -> u8 needs {
                     // Photos are forgotten with the process here. A real service keeps them in S3: seroni.objectstore.s3.Objects(bucket).
                     provide { seroni.objectstore.Objects.Memory(photo_links), Around, OrdersApi(pool, issuer.clone(), site, webhooks, chasing), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
-                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.kit.WithKit, seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.mcp.WithTools(tools, endpoint) } {
+                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.flags.database.WithAdmin("orders", pool), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.kit.WithKit, seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.mcp.WithTools(tools, endpoint) } {
                             provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.flags.FlagsCheck, seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)) } {
                             // The platform is not needed to serve: a sync that fails is only said.
                             if on_boot && seroni.logres.sync(issuer, told, "orders", reach, false, .Some(topics.clone())) != 0 {
@@ -226,6 +227,7 @@ priv fn grants() -> Map<str, Vec<str>> {
     // Reading orders is what lets their pages listen to the pushes.
     let support: Vec<str> = [READ]
     for a in seroni.logres.workflows.ADMIN_ACTIONS { support.push(seroni.logres.workflows.admin_permission("orders", a)) }
+    for a in seroni.flags.database.ADMIN_ACTIONS { support.push(seroni.flags.database.admin_permission("orders", a)) }
     table.insert("orders:support", support)
     table.insert("orders:viewer", [READ])
     table.insert("orders:agent", ["orders:admin:mcp:call", READ, PLACE])

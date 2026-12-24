@@ -16,7 +16,7 @@ writes, because the port is not released.
 | `auth-database` (`seroni.auth.database`) | sessions, and the used proofs of field workers, in PostgreSQL |
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
-| `flags` (`seroni.flags`), `flags-database` | feature flags: what the code declares, the rules by which an operator changes it, and the PostgreSQL tables every language shares |
+| `flags` (`seroni.flags`), `flags-database` | feature flags: what the code declares, the rules by which an operator changes it, the PostgreSQL tables every language shares, and the API to change them |
 | `redis` (`seroni.redis`) | rate limits and locks that replicas share, in Redis or Valkey |
 | `logres` (`seroni.logres`) | what the platform sends: signed deliveries of events and jobs, work done once for each job, scheduled jobs, the definitions that `sync` sends, the service's own account; topics and tickets for push |
 | `logres-settings` (`seroni.logres.settings`) | the `push.*` and `workflow.*` settings |
@@ -419,8 +419,12 @@ never changes what operators set, and `Flags.refresh()`; it forks `keep_fresh(ev
 answered from memory. While the database is down they stay as they were; before the first read they are what the code says. A test
 provides `Flags.Pinned([("orders.parcel-photos", .On(false))])`.
 
-This port has no routes to change a flag yet. The admin section of a Go, Java or TypeScript service on the same database does it, or
-SQL, which must raise `fw_feature_flag_revisions.revision` too, or nobody reads the change.
+`seroni.flags.database.WithAdmin(application, pool)` adds the routes under `/api/admin/flags` that show and change flags, with the
+permissions of `admin_permission(application, action)`. Whoever has `manage` and is an operator of the platform changes everything.
+Whoever has `manage-client` changes the flags declared with `for_clients_to_manage()`, for their own client and until an operator
+locks it. A role that clients manage must not have `manage`; `sync` refuses it. Each change is a line in the log. It
+holds at once in the copy that made it, and in the others when they read again. Whoever changes the tables by SQL must raise
+`fw_feature_flag_revisions.revision` too, or nobody reads it.
 
 ## Metrics
 
@@ -562,7 +566,7 @@ A test provides `seroni.trace.Spans.None`.
   other languages wait for it. With `platform` both work.
 - **Of tracing, these are not built:** the health check, the `OTEL_*` variables as a second source of settings, and the server's address and name on a statement's span. The
   collector must speak plain HTTP or TLS 1.3.
-- **Of feature flags, these are not built:** the admin section, the platform and Redis as their source, and waking up at a change:
+- **Of feature flags, these are not built:** pages to change them, the platform and Redis as their source, and waking up at a change:
   a change holds when the snapshot is read again, after 30 seconds unless you say otherwise.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.

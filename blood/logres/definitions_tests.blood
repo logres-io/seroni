@@ -116,3 +116,10 @@ test "a definition the platform would refuse is named before anything is sent" {
     assert d.problems("orders", seroni.logres.Reach {}).len() == 11
     assert d.ungranted() == ["billing:a:b:c", "orders:a:b:c"]
 }
+
+test "a role that clients manage cannot change the flags of everybody" {
+    for (managed, action, wrong) in [(true, "manage", true), (true, "manage-client", false), (false, "manage", false)] {
+        let d = seroni.logres.Definitions { roles: [seroni.logres.RoleDef { name: "boss", client_managed: managed, permissions: ["orders:admin:flags:$action"] }] }
+        assert d.problems("orders", seroni.logres.Reach {}).is_empty() == !wrong
+    }
+}

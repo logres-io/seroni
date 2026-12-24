@@ -388,7 +388,7 @@ try:
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 2: parcel-sent, mail-outcomes" in said), (0, [], True))
     code, said = sync()
     check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "resources"]))
-    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
+    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
     check("so agents can get tokens", "so no agent gets a token" in said, False)
     check("and the address that agents get tokens for", synced[8][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
@@ -416,12 +416,43 @@ try:
     hers_is = rows(f"SELECT client_id FROM orders WHERE id = '{hers}'")
     check("a flag is what the code says", photo(1, bearer=watched, order=hers).status, 201)
     check("the flags are declared, the framework's own too", rows("SELECT string_agg(flag_key || ' ' || governance, ', ' ORDER BY flag_key) FROM fw_feature_flags"), "orders.parcel-photos CLIENT_MANAGED, tracing-capture OPERATORS_ONLY")
-    rows(f"INSERT INTO fw_feature_flag_overrides (flag_key, client_id, value) VALUES ('orders.parcel-photos', '{hers_is}', 'false'), ('tracing-capture', '{hers_is}', 'true'); UPDATE fw_feature_flag_revisions SET revision = revision + 1")
-    for _ in range(100):
-        if photo(1, bearer=watched, order=hers).status != 201: break
-        time.sleep(0.1)
+    def flags(method="GET", path="", body=None, bearer=None):
+        r = raw(method, "/api/admin/flags" + path, None if body is None else json.dumps(body), Authorization=bearer, Content_Type="application/json")
+        return r.status, json.loads(r.text) if r.text else None
+    def may(*actions, **claims): return "Bearer " + token({"aud": ISSUER, "token_use": "api", "sub": "prn_flags", "scope": " ".join("orders:admin:flags:" + a for a in actions), "clients": ["clt_6:watched"], **claims})
+    chief, boss = may("view", "manage-client"), may("view", "manage-client", "manage", tier="ANCHOR", clients=["clt_9:busy"])
+    PHOTOS, CAPTURE = "/orders.parcel-photos", "/tracing-capture"
+    HERS = f"{PHOTOS}/clients/{hers_is}"
+    listed = [[f["key"] for f in flags(bearer=x)[1]["items"]] for x in (chief, boss)]
+    check("a client's administrator sees the flags that are theirs to change", listed, [["orders.parcel-photos"], ["orders.parcel-photos", "tracing-capture"]])
+    check("and no others by name", (flags(path=CAPTURE, bearer=chief)[0], flags(path="/none", bearer=boss)[1]["error"]), (404, "FLAG_NOT_FOUND"))
+    code, flag = flags("PUT", HERS, {"value": False, "setValue": True}, chief)
+    check("they switch one off for their client", (code, flag["clientOverrides"], flag["codeDefault"], flag["version"], "rules" in flag), (200, [{"clientId": hers_is, "locked": False, "value": False}], True, 1, False))
     r = photo(1, bearer=watched, order=hers)
-    check("a flag is switched off for one client", (r.status, json.loads(r.text)["error"], photo(1).status), (409, "PHOTOS_OFF", 201))
+    check("which holds at once, and for no other client", (r.status, json.loads(r.text)["error"], photo(1).status), (409, "PHOTOS_OFF", 201))
+    def said(answer): return answer[0], answer[1].get("error")
+    check("but not for another client, an operators' flag, a lock, or everybody", [said(flags(*x, chief)) for x in (("PUT", PHOTOS + "/clients/clt_8", {"value": False, "setValue": True}), ("PUT", f"{CAPTURE}/clients/{hers_is}", {"value": True, "setValue": True}), ("PUT", HERS, {"locked": False}), ("PATCH", PHOTOS, {"killed": True}))],
+          [(403, "CLIENT_FORBIDDEN"), (403, "FLAG_OPERATORS_ONLY"), (403, "FLAG_OPERATORS_ONLY"), (403, "FORBIDDEN")])
+    check("the operators' permission is not enough without being one", said(flags("PATCH", PHOTOS, {"killed": True}, may("manage"))), (403, "FLAG_OPERATORS_ONLY"))
+    check("a lock leaves the value, and holds", (flags("PUT", HERS, {"locked": True}, boss)[1]["clientOverrides"], said(flags("PUT", HERS, {"value": True, "setValue": True}, chief)), said(flags("DELETE", HERS, None, chief))),
+          ([{"clientId": hers_is, "locked": True, "value": False}], (403, "FLAG_LOCKED"), (403, "FLAG_LOCKED")))
+    rule = {"id": "some", "clauses": [{"attribute": "client", "op": "neq", "values": ["clt_1"]}], "rollout": {"percent": 100}, "value": False}
+    check("what a flag cannot be is refused", [said(flags("PATCH", PHOTOS, x, boss)) for x in ({"setDefault": True, "defaultOverride": "yes"}, {"setDefault": True}, {"defaultOverride": 7}, {"setRules": True, "rules": [{**rule, "rollout": {"percent": 101}}]}, {"setRules": True, "rules": [{**rule, "clauses": [{"attribute": "x", "op": "eq", "values": ["1"]}]}]})], [(400, "VALIDATION")] * 5)
+    check("a rule for everybody", (flags("PATCH", PHOTOS, {"setRules": True, "rules": [rule]}, boss)[1]["rules"], photo(1).status), ([rule], 409))
+    check("an operator asks why", flags("POST", PHOTOS + "/simulate", {"client": "clt_2"}, boss)[1], {"key": "orders.parcel-photos", "value": False, "reason": "GLOBAL_RULE", "ruleId": "some"})
+    check("the rule goes, and the kill switch and the default are kept apart", (flags("PATCH", PHOTOS, {"setRules": True, "killed": True, "setDefault": True, "defaultOverride": False}, boss)[1]["defaultOverride"], flags("POST", PHOTOS + "/simulate", {"client": "clt_2"}, boss)[1]["reason"]), (False, "KILLED"))
+    check("and all of it is undone", (lambda f: [f.get(k) for k in ("killed", "defaultOverride", "rules")])(flags("PATCH", PHOTOS, {"killed": False, "clearDefault": True}, boss)[1]), [False, None, None])
+    check("a flag of the code stays", said(flags("DELETE", PHOTOS, None, boss)), (400, "VALIDATION"))
+    rows("INSERT INTO fw_feature_flags (flag_key, value_type, code_default, in_code, salt) VALUES ('orders.old', 'BOOL', 'false', FALSE, 'x')")
+    check("one that it no longer has goes", (flags("DELETE", "/orders.old", None, boss), flags(path="/orders.old", bearer=boss)[0]), ((204, None), 404))
+    check("an operator watches a client", flags("PUT", f"{CAPTURE}/clients/{hers_is}", {"value": True, "setValue": True}, boss)[0], 200)
+    # What another service on the database changes is read within seconds.
+    rows(f"DELETE FROM fw_feature_flag_overrides WHERE flag_key = 'orders.parcel-photos'; UPDATE fw_feature_flag_revisions SET revision = revision + 1")
+    for _ in range(100):
+        if photo(1, bearer=watched, order=hers).status == 201: break
+        time.sleep(0.1)
+    check("a change by another service is read", photo(1, bearer=watched, order=hers).status, 201)
+    check("the log says who changed what", "flag orders.parcel-photos: setAdminFlagClientOverride for " + hers_is + " by prn_flags" in open(log.name).read(), True)
     captured = seen().headers["traceparent"].split("-")
     check("and its traces are kept", captured[3], "01")
     link = json.loads(photo(len(picture)).text)
