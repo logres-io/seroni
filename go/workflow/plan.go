@@ -427,7 +427,7 @@ type pendingResume struct {
 
 // deliverResume is the resume step: a module's statement, never the audit row's subject.
 func deliverResume(ctx context.Context, tx *database.Tx, client fw.ClientID, p pendingResume) error {
-	delivered, err := p.w.deliverSignalInTx(ctx, tx, p.cx, client, p.token, p.payload)
+	delivered, err := p.w.deliverSignalInTx(ctx, tx, p.cx, client, "", p.token, p.payload)
 	if err != nil {
 		return err
 	}
@@ -440,7 +440,10 @@ func deliverResume(ctx context.Context, tx *database.Tx, client fw.ClientID, p p
 
 // deliverSignalInTx appends a resume row for (client, token) and, when the owning run is currently
 // WAITING, bumps dispatch_seq and enqueues an immediate wake-up job in the same transaction.
-func (w *Workflows) deliverSignalInTx(ctx context.Context, tx *database.Tx, cx fw.Context, client fw.ClientID, token string, payload jsontext.Value) (bool, error) {
+//
+// A run id in ofRun delivers only to a wait of that run: a token of another run is then no wait at
+// all (false), as a caller that has checked one run must not reach a second. Empty means any run.
+func (w *Workflows) deliverSignalInTx(ctx context.Context, tx *database.Tx, cx fw.Context, client fw.ClientID, ofRun, token string, payload jsontext.Value) (bool, error) {
 	conn := tx.Conn()
 	var runID string
 	var waiting bool
@@ -450,6 +453,9 @@ func (w *Workflows) deliverSignalInTx(ctx context.Context, tx *database.Tx, cx f
 			return false, nil
 		}
 		return false, err
+	}
+	if ofRun != "" && runID != ofRun {
+		return false, nil // the token is another run's
 	}
 
 	var nextSeq int64

@@ -315,10 +315,12 @@ export async function deliverSignalInTx(
   client: string,
   token: string,
   payloadJson: string | undefined,
+  ofRun?: string,
 ): Promise<boolean> {
   const owner = (await rows(tx, SELECT_WAIT_OWNER, [client, token]))[0];
   if (owner === undefined) return false;
   const runId = str(owner["run_id"]);
+  if (ofRun !== undefined && runId !== ofRun) return false; // the token is another run's
   const waiting = owner["waiting"] === true || owner["waiting"] === "t" || owner["waiting"] === "true";
   const seq = num((await rows(tx, SELECT_NEXT_RESUME_SEQ, [runId, token]))[0]?.["seq"]);
   const now = core.clock.now();

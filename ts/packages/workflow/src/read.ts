@@ -609,7 +609,9 @@ export function operatorWake(core: EngineCore, ctx: Context, runId: string, allC
 
 /**
  * Delivers a manual signal to a waiting run of a kind that allows operator signals; audited
- * (`OperatorSignalWorkflow`, with the token and the reason).
+ * (`OperatorSignalWorkflow`, with the token and the reason). The token must be one of that run's own
+ * waits; any other token answers not found, so a kind without the option cannot be signalled through
+ * the id of a run that has it.
  */
 export function operatorSignal(
   core: EngineCore,
@@ -632,7 +634,7 @@ export function operatorSignal(
       if (def === undefined || !def.spec.allowManualSignal) {
         return err(businessRuleError(Codes.SIGNAL_NOT_ALLOWED, "Manual operator signalling is not enabled for this workflow kind."));
       }
-      const delivered = await deliverSignalInTx(core, t.tx, clientCtx(ctx, rec.client), rec.client, token, payloadJson);
+      const delivered = await deliverSignalInTx(core, t.tx, clientCtx(ctx, rec.client), rec.client, token, payloadJson, rec.id);
       if (!delivered) return err(notFoundError(Codes.WAIT_NOT_FOUND, "No active wait matches this token."));
       await audit(core, t.tx, ctx, rec, "OperatorSignalWorkflow", { token, reason });
       await t.commit();

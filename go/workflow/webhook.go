@@ -169,7 +169,7 @@ func (w *Workflows) deliverWebhookSignal(ctx context.Context, client fw.ClientID
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
 	cx := fw.ServiceContextFor(client, webhookPrincipal)
-	delivered, err := w.deliverSignalInTx(ctx, dbtx.New(tx), cx, client, token, val)
+	delivered, err := w.deliverSignalInTx(ctx, dbtx.New(tx), cx, client, "", token, val)
 	if err != nil || !delivered {
 		return delivered, err
 	}

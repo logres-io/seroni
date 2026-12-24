@@ -667,12 +667,30 @@ func TestOperatorRetryCancelAndSignal(t *testing.T) {
 				return workflow.Complete(struct{}{}, struct{}{}), nil
 			})
 		}, workflow.Terminal())
+	// A kind that operators may not signal.
+	closedKind := workflow.NewKind[struct{}, struct{}, struct{}]("closed-flow", workflow.InitialState("wait"))
+	closedSpec := workflow.Define(closedKind, func(struct{}) struct{} { return struct{}{} }).
+		WaitState("wait", func(m workflow.RunMeta, _ struct{}) workflow.WaitSpec[struct{}] {
+			w := workflow.NewWait[struct{}]()
+			return workflow.OnSignal(w, sigTok.For(m.ID()), func(*workflow.SignalContext[struct{}], map[string]string) (workflow.Transition[struct{}], error) {
+				return workflow.Complete(struct{}{}, struct{}{}), nil
+			})
+		}, workflow.Terminal())
 
 	rig := newRig(t, rigOptions{
-		register: func(wf *workflow.Workflows) error { return workflow.Register(wf, spec) },
+		register: func(wf *workflow.Workflows) error {
+			return errors.Join(workflow.Register(wf, spec), workflow.Register(wf, closedSpec))
+		},
 	})
 	cx := fw.ContextFor(fw.MustClientID("acme")).WithPrincipal(fw.MustPrincipalID("usr_op"))
 
+	closed, err := workflow.Start(rig.wf, cx, closedKind, struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runPlanStep(t, rig, cx, closed.ID(), closed.Step()); err != nil {
+		t.Fatal(err)
+	}
 	s1, err := workflow.Start(rig.wf, cx, kind, struct{}{})
 	if err != nil {
 		t.Fatal(err)
@@ -699,6 +717,15 @@ func TestOperatorRetryCancelAndSignal(t *testing.T) {
 	v, _, _ = rig.wf.View(ctx, cx, s1.ID())
 	if v.State != workflow.StateWaiting {
 		t.Fatalf("expected WAITING after OperatorRetry, got %s", v.State)
+	}
+
+	// Another run's token is not a wait of this run, so its own kind's rule cannot be passed by.
+	_, err = rig.wf.OperatorSignal(ctx, cx, s1.ID(), sigTok.For(closed.ID()).Raw(), jsontext.Value(`{}`), "", false)
+	if ue, ok := errors.AsType[*usecase.Error](err); !ok || ue.Code() != workflow.CodeWaitNotFound {
+		t.Fatalf("another run's token: %v, want %s", err, workflow.CodeWaitNotFound)
+	}
+	if v, _, _ := rig.wf.View(ctx, cx, closed.ID()); v.State != workflow.StateWaiting {
+		t.Fatalf("the other run is %s, want WAITING", v.State)
 	}
 
 	// OperatorSignal manually unblocks the wait!
@@ -772,5 +799,34 @@ func TestWorkflowProgressIsWrittenAsPushRowsOfTheOutbox(t *testing.T) {
 	}
 	if !strings.Contains(string(last.Push.Data), `"state":"COMPLETED"`) {
 		t.Errorf("the last push does not show the run completed: %s", last.Push.Data)
+	}
+}
+
+// Nobody sees a payload whose reading could not be recorded.
+func TestPayloadIsNotShownWithoutItsAuditRow(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	kind := workflow.NewKind[struct{}, struct{}, struct{}]("audited-flow", workflow.InitialState("work"))
+	spec := workflow.Define(kind, func(struct{}) struct{} { return struct{}{} }).
+		TxState("work", func(*workflow.TxContext[struct{}]) (workflow.Transition[struct{}], error) {
+			return workflow.Complete(struct{}{}, struct{}{}), nil
+		}, workflow.Terminal())
+	rig := newRig(t, rigOptions{register: func(wf *workflow.Workflows) error { return workflow.Register(wf, spec) }})
+	cx := fw.ContextFor(fw.MustClientID("acme")).WithPrincipal(fw.MustPrincipalID("usr_op"))
+	s, err := workflow.Start(rig.wf, cx, kind, struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runPlanStep(t, rig, cx, s.ID(), s.Step()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := rig.wf.Payload(ctx, cx, s.ID(), false); err != nil || !ok {
+		t.Fatalf("payload: %t, %v", ok, err)
+	}
+	if _, err := rig.db.Pool().Exec(ctx, `ALTER TABLE outbox_messages RENAME TO outbox_gone`); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok, err := rig.wf.Payload(ctx, cx, s.ID(), false); err == nil || ok || p.RunID != "" {
+		t.Fatalf("without an audit row: %+v, %t, %v; want an error and nothing shown", p, ok, err)
 	}
 }

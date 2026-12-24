@@ -122,24 +122,9 @@ func (w *Workflows) Payload(ctx context.Context, cx fw.Context, runID string, al
 	}
 	// Write an immutable audit row whenever payloads are revealed.
 	if !cx.IsZero() {
-		tx, terr := w.db.Pool().Begin(ctx)
-		if terr == nil {
-			pr := ""
-			if p, ok := cx.Principal(); ok {
-				pr = p.String()
-			}
-			_ = w.outbox.WriteAudit(ctx, dbtx.New(tx), usecase.AuditEntry{
-				EntityType:      AuditEntityType,
-				EntityID:        rec.id,
-				Operation:       "InspectWorkflowPayload",
-				PrincipalID:     pr,
-				PerformedAt:     w.clock.Now(),
-				Source:          w.applicationCode(),
-				CorrelationID:   cx.Correlation().String(),
-				ApplicationCode: w.applicationCode(),
-				Client:          rec.client,
-			})
-			_ = tx.Commit(ctx)
+		// No audit row, no payload: a failure here is the caller's error.
+		if err := w.auditPayloadRead(ctx, cx, rec); err != nil {
+			return PayloadView{}, false, fmt.Errorf("workflow: audit the reading of a payload: %w", err)
 		}
 	}
 	return PayloadView{
@@ -515,8 +500,35 @@ func (w *Workflows) OperatorWake(ctx context.Context, cx fw.Context, runID strin
 	return v, err
 }
 
+func (w *Workflows) auditPayloadRead(ctx context.Context, cx fw.Context, rec *runRecord) error {
+	tx, err := w.db.Pool().Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	actor := ""
+	if p, ok := cx.Principal(); ok {
+		actor = p.String()
+	}
+	if err := w.outbox.WriteAudit(ctx, dbtx.New(tx), usecase.AuditEntry{
+		EntityType:      AuditEntityType,
+		EntityID:        rec.id,
+		Operation:       "InspectWorkflowPayload",
+		PrincipalID:     actor,
+		PerformedAt:     w.clock.Now(),
+		Source:          w.applicationCode(),
+		CorrelationID:   cx.Correlation().String(),
+		ApplicationCode: w.applicationCode(),
+		Client:          rec.client,
+	}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // OperatorSignal delivers a manual signal payload to a waiting run whose workflow kind was declared
-// with [AllowOperatorSignal].
+// with [AllowOperatorSignal]. The token must be one of that run's own waits; any other token answers
+// not found, so a kind without the option cannot be signalled through the id of a run that has it.
 func (w *Workflows) OperatorSignal(ctx context.Context, cx fw.Context, runID, token string, payload jsontext.Value, reason string, allClients bool) (RunView, error) {
 	if cx.IsZero() {
 		return RunView{}, fw.ErrZeroContext
@@ -548,7 +560,7 @@ func (w *Workflows) OperatorSignal(ctx context.Context, cx fw.Context, runID, to
 			"Manual operator signalling is not enabled for this workflow kind.")
 	}
 	runCx := contextForRunClient(cx, rec.client)
-	delivered, err := w.deliverSignalInTx(ctx, dbtx.New(tx), runCx, rec.client, token, payload)
+	delivered, err := w.deliverSignalInTx(ctx, dbtx.New(tx), runCx, rec.client, rec.id, token, payload)
 	if err != nil {
 		return RunView{}, err
 	}

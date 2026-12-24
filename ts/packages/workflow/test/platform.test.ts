@@ -247,6 +247,14 @@ describe("reads and operator actions", () => {
     assert.equal(waits.value.length, 1);
     assert.equal(waits.value[0]?.token, "approval:o1");
     assert.equal(waits.value[0]?.assigneeRole, "manager");
+    // Another run's token is not a wait of this run.
+    const other = await start(r, C1, expenseKind, { id: "o2", amount: 5 });
+    await r.platform.run();
+    r.clock.advanceMs(HOUR);
+    await r.platform.run();
+    const crossed = await r.workflows.operatorSignal(C1, id, "approval:o2", { approved: false, by: "ops" }, "");
+    assert.ok(!crossed.ok && crossed.error.code === "WORKFLOW_WAIT_NOT_FOUND", JSON.stringify(crossed));
+    assert.equal((await view(r, C1, other)).state, "WAITING");
     const sig = await r.workflows.operatorSignal(C1, id, "approval:o1", { approved: false, by: "ops" }, "by hand");
     assert.ok(sig.ok, JSON.stringify(sig));
     await r.platform.run();
