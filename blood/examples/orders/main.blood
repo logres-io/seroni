@@ -16,6 +16,7 @@ priv fn settings() -> Vec<seroni.config.Declared> {
     ]
     for d in seroni.http.settings.cors() { all.push(d.clone()) }
     for d in seroni.http.settings.metrics() { all.push(d.clone()) }
+    for d in seroni.http.settings.health() { all.push(d.clone()) }
     for d in seroni.trace.export.settings() { all.push(d.clone()) }
     for d in seroni.logres.settings.logres() { all.push(d.clone()) }
     for d in seroni.logres.settings.push() { all.push(d.clone()) }
@@ -159,6 +160,7 @@ priv fn start(args: [str]) -> u8 needs {
                     provide { seroni.objectstore.Objects.Memory(photo_links), OrdersApi(pool, issuer.clone(), site, webhooks, chasing), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
                         provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.mcp.WithTools(tools, endpoint) } {
+                            provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)) } {
                             // The platform is not needed to serve: a sync that fails is only said.
                             if on_boot && seroni.logres.sync(issuer, told, "orders", reach, false, .Some(topics.clone())) != 0 {
                                 seroni.http.RequestLog.line("warning the definitions were not all sent at start-up; the service continues")
@@ -172,13 +174,14 @@ priv fn start(args: [str]) -> u8 needs {
                             scope {
                                 let sending = fork { seroni.trace.export.keep_sending(tracing.target, stop) }
                                 let cleaner = fork { seroni.objectstore.keep_cleaning(cleaning, stop) }
-                                ended = try seroni.logres.workflows.serve(seroni.http.Listen { port, workers, public }, times, chasing, pool, repairs)
+                                ended = try seroni.logres.workflows.serve(seroni.http.Listen { port, workers, public, health: seroni.http.settings.health_of(values) }, times, chasing, pool, repairs)
                                 stop.notify_all()
                                 std.tasks.Task.join_ok(move sending)
                                 std.tasks.Task.join_ok(move cleaner)
                             }
                             std.sync.WaitFlag.close(move stop)
                             if ended is .Err(e) { fail not_started(std.text.join(e.problems, "\n  ")) }
+                            }
                         }
                     }
                 }

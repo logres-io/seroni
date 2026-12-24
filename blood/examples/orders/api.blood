@@ -36,7 +36,6 @@ pub fn routes() -> Vec<seroni.http.Route> {
     let order = orders.group("/{id}").error(404, "ORDER_NOT_FOUND", "there is no such order")
     [
         seroni.http.get("welcome", "/", .Public),
-        seroni.http.get("health", "/health", .Public),
         orders.get("listOrders", "").describe("List orders")
             .query(seroni.http.int32("limit").or("100")).answers(200, seroni.http.model<OrderList>()),
         seroni.http.get("orderPage", "/orders/{id}/page", .Permission(READ)),
@@ -69,10 +68,6 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, w
         if call.route == "welcome" { return welcome() }
         let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
         defer seroni.data.give(pool, move lease)
-        if call.route == "health" {
-            let _ = lease.conn.simple_query("SELECT 1") catch { e => fail seroni.internal("DATABASE", "$e") }
-            return http.Response.text(200, "{\"ok\":true}").with_content_type("application/json")
-        }
         let cx = call.caller()?
         let retry = seroni.data.ConflictPolicy.retry(3, 20)
         match call.route {

@@ -24,3 +24,19 @@ pub fn cors_of(values: seroni.config.Values) -> seroni.http.Cors fails { seroni.
         max_age_s: values.duration("http.cors.max-age")? / 1000000000,
     }
 }
+
+pub fn health() -> Vec<seroni.config.Declared> {
+    [
+        app(seroni.config.duration("app.health.timeout", "A health check that takes longer is reported as TIMED_OUT.").or(.Duration(2000000000))),
+        app(seroni.config.list("app.health.critical", "Names of health checks that decide whether the service is ready, whatever they say of themselves.").or(.List([]))),
+        app(seroni.config.list("app.health.informational", "Names of health checks that are only reported.").or(.List([]))),
+    ]
+}
+priv fn app(move s: seroni.config.Setting) -> seroni.config.Declared { seroni.config.Declared { module: "app", setting: s } }
+
+/// Reads those settings, for `Listen.health`. The server finds what is wrong with them.
+pub fn health_of(values: seroni.config.Values) -> seroni.http.HealthRules {
+    seroni.http.HealthRules {
+        timeout_ms: (values.duration("app.health.timeout") ?? 2000000000) / 1000000, critical: values.list("app.health.critical") ?? [], informational: values.list("app.health.informational") ?? [],
+    }
+}

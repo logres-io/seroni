@@ -8,8 +8,12 @@ pub fn logres() -> Vec<seroni.config.Declared> {
         renamed(seroni.config.secret("logres.receivers.signing-secret", "What the platform signs its deliveries with.").must()),
         renamed(seroni.config.text("logres.subscription-target-base-url", "Where the platform reaches this service.").must()),
         renamed(seroni.config.flag("logres.sync.on-boot", "Send the definitions at every start. Normally the deploy runs `sync` instead.").or(.Flag(false))),
+        renamed(seroni.config.duration("logres.outbox.stale-after", "The health check of the outbox warns when a row waits longer than this for the platform.").or(.Duration(300000000000))),
     ]
 }
+
+/// For `seroni.logres.OutboxCheck`.
+pub fn stale_ms_of(values: seroni.config.Values) -> i64 { std.num.max((values.duration("logres.outbox.stale-after") ?? 300000000000) / 1000000, 1) }
 
 /// For another `logres.*` setting that a service reads: adds the older name.
 pub fn renamed(move s: seroni.config.Setting) -> seroni.config.Declared {

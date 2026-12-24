@@ -110,6 +110,8 @@ Use one for work that waits for people, for other services or for days. For one 
   the type of an upload, and refuse types that you do not want. Do not log a link or keep it.
 - A value that may be large (an export, a client's file): `Writing` and `Reading`, not `put` and `get`; `finish` it, or
   `give_up`. A client's large file: `start_upload`, `part_url`, `complete`, and `keep_cleaning` beside the server.
+- Do not write a health route: the server has `/health/live` and `/health/ready`. Something that the service cannot work without
+  gets a check, a layer over `seroni.Health` as `data/health.blood`; what it can do without is `informational`.
 - `fork` nothing before the server runs, unless a `std.sys.Signals` watcher for `.Term` and `.Int` is open first. Otherwise Linux
   kills the service on SIGTERM, although it stops well on macOS.
 - A client's password or key goes into `seroni.secrets`, never into a table or a setting: store the reference, and call

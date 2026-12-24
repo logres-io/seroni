@@ -1,0 +1,14 @@
+/// Whether the Redis answers.
+namespace seroni.redis
+
+priv const CHECK: str = "redis:main"
+
+/// Adds the check `redis:main`.
+pub layer RedisCheck(server: Server): seroni.Health
+    needs { seroni.Health, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    fn checks() -> Vec<seroni.Check> { let all = seroni.other_checks(); all.push(seroni.Check { name: CHECK.clone() }); all }
+    fn look(name: str) fails { seroni.Unwell } {
+        if name != CHECK { return seroni.other_look(name)? }
+        server.ping() catch { _ => fail seroni.Unwell { why: "the Redis does not answer" } }
+    }
+}

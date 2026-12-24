@@ -165,11 +165,12 @@ env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTA
        "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics",
        "TRACING_EXPORTER": "otlp", "TRACING_OTLP_ENDPOINT": ISSUER, "TRACING_OTLP_HEADERS": "X-Collector-Key=never-kept-key", "TRACING_SAMPLE_RATIO": "0"}
 log = open(os.path.join(work.name, "log"), "w+")
+twist["own"] = "USER"  # The platform names no service account yet.
 service = subprocess.Popen([BINARY], env=env, cwd=work.name, stdout=log, stderr=log)
 try:
     for _ in range(100):
         try:
-            if Browser().ask("GET", "/health")[0] == 200: break
+            if Browser().ask("GET", "/health/ready")[0] == 200: break
         except OSError: time.sleep(0.1)
         if service.poll() is not None: sys.exit("the service stopped: " + open(log.name).read())
     same = {"Sec_Fetch_Site": "same-origin"}
@@ -258,7 +259,7 @@ try:
         return raw("POST", path, body, X_Dispatch_Job_Id=job, X_Event_Type=kind, X_Logres_Client="clt_8:quiet", X_Logres_Signature=mark, X_Logres_Timestamp=at, **more)
     def order_of(id): return json.loads(raw("GET", "/orders/" + id, Authorization=other).text)
     check("a forged delivery is refused", (deliver("dj_1", placed, secret="guess").status, order_of(placed)["status"]), (401, "PLACED"))
-    twist["own"] = "USER"
+    check("the service is ready without the platform", (raw("GET", "/health/ready").status, json.loads(raw("GET", "/health/ready").text)["checks"]["flowcatalyst"]["status"]), (200, "DOWN"))
     check("nothing runs without a service account", (deliver("dj_1", placed).status, order_of(placed)["status"]), (503, "PLACED"))
     twist["own"] = "SERVICE"
     with ThreadPoolExecutor(4) as pool:
@@ -305,7 +306,7 @@ try:
         "no proof": field("GET", "/orders", proof=""),
         "another device's proof": field("GET", "/orders", device=thief),
         "a proof for another method": field("GET", "/orders", proof=phone.proof("POST", "/orders", finn)),
-        "a proof for another path": field("GET", "/orders", proof=phone.proof("GET", "/health", finn)),
+        "a proof for another path": field("GET", "/orders", proof=phone.proof("GET", "/health/ready", finn)),
         "a proof for another token": field("GET", "/orders", proof=phone.proof("GET", "/orders", finn + "x")),
         "a proof two days old": field("GET", "/orders", proof=phone.proof("GET", "/orders", finn, iat=int(time.time()) - 172800)),
         "an API token as a field token": field("GET", "/orders", access=token({"aud": "orders", "token_use": "api"})),
@@ -468,7 +469,7 @@ try:
     check("the route's own checks answer the model", (bad["isError"], json.loads(text)["error"], sorted(json.loads(text)["details"])), (True, "VALIDATION", ["customer", "quantity"]))
     check("what has no place in the request", json.loads(use("get_order", {"id": {}, "x": 1})[1])["details"], {"id": "INVALID: must be a string, a number or a boolean", "x": "UNKNOWN: the tool takes no such argument"})
     check("what is missing", (json.loads(use("get_order", {})[1])["details"], json.loads(use("cancel_order", {"id": order})[1])["details"]), ({"id": "REQUIRED: is required"}, {"body": "REQUIRED: is required"}))
-    check("an id that is a path stays one", json.loads(use("get_order", {"id": "../health"})[1])["error"], "ORDER_NOT_FOUND")
+    check("an id that is a path stays one", json.loads(use("get_order", {"id": "../health/ready"})[1])["error"], "ORDER_NOT_FOUND")
     check("an unknown tool", mcp("tools/call", {"name": "x"}).json["error"], {"code": -32602, "message": "Unknown tool: x"})
     check("an unknown method", (lambda r: (r.status, r.json["error"]["code"]))(mcp("resources/list")), (200, -32601))
     for what, body, want in [("not JSON", "{", -32700), ("a batch", "[]", -32600), ("no version", '{"id":1,"method":"ping"}', -32600), ("an id that is a list", '{"jsonrpc":"2.0","id":[],"method":"ping"}', -32600), ("more after it", '{"jsonrpc":"2.0","id":1,"method":"ping"} x', -32700)]:
@@ -606,8 +607,27 @@ try:
     check("a trace is kept for who may ask, and for a signed delivery that is kept", (asked[3], signed[1]), ("01", "a" * 32))
     late = deliver("dj_t2", traced, traceparent=kept["traceparent"], tracestate=f"fw=t{int(time.time()) - 3700}")
     check("a delivery hours later is not", late.headers["traceparent"].split("-")[1] == trace, False)
-    fresh = [raw("GET", p).headers["traceparent"] for p in ("/health", "/nowhere")]
+    fresh = [raw("GET", p).headers["traceparent"] for p in ("/health/ready", "/nowhere")]
     check("every answer names a trace, errors too", (len(set(fresh)), [len(f) for f in fresh]), (2, [55, 55]))
+    def ready():
+        r = raw("GET", "/health/ready")
+        return r.status, json.loads(r.text)
+    def until(want):
+        for _ in range(80):
+            if ready() == want: return want
+            time.sleep(0.1)
+        return ready()
+    up, info = {"status": "UP"}, {"informational": True}
+    checks = {"database:main": up, "flowcatalyst": {**up, **info}, "outbox": {**up, **info}}
+    check("the service lives", (raw("GET", "/health/live").status, raw("GET", "/health/live").text), (200, '{"status":"UP"}'))
+    check("it is ready, and says of what", until((200, {"status": "UP", "checks": checks})), (200, {"status": "UP", "checks": checks}))
+    rows("UPDATE outbox_messages SET created_at = created_at - interval '1 hour' WHERE status = 0")
+    for _ in range(80):
+        if ready()[1]["status"] != "UP": break
+        time.sleep(0.1)
+    code, body = ready()
+    check("an outbox that nobody empties is said, and the service stays ready", (code, body["status"], body["checks"]["outbox"]["status"], body["checks"]["outbox"]["reason"][:42]), (200, "DEGRADED", "DOWN", "the oldest undelivered outbox row has waite"[:42]))
+    rows("UPDATE outbox_messages SET created_at = created_at + interval '1 hour' WHERE status = 0")
     def metrics():
         text = raw("GET", "/metrics", Authorization="Bearer never-kept-metrics").text
         return {line.rsplit(" ", 1)[0]: float(line.rsplit(" ", 1)[1]) for line in text.splitlines() if not line.startswith("#")}

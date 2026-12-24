@@ -11,7 +11,7 @@ writes, because the port is not released.
 | `config` (`seroni.config`) | declared settings, `.env` files, every problem at once |
 | `data` (`seroni.data`) | use cases, the runner, the outbox, migrations; PostgreSQL |
 | `http` (`seroni.http`) | routes with their access rule, checked parameters and bodies, the error envelope, OpenAPI, rate limits, CORS, idempotency keys, the server |
-| `http-settings` (`seroni.http.settings`) | the `http.cors.*`, `http.metrics.*` and `app.metrics.*` settings |
+| `http-settings` (`seroni.http.settings`) | the `http.cors.*`, `http.metrics.*`, `app.metrics.*` and `app.health.*` settings |
 | `auth` (`seroni.auth`) | the platform's tokens (RS256), browser sign-in, sessions, the rules against other sites, field workers |
 | `auth-database` (`seroni.auth.database`) | sessions, and the used proofs of field workers, in PostgreSQL |
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
@@ -338,6 +338,26 @@ delivered, bounced, complained, or dropped and why. It holds the address in clea
 
 `seroni.data.send_mail` sends one without a use case, such as from a delivery's handler, and its caller hears of a failure.
 
+## Health
+
+Every service answers `/health/live`, and `/health/ready` with its checks: `UP`, `DEGRADED` when only informational checks are
+not up, and `503` with `DOWN` when a critical one is not, or when the service stops. Use `ready` for a load balancer, `live` for
+what restarts the process. Provide the checks from the inside out:
+
+```blood
+provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.redis.RedisCheck(server),
+          seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)) } { .. }
+```
+
+The platform's two are informational: an outage of it does not take the service out of rotation. `app.health.critical` and
+`app.health.informational` change that by name, and `seroni.http.settings.health_of(values)` reads them for `Listen.health`. A
+check of your own is a layer that adds its name to `seroni.other_checks()` and gives other names to `seroni.other_look`. Anybody
+can read its reason.
+
+The checks run beside the server, every 5 seconds, and `ready` gives the latest results. So it answers at once when something
+hangs, and a change shows up to 5 seconds later than in the other languages. A check that never returns keeps the process from
+stopping by itself.
+
 ## Metrics
 
 A service names its metrics when it starts and records by name:
@@ -479,7 +499,7 @@ A test provides `seroni.trace.Spans.None`.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
 - **Of pages, these are not built:** the kit's components and its style sheet, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
-- **Of object stores, these are not built:** several named stores, and the health check of the clean-up. The routes behind the
+- **Of object stores, these are not built:** several named stores, and a health check of the clean-up. The routes behind the
   links of a store in memory or in a folder hold the whole body, so a value or a part has 64 MiB at most there unless the store
   says otherwise; links to S3 do not have this limit. Reading a value that is replaced meanwhile fails, where the other
   languages go on with the old one. It was tested with RustFS and LocalStack, not with Amazon S3.

@@ -63,6 +63,11 @@ test "a server that forgot its scripts, or closed the connections, is asked agai
         let server = seroni.redis.Server.open("${url().strip_suffix("/0") ?? url()}/5")?
         defer seroni.redis.Server.close(move server)
         server.ping()?
+        provide { seroni.Health.Unchecked } { provide { seroni.redis.RedisCheck(server) } {
+            assert seroni.Health.checks() == [seroni.Check { name: "redis:main" }]
+            seroni.Health.look("redis:main")?
+            assert (try seroni.Health.look("other")) is .Err(_)
+        } }
         let admin = redis.Client.connect_url(url())?
         defer admin.close()
         let _ = admin.cmd_strs(["SCRIPT", "FLUSH"])?

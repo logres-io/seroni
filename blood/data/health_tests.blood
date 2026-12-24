@@ -1,0 +1,32 @@
+/// The check of the database, with a server (`SERONI_TEST_DATABASE_URL`) and without.
+namespace seroni.data
+
+priv fn said(url: str, max: u64, taken: bool) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { pg.Error, sql.Error } {
+    let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url)?)
+    config.max_size = max
+    config.min_idle = 0
+    config.acquire_timeout_ms = 200
+    let pool = sql.pg.Pool.open(config)?
+    defer sql.pg.Pool.close(move pool)
+    provide { seroni.metrics.Metrics.None, seroni.Health.Unchecked } { provide { DatabaseCheck(pool) } {
+        assert seroni.Health.checks() == [seroni.Check { name: "database:main" }]
+        assert (try seroni.Health.look("other")) is .Err(_)
+        let answer = ""
+        if taken {
+            let lease = pool.acquire()?
+            defer sql.pg.Pool.release(pool, move lease)
+            answer = shown(try seroni.Health.look("database:main"))
+        } else { answer = shown(try seroni.Health.look("database:main")) }
+        answer
+    } }
+}
+priv fn shown(r: Result<(), seroni.Unwell>) -> str { match r { .Ok(_) => "up", .Err(e) => e.why.clone() } }
+
+test "the database answers, is used up, or is not there" {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+        assert said(url, 1, false)? == "up"
+        assert said(url, 1, true)? == "no connection to the database"
+        assert said("postgres://spike:secret@127.0.0.1:1/spike?sslmode=disable", 1, false)? == "no connection to the database"
+    }
+}

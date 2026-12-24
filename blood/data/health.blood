@@ -1,0 +1,16 @@
+/// Whether the database answers.
+namespace seroni.data
+
+priv const DATABASE: str = "database:main"
+
+/// Adds the check `database:main`. It takes a connection of the pool, so a pool that is used up counts too.
+pub layer DatabaseCheck(pool: sql.pg.Pool): seroni.Health
+    needs { seroni.Health, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    fn checks() -> Vec<seroni.Check> { let all = seroni.other_checks(); all.push(seroni.Check { name: DATABASE.clone() }); all }
+    fn look(name: str) fails { seroni.Unwell } {
+        if name != DATABASE { return seroni.other_look(name)? }
+        let lease = take(pool) catch { _ => fail seroni.Unwell { why: "no connection to the database" } }
+        defer give(pool, move lease)
+        let _ = lease.conn.simple_query("SELECT 1") catch { _ => fail seroni.Unwell { why: "the database does not answer" } }
+    }
+}

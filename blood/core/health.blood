@@ -1,0 +1,30 @@
+/// Checks of what a service needs to do its work (core contract section 1).
+namespace seroni
+
+@derive(Eq, Show)
+pub struct Check {
+    pub name: str,
+    /// Such a check is reported, and never takes the service out of rotation.
+    pub informational: bool = false,
+}
+
+/// What is wrong. Anybody may read it: say no address, name or statement.
+@derive(Eq, Show)
+pub struct Unwell { pub why: str }
+
+/// A layer adds a check in front of those that are provided already, as `seroni.data.DatabaseCheck` does.
+pub shareable service Health {
+    fn checks() -> Vec<Check>
+    /// Returns when all is well with the check of that name. Tasks call it at the same time.
+    fn look(name: str) fails { Unwell }
+}
+
+/// No checks: a service is ready while it runs.
+pub layer Health.Unchecked: Health {
+    fn checks() -> Vec<Check> { [] }
+    fn look(name: str) fails { Unwell } { fail Unwell { why: "there is no check '$name'" } }
+}
+
+/// For a layer that adds a check: the checks that were provided before it.
+pub fn other_checks() -> Vec<Check> needs { Health } { Health.checks() }
+pub fn other_look(name: str) needs { Health } fails { Unwell } { Health.look(name)? }

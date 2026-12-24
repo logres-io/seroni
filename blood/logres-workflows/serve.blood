@@ -11,7 +11,7 @@ pub struct Repairs {
 /// `seroni.logres.serve_with_jobs`, and the repair beside it. One instance repairs at a time.
 pub fn serve(at: seroni.http.Listen, times: seroni.logres.JobTimes, w: seroni.workflow.Workflows, pool: sql.pg.Pool, repairs: Repairs)
     needs {
-        seroni.workflow.States, seroni.workflow.Journal, seroni.logres.JobHandlers, seroni.logres.JobQueue, seroni.logres.JobReports, seroni.locks.Locks, seroni.http.Api,
+        seroni.workflow.States, seroni.workflow.Journal, seroni.logres.JobHandlers, seroni.logres.JobQueue, seroni.logres.JobReports, seroni.locks.Locks, seroni.Health, seroni.http.Api,
         seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.http.KeptAnswers, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.RequestLog, seroni.Ids,
         std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Signals, std.tasks.Tasks
     }

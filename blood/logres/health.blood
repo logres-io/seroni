@@ -1,0 +1,39 @@
+/// Whether the platform can be reached, and whether it fetches what the service tells it. Both are informational: no request
+/// needs the platform, so an outage of it must not take the service out of rotation.
+namespace seroni.logres
+
+priv const PLATFORM: str = "flowcatalyst"
+priv const OUTBOX: str = "outbox"
+
+/// Adds the check `flowcatalyst`: the service's own account gets a token, or still has one.
+pub layer PlatformCheck: seroni.Health needs { seroni.Health, ServiceAccount } {
+    fn checks() -> Vec<seroni.Check> { let all = seroni.other_checks(); all.push(seroni.Check { name: PLATFORM.clone(), informational: true }); all }
+    fn look(name: str) fails { seroni.Unwell } {
+        if name != PLATFORM { return seroni.other_look(name)? }
+        let _ = ServiceAccount.token() catch { _ => fail seroni.Unwell { why: "the platform gives no token" } }
+    }
+}
+
+// Two questions, so that each uses its partial index. LEAST ignores what is null. What failed for good is not waited for.
+priv const OLDEST: str = "SELECT EXTRACT(EPOCH FROM LEAST((SELECT min(created_at) FROM outbox_messages WHERE status = 0), (SELECT min(created_at) FROM outbox_messages WHERE status = 9)))::bigint::text"
+
+/// Adds the check `outbox`: nothing waits for the platform's outbox processor for longer than `stale_ms`. The table must be
+/// there: provide it after the migrations.
+pub layer OutboxCheck(pool: sql.pg.Pool, stale_ms: i64): seroni.Health
+    needs { seroni.Health, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    fn checks() -> Vec<seroni.Check> { let all = seroni.other_checks(); all.push(seroni.Check { name: OUTBOX.clone(), informational: true }); all }
+    fn look(name: str) fails { seroni.Unwell } {
+        if name != OUTBOX { return seroni.other_look(name)? }
+        waiting(pool, stale_ms)?
+    }
+}
+
+priv fn waiting(pool: sql.pg.Pool, stale_ms: i64) needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Unwell } {
+    let rows = seroni.data.ask(pool, seroni.data.Statement { sql: OLDEST.clone() }) catch { _ => fail seroni.Unwell { why: "the outbox could not be read" } }
+    if rows.is_empty() { return }
+    // Nothing waits when it is null.
+    let text: Option<str> = rows[0].opt_text(0) catch { _ => .None }
+    let at: i64 = std.num.parse_i64(text ?? "") catch { _ => return }
+    let age = std.sys.Clock.wall().ns / 1000000000 - at
+    if age > stale_ms / 1000 { fail seroni.Unwell { why: "the oldest undelivered outbox row has waited ${age}s (stale after ${stale_ms / 1000}s); does the platform's outbox processor run against this database?" } }
+}

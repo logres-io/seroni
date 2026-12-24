@@ -9,18 +9,30 @@ pub struct Listen {
     pub workers: u64 = 4,
     /// How long requests that are being answered may take once the process is told to stop.
     pub drain_ms: u64 = 10000,
+    pub health: HealthRules = HealthRules {},
 }
 
 priv const SIGNAL_CHECK: u64 = 100000000
 
 /// Serves the provided `Api` until SIGTERM or SIGINT, then lets the open requests finish. It does not start
-/// when a route says something wrong about itself.
+/// when a route says something wrong about itself. It adds `/health/live` and `/health/ready`, and runs the provided checks.
 pub fn serve(at: Listen)
-    needs { Api, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks }
+    needs { Api, seroni.Health, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, http.RouteConflict, NoDocument } {
     let problems = operation_problems(Api.routes())
     for r in Api.routes() { if r.once && KeptAnswers.times() is .None { problems.push("${r.pattern}: it takes an Idempotency-Key, and there is no store for them") } }
+    for p in at.health.problems() { problems.push(p.clone()) }
     if !problems.is_empty() { fail NoDocument { problems } }
+    let known: Vec<str> = [c.name.clone() for c in seroni.Health.checks()]
+    for lists in [at.health.critical.clone(), at.health.informational.clone()] {
+        for n in lists { if !known.contains(n) { RequestLog.line("warning app.health: there is no check '$n'") } }
+    }
+    provide { Remembered(unknown(at.health)) } { provide { WithHealth(at.health) } { run_until_told(at, known.len())? } }
+}
+
+priv fn run_until_told(at: Listen, checks: u64)
+    needs { Api, Board, seroni.Health, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks }
+    fails { std.sys.IoError, http.RouteConflict } {
     // A route conflict is found here, before the port is taken.
     provide { Front(Api.routes()) } { let _ = http.compile_app()? }
     let listener = http.listen_on(if at.public { http.ANY_ADDR } else { http.LOOPBACK }, at.port)?
@@ -28,9 +40,13 @@ pub fn serve(at: Listen)
     let signals = std.sys.Signals.open([.Term, .Int])?
     defer { std.sys.Signals.close(move signals) ?? () }
     let stop: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+    let quiet = std.sync.WaitFlag.new()
     RequestLog.line("listening port=${std.sys.Net.local_port(listener)?} workers=${at.workers}")
 
     let ended: Vec<Option<str>> = scope {
+        let looking = fork {
+            if checks > 0 { let _ = std.tasks.run_workers<bool>(checks, |k: u64| -> bool { keep_looking(k, at.health, quiet); true }) }
+        }
         let reactors = fork {
             std.tasks.run_workers<Option<str>>(at.workers, |_k: u64| -> Option<str> {
                 let why = one_reactor(listener, at, stop)
@@ -40,8 +56,12 @@ pub fn serve(at: Listen)
             })
         }
         watch(signals, stop)
+        Board.stop()
+        quiet.notify_all()
+        std.tasks.Task.join_ok(move looking)
         std.tasks.Task.join_ok(move reactors)
     }
+    std.sync.WaitFlag.close(move quiet)
     for e in ended { if e is .Some(why) { RequestLog.line("error a reactor failed: $why") } }
     RequestLog.line("stopped")
 }

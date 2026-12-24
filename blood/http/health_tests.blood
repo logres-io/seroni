@@ -1,0 +1,91 @@
+/// `/health/live` and `/health/ready`.
+namespace seroni.http
+
+layer NoRoutes: Api {
+    fn routes() -> Vec<Route> { [] }
+    fn handle(_call: Call) -> http.Response fails { seroni.Error, Refused } { http.Response.empty(500) }
+}
+/// Which checks fail.
+shareable service Failing {
+    fn set(names: str)
+    fn has(name: str) -> bool
+}
+layer Failing.Memory: Failing {
+    let names: std.sync.Shared<std.sync.Mutex<str>> = std.sync.Shared.new_mutex<str>("")
+    fn set(n: str) { std.sync.Shared.with_mutex(names, { mut d => { d = n.clone() } }) }
+    fn has(name: str) -> bool { std.sync.Shared.with_mutex(names, { mut d => d.contains(name) }) }
+}
+/// Checks `a` (critical) and `b` (informational).
+layer Two(slow_ms: i64): seroni.Health needs { seroni.Health, Failing, std.sys.Clock } {
+    fn checks() -> Vec<seroni.Check> { let all = seroni.other_checks(); all.push(seroni.Check { name: "a" }); all.push(seroni.Check { name: "b", informational: true }); all }
+    fn look(name: str) fails { seroni.Unwell } {
+        if name != "a" && name != "b" { return seroni.other_look(name)? }
+        if slow_ms > 0 { std.sys.Clock.sleep(std.time.millis(slow_ms)) }
+        if Failing.has(name) { fail seroni.Unwell { why: "no \"$name\"" } }
+    }
+}
+
+priv fn ask(rules: HealthRules, path: str) -> str needs { Board, std.sys.Clock, std.sys.Random } {
+    provide { NoRoutes, Callers.Nobody, CrossOrigin.Off, Limiters.Memory(10), seroni.metrics.Metrics.None, seroni.trace.Spans.None, KeptAnswers.Nowhere, RequestLog.Quiet, seroni.Ids.Live } {
+        provide { WithHealth(rules) } {
+            let a = read_answer(send("GET $path HTTP/1.1\r\nHost: a\r\n\r\n") ?? "HTTP/1.1 998 x\r\n\r\n")
+            "${a.status} ${a.body}"
+        }
+    }
+}
+
+test "live, ready, degraded, down and stopping" {
+    provide { std.sys.Host, RequestLog.Quiet, seroni.Health.Unchecked, Failing.Memory } {
+        provide { Remembered(unknown(HealthRules {})) } { assert ask(HealthRules {}, "/health/ready") == "200 {\"status\":\"UP\",\"checks\":{}}" }
+        provide { Two(0) } {
+            let rules = HealthRules {}
+            provide { Remembered(unknown(rules)) } {
+                // Nothing is known yet.
+                assert ask(rules, "/health/ready") == "503 {\"status\":\"DOWN\",\"checks\":{\"a\":{\"status\":\"TIMED_OUT\"},\"b\":{\"status\":\"TIMED_OUT\",\"informational\":true}}}"
+                assert ask(rules, "/health/live") == "200 {\"status\":\"UP\"}"
+                for (which, want) in [
+                    ("", "200 {\"status\":\"UP\",\"checks\":{\"a\":{\"status\":\"UP\"},\"b\":{\"status\":\"UP\",\"informational\":true}}}"),
+                    ("b", "200 {\"status\":\"DEGRADED\",\"checks\":{\"a\":{\"status\":\"UP\"},\"b\":{\"status\":\"DOWN\",\"reason\":\"no \\\"b\\\"\",\"informational\":true}}}"),
+                    ("a", "503 {\"status\":\"DOWN\",\"checks\":{\"a\":{\"status\":\"DOWN\",\"reason\":\"no \\\"a\\\"\"},\"b\":{\"status\":\"UP\",\"informational\":true}}}"),
+                ] {
+                    Failing.set(which)
+                    for k in 0u64..2 { look_once(k, rules) }
+                    assert ask(rules, "/health/ready") == want
+                }
+                Board.stop()
+                assert ask(rules, "/health/ready") == "503 {\"status\":\"DOWN\",\"reason\":\"shutting down\"}"
+            }
+            // The settings win over what a check says of itself.
+            let turned = HealthRules { critical: ["b"], informational: ["a"] }
+            provide { Remembered(unknown(turned)) } {
+                for (which, want) in [("a", "200 {\"status\":\"DEGRADED\""), ("b", "503 {\"status\":\"DOWN\"")] {
+                    Failing.set(which)
+                    for k in 0u64..2 { look_once(k, turned) }
+                    assert ask(turned, "/health/ready").starts_with(want)
+                }
+            }
+        }
+        assert HealthRules { timeout_ms: 0, every_ms: 1, critical: ["a"], informational: ["a"] }.problems().len() == 3
+    }
+}
+
+test "a check that hangs does not hold up the answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks, RequestLog.Quiet, seroni.Health.Unchecked, Failing.Memory } { provide { Two(400) } {
+        let rules = HealthRules { timeout_ms: 50 }
+        provide { Remembered(unknown(rules)) } {
+            let late = ""
+            let took: u64 = 0
+            scope {
+                let looking = fork { look_once(0, rules) }
+                std.sys.Clock.sleep(std.time.millis(150))
+                let began = std.sys.Clock.now()
+                late = ask(rules, "/health/ready")
+                took = std.sys.Clock.now() - began
+                std.tasks.Task.join_ok(move looking)
+            }
+            assert late.contains("\"a\":{\"status\":\"TIMED_OUT\"}") && took < 100000000
+            // It answered in the end, and too late.
+            assert ask(rules, "/health/ready").contains("\"a\":{\"status\":\"TIMED_OUT\"}")
+        }
+    } }
+}

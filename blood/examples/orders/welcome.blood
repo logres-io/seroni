@@ -25,7 +25,7 @@ pub fn welcome() -> http.Response {
     b.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Seroni Blood</title><style>")
     b.raw(STYLE)
     b.raw("</style></head><body><main><section><h1>Your service is running</h1><p>Orders, an example of Seroni on Blood. Its routes:</p><ul>")
-    for route in ["GET /health", "GET /orders", "POST /orders", "GET /orders/{id}", "POST /orders/{id}/cancel"] {
+    for route in ["GET /health/ready", "GET /orders", "POST /orders", "GET /orders/{id}", "POST /orders/{id}/cancel"] {
         b.raw("<li>")
         b.elem("code", [], route)
         b.raw("</li>")
