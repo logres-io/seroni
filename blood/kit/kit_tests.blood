@@ -2,8 +2,8 @@
 namespace seroni.kit.kit_test
 
 /// The components of the kit that this port does not have yet.
-priv const NOT_YET: [str; 66] = [
-    "accordion", "alert-dialog", "app-shell", "app-sidebar", "autocomplete", "autocomplete-options", "avatar", "bar-chart", "calendar", "code-chips", "code-editor", "command-palette", "confirm-dialog", "context-menu", "context-region", "date-input", "date-range", "diagram", "dialog", "dirty-form", "drawer", "drawer-content", "dropdown-menu", "file-upload", "flash-banner", "flash-message", "flash-stack", "form-dialog", "hover-card", "json-block", "kbd", "legacy-button", "line-chart", "local-money", "local-number", "local-quantity", "long-run", "long-run-push", "markdown", "multi-select", "nav-flyouts", "number-input", "pagination", "paginator", "password-input", "permission-denied-dialog", "pick-list", "progress", "push-listener", "radio-group", "row-actions", "search-select", "secret-ref-input", "sheet", "sparkline", "tab-list", "table-toolbar", "table-toolbar-state", "tabs", "tag-input", "time-input", "timeline", "toggle-group", "tooltip", "tree", "user-menu",
+priv const NOT_YET: [str; 62] = [
+    "accordion", "alert-dialog", "autocomplete", "autocomplete-options", "avatar", "bar-chart", "calendar", "code-chips", "code-editor", "command-palette", "confirm-dialog", "context-menu", "context-region", "date-input", "date-range", "diagram", "dialog", "dirty-form", "drawer", "drawer-content", "dropdown-menu", "file-upload", "flash-banner", "flash-message", "flash-stack", "form-dialog", "hover-card", "json-block", "kbd", "legacy-button", "line-chart", "local-money", "local-number", "local-quantity", "long-run", "long-run-push", "markdown", "multi-select", "number-input", "pagination", "paginator", "password-input", "permission-denied-dialog", "pick-list", "progress", "push-listener", "radio-group", "row-actions", "search-select", "secret-ref-input", "sheet", "sparkline", "tab-list", "table-toolbar", "table-toolbar-state", "tabs", "tag-input", "time-input", "timeline", "toggle-group", "tooltip", "tree",
 ]
 
 /// The props of a fixture. It notes the names that were asked for, so a prop that nobody knows is found.
@@ -67,6 +67,30 @@ priv fn choices_of(mut p: Props) -> Vec<seroni.kit.Choice> fails { std.json.Bad 
 priv fn column_of(mut p: Props) -> seroni.kit.Column fails { std.json.Bad, Strange } {
     let sorted: seroni.kit.Sorted = match p.str("direction")? { "" => .No, "asc" => .Up, "desc" => .Down, _ => fail Strange { word: "direction" } }
     seroni.kit.Column { label: p.str("label")?, href: p.str("href")?, sorted, class: p.str("class")?, link_attrs: p.attrs("linkAttrs")? }
+}
+
+priv fn shell_of(mut p: Props) -> seroni.kit.Shell fails { std.json.Bad, Strange } {
+    let nav: Vec<seroni.kit.NavGroup> = []
+    for g in p.list("nav")? {
+        let one = g.clone()
+        let items: Vec<seroni.kit.NavItem> = []
+        for x in one.list("items")? {
+            let i = x.clone()
+            items.push(seroni.kit.NavItem { label: i.str("label")?, href: i.str("href")?, icon: i.str("icon")?, current: i.on("current")? })
+        }
+        nav.push(seroni.kit.NavGroup { label: one.str("label")?, key: one.str("key")?, icon: one.str("icon", "folder")?, items })
+    }
+    p.seen.push("user")
+    p.seen.push("brand")
+    let u = props(std.json.Cursor.new(p.src).field("user")?)?
+    let b = if std.json.Cursor.new(p.src).get_field("brand")? is .Some(x) { props(x)? } else { Props { src: "{}", seen: [] } }
+    let theme: Option<seroni.kit.Theme> = match p.str("theme")? { "" => .None, "dark" => .Some(.Dark), x => fail Strange { word: x.clone() } }
+    seroni.kit.Shell {
+        nav, theme, user: seroni.kit.ShellUser { name: u.str("name")?, email: u.str("email")?, initials: u.str("initials")? },
+        logo_href: p.str("logoHref")?, version: p.str("version")?, profile_href: p.str("profileHref")?, reset_password_href: p.str("resetPasswordHref")?,
+        sign_out: p.str("signOutAction")?, sign_out_attrs: p.attrs("signOutAttrs")?, nav_open: p.str("navOpen")?, nav_scroll: p.count("navScroll")?,
+        brand: seroni.kit.Brand { name: b.str("name")?, logo_url: b.str("logoUrl")?, logo_svg: b.str("logoSvg")?, logo_height: b.count("logoHeight", 32)? },
+    }
 }
 
 priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { std.json.Bad, Strange, seroni.Error } {
@@ -162,6 +186,10 @@ priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { s
             h.data_table(seroni.kit.DataTable { id: p.str("id")?, rows_id: p.str("bodyId")?, columns, empty }, inner)
         }
         "cursor-pager" => h.pager(seroni.kit.Pager { id: p.str("id")?, summary: p.str("summary")?, newest_href: p.str("newestHref")?, older_href: p.str("olderHref")? })
+        "app-shell" => h.shell(shell_of(mut p)?, inner)
+        "app-sidebar" => h.sidebar(shell_of(mut p)?)
+        "user-menu" => h.user_menu(shell_of(mut p)?)
+        "nav-flyouts" => h.fly_outs(shell_of(mut p)?)
         _ => return .None
     }
     if p.unknown()? is .Some(x) { fail Strange { word: x } }
@@ -201,7 +229,7 @@ test "the shared fixtures" {
         for m in missing { if !late.contains(m) { wrong.push("$m is not in NOT_YET") } }
         for m in NOT_YET { if !missing.contains(m) { wrong.push("$m is in NOT_YET, but is there") } }
         assert std.text.join(wrong, "\n") == ""
-        assert count >= 100
+        assert count >= 130
     }
 }
 
@@ -340,7 +368,7 @@ test "the style sheet and the icons" {
         assert ask("/fw-ui/other.css")?.status == 404
         // A component names no icon that is not there.
         let gone: Vec<str> = []
-        for f in ["show", "form", "table"] {
+        for f in ["show", "form", "table", "shell"] {
             let src = std.sys.Fs.read_text("kit/$f.blood")?
             let parts = src.split("h.icon(\"")
             for i in 1..parts.len() {
@@ -350,4 +378,70 @@ test "the style sheet and the icons" {
         }
         assert gone == []
     }
+}
+
+priv layer Paper: seroni.http.Api needs { seroni.pages.Frame } {
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("page", "/{a}/{b}", .Public)] }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        seroni.pages.Site { styles: [seroni.kit.STYLE] }.answer(call, "A page", seroni.kit.text("the content").finish()?)?
+    }
+}
+priv layer Around: seroni.pages.Frame {
+    fn dress(call: seroni.http.Call, page: http.SafeHtml) -> seroni.pages.Dressed fails { seroni.Error } {
+        let nav: Vec<seroni.kit.NavGroup> = [
+            seroni.kit.NavGroup { items: [seroni.kit.NavItem { label: "Home", href: "/" }, seroni.kit.NavItem { label: "Users", href: "/users" }] },
+            seroni.kit.NavGroup { label: "Identity & Access", items: [seroni.kit.NavItem { label: "Roles", href: "/roles" }] },
+            seroni.kit.NavGroup { label: "Mail", key: "post", items: [seroni.kit.NavItem { label: "Sent", href: "/mail/sent" }, seroni.kit.NavItem { label: "All mail", href: "/mail" }] },
+        ]
+        seroni.kit.dress(call, .Some(seroni.kit.Shell { nav, user: seroni.kit.ShellUser { name: "<Ada>" } }), page)?
+    }
+}
+priv fn page_at(path: str, cookies: str = "", more: str = "") -> str needs { std.sys.Clock, std.sys.Random } fails { http.RouteConflict } {
+    let wire = ""
+    let sent = if cookies.is_empty() { "" } else { "Cookie: $cookies\r\n" }
+    provide { seroni.Ids.Live, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), seroni.metrics.Metrics.None, seroni.trace.Spans.None, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet } {
+        provide { Around, Paper } { wire = seroni.http.send("GET $path HTTP/1.1\r\nHost: a\r\n$sent$more\r\n")? }
+    }
+    seroni.http.read_answer(wire).body
+}
+/// The key of the open section.
+priv fn opened(page: str) -> str {
+    let parts = page.split("{&quot;navOpen&quot;:&quot;")
+    if parts.len() != 2 { return "none said" }
+    parts[1].split("&quot;")[0].clone()
+}
+/// The titles of the current pages in the sidebar.
+priv fn current(page: str) -> Vec<str> {
+    let parts = page.split("</aside>")[0].split(" title=\"")
+    [parts[i].split("\"")[0].clone() for i in 1..parts.len() if parts[i].split(">")[0].contains("aria-current=\"page\"")]
+}
+
+test "a page in its shell, by the browser's cookies" {
+    provide { std.sys.Host } {
+        let plain = page_at("/roles/7")?
+        assert plain.contains("<html lang=\"en\" data-signals:theme=\"&#39;system&#39;\" data-signals:dark=\"false\"")
+        assert plain.contains("<main class=\"p-[24px]\"><div id=\"fw-page\">the content</div></main>") && plain.contains("&lt;Ada&gt;") && !plain.contains("<Ada>")
+        // The section with the current page is open, whatever was stored.
+        assert opened(plain) == "identity-access" && current(plain) == ["Roles"]
+        assert opened(page_at("/roles/7", "fc_nav=post")?) == "identity-access"
+        assert opened(page_at("/users/7", "fc_nav=post")?) == "post"
+        assert opened(page_at("/users/7", "fc_nav=-")?) == ""
+        assert opened(page_at("/users/7", "fc_nav=gone")?) == "identity-access"
+        assert opened(page_at("/users/7")?) == "identity-access"
+        // The longest address wins, and `/` is only itself.
+        assert current(page_at("/mail/sent")?) == ["Sent"] && current(page_at("/mail/x")?) == ["All mail"] && current(page_at("/other/x")?) == []
+        let dark = page_at("/users/7", "fc_theme=dark; fc_sidebar=collapsed; fc_nav_scroll=174")?
+        assert dark.contains("<html lang=\"en\" class=\"dark fc-collapsed\"") && dark.contains("data-signals:sidebar-collapsed=\"true\"") && dark.contains("--fc-nav-scroll: 174px")
+        assert page_at("/users/7", "fc_scheme=dark")?.contains("class=\"dark\"")
+        assert !page_at("/users/7", "fc_theme=light; fc_scheme=dark")?.contains("class=\"dark\"")
+        let odd = page_at("/users/7", "fc_theme=\"><b>; fc_nav=\"><b>; fc_nav_scroll=1e9")?
+        assert !odd.contains("<b>") && !odd.contains("style=\"--fc-nav-scroll")
+        // An open page gets only its content.
+        assert !page_at("/users/7", "", "Datastar-Request: true\r\n")?.contains("fc-sidebar")
+    }
+}
+
+test "initials" {
+    let names = ["Ada Lovelace", " ada  king lovelace ", "Ada", "", "Élan Vital"]
+    assert [seroni.kit.initials(n) for n in names] == ["AL", "AL", "A", "?", "ÉV"]
 }

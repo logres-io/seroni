@@ -577,7 +577,7 @@ try:
     older = [a for a in re.findall('href="/admin/workflows([^"]*)"', newest) if "after=" in a][0].replace("&amp;", "&")
     check("and the older ones by a link with its filters", ("workflow=chase-parcel" in older, "limit=1" in older, runs(stuck, "r.id") in newest, runs(stuck, "r.id") in page(older)[2]), (True, True, False, True))
     viewed = page("/" + run)[2]
-    check("a page shows what its reader may do", ("at await-parcel</span></p>" in viewed, "OPERATOR_RETRY" in viewed, "<button" in viewed, "<fc-push" in viewed), (True, True, False, True))
+    check("a page shows what its reader may do", ("at await-parcel</span></p>" in viewed, "OPERATOR_RETRY" in viewed, 'action="/admin/workflows/' in viewed, "<fc-push" in viewed), (True, True, False, True))
     everything = operator("view", "inspect-payload", "retry", "cancel", "signal")
     offered = page("/" + run, everything)[2]
     check("and an operator's has the forms", [f'action="/admin/workflows/{run}/{a}"' in offered for a in ("retry", "wake", "cancel", "payload", "signal")], [False, True, True, True, True])

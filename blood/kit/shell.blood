@@ -1,0 +1,353 @@
+/// The shell around the pages: the sidebar, the user menu and the theme (contract, sections 7 and 10).
+namespace seroni.kit
+
+@derive(Copy, Eq, Show)
+pub enum Theme { System, Light, Dark }
+
+/// A page in the sidebar.
+pub struct NavItem {
+    pub label: str,
+    pub href: str,
+    pub icon: str = "list",
+    /// Whether it is the page that is shown. When no item says so, `dress` finds it by its address.
+    pub current: bool = false,
+}
+/// Pages at the top level or, with a label, a section that opens and closes. One section is open at a time.
+pub struct NavGroup {
+    pub label: str = "",
+    /// Names the section in ids and in a cookie. By default it is made of the label.
+    pub key: str = "",
+    pub icon: str = "folder",
+    pub items: Vec<NavItem>,
+}
+
+pub struct ShellUser { pub name: str = "", pub email: str = "", pub initials: str = "" }
+
+/// The logo: an image by its address, an SVG as text, or else Logres's own.
+pub struct Brand { pub name: str = "", pub logo_url: str = "", pub logo_svg: str = "", pub logo_height: u64 = 32 }
+
+pub struct Shell {
+    pub nav: Vec<NavGroup> = [],
+    pub user: ShellUser = ShellUser {},
+    pub logo_href: str = "/",
+    pub version: str = "",
+    pub profile_href: str = "",
+    pub reset_password_href: str = "",
+    pub sign_out: str = "/auth/logout",
+    /// On the form that signs out. `/auth/logout` answers with JSON, which `sign_out_attrs()` follows.
+    pub sign_out_attrs: Vec<(str, str)> = [],
+    pub brand: Brand = Brand {},
+    /// These three come from the browser's cookies, and `dress` fills them in. Without a theme the menu has no choice of one.
+    pub theme: Option<Theme> = .None,
+    pub nav_open: str = "",
+    pub nav_scroll: u64 = 0,
+}
+
+/// Signs out by `/auth/logout`, and then at the platform when it says where.
+pub fn sign_out_attrs() -> Vec<(str, str)> {
+    [("data-on:submit__prevent", "fetch(el.action, {method: 'POST'}).then(r => r.ok ? r.json() : {}).then(o => location.assign(o.endSessionUrl || '/'))")]
+}
+
+/// The first letters of the first and the last name.
+pub fn initials(name: str) -> str {
+    let words = [w.clone() for w in name.trim().split(" ") if !w.is_empty()]
+    if words.is_empty() { return "?" }
+    let out = first_letter(words[0])
+    if words.len() > 1 { out.push(first_letter(words[words.len() - 1])) }
+    std.text.ascii_upper_str(out)
+}
+priv fn first_letter(word: str) -> str {
+    let n: u64 = 1
+    while n < word.len() && (word.byte(n) & 0xc0) == 0x80 { n += 1 }
+    word[0..n].clone()
+}
+
+/// The page in its shell, or without one, and the attributes of `<html>` for the theme. Use it in a layer of
+/// `seroni.pages.Frame`.
+pub fn dress(call: seroni.http.Call, shell: Option<Shell>, main: http.SafeHtml) -> seroni.pages.Dressed fails { seroni.Error } {
+    let theme: Theme = match call.head.cookie("fc_theme") ?? "" { "light" => .Light, "dark" => .Dark, _ => .System }
+    let dark = theme == .Dark || (theme == .System && call.head.cookie("fc_scheme") == .Some("dark"))
+    let collapsed = shell is .Some(_) && call.head.cookie("fc_sidebar") == .Some("collapsed")
+    let a = Html.new()
+    let class = classes(if dark { "dark" } else { "" }, if collapsed { "fc-collapsed" } else { "" })
+    a.some("class", class)
+    a.attr("data-signals:theme", match theme { .System => "'system'", .Light => "'light'", .Dark => "'dark'" })
+    a.attr("data-signals:dark", if dark { "true" } else { "false" })
+    a.attr("data-class:dark", r"$dark")
+    a.attr("data-init", WATCH_THEME)
+    let h = Html.new()
+    match shell {
+        .None => {
+            h.raw("<main class=\"p-[24px]\">")
+            h.safe(main)
+            h.raw("</main>")
+        }
+        .Some(s) => {
+            a.attr("data-signals:sidebar-collapsed", if collapsed { "true" } else { "false" })
+            a.attr("data-class:fc-collapsed", r"$sidebarCollapsed")
+            a.attr("data-signals:sidebar-mobile-open", "false")
+            a.attr("data-class:fc-mobile-open", r"$sidebarMobileOpen")
+            let own = s.clone()
+            own.theme = .Some(theme)
+            own.nav_open = call.head.cookie("fc_nav") ?? ""
+            let at = std.text.parse_u64(call.head.cookie("fc_nav_scroll") ?? "") catch { _ => 0 }
+            own.nav_scroll = if at > 100000 { 0 } else { at }
+            own.nav = marked(own.nav, call.head.path)
+            let inner = Html.new()
+            inner.safe(main)
+            h.shell(own, inner)
+        }
+    }
+    seroni.pages.Dressed { attrs: a.finish()?, body: h.finish()? }
+}
+
+/// The item with the longest address that the path is under is the current one, unless one says that it is.
+pub fn marked(nav: Vec<NavGroup>, path: str) -> Vec<NavGroup> {
+    let out = nav.clone()
+    let best: u64 = 0
+    let (group, item): (u64, u64) = (0, 0)
+    for i in 0..out.len() {
+        for j in 0..out[i].items.len() {
+            if out[i].items[j].current { return out }
+            let href = out[i].items[j].href.clone()
+            if (path == href || (href != "/" && path.starts_with("$href/"))) && href.len() > best {
+                best = href.len()
+                group = i
+                item = j
+            }
+        }
+    }
+    if best > 0 { out[group].items[item].current = true }
+    out
+}
+
+priv fn NavGroup.slug(g: NavGroup) -> str {
+    let s = std.text.ascii_lower_str(if g.key.is_empty() { g.label } else { g.key })
+    let out = ""
+    let gap = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') {
+            if gap && !out.is_empty() { out.push("-") }
+            std.text.push_byte(mut out, b)
+            gap = false
+        } else { gap = true }
+    }
+    out
+}
+priv fn NavGroup.has_current(g: NavGroup) -> bool {
+    for x in g.items { if x.current { return true } }
+    false
+}
+/// The section that is open: the one with the current page, or the one that the person left open, or the first.
+priv fn Shell.opened(s: Shell) -> str {
+    let first: Option<str> = .None
+    let kept: Option<str> = .None
+    for g in s.nav {
+        if g.label.is_empty() { continue }
+        let key = g.slug()
+        if g.has_current() { return key }
+        if key == s.nav_open { kept = .Some(key.clone()) }
+        if first is .None { first = .Some(key) }
+    }
+    if s.nav_open == "-" { return "" }
+    kept ?? (first ?? "")
+}
+
+/// The whole shell, around a page.
+pub fn Html.shell(mut h: Html, s: Shell, move page: Html) {
+    h.sidebar(s)
+    h.fly_outs(s)
+    h.user_menu(s)
+    h.raw("<div class=\"fc-sidebar-backdrop\" aria-hidden=\"true\"")
+    h.attr("data-on:click", CLOSE_MOBILE)
+    h.attr("data-on:keydown__window", ESCAPE_MOBILE)
+    h.raw("></div><div class=\"fc-main\"><header class=\"fc-topbar\"><button type=\"button\" id=\"fc-topbar-menu\" class=\"fc-topbar-menu\" aria-label=\"Open navigation\" aria-controls=\"fc-sidebar\" aria-expanded=\"false\"")
+    h.attr("data-attr:aria-expanded", r"$sidebarMobileOpen ? 'true' : 'false'")
+    h.attr("data-on:click", OPEN_MOBILE)
+    h.body()
+    h.icon("menu", "size-[1.25rem]")
+    h.raw("</button><a")
+    h.link("href", s.logo_href)
+    let image = !s.brand.logo_url.is_empty() || !s.brand.logo_svg.is_empty()
+    h.attr("class", if image { "fc-topbar-logo fc-topbar-logo-image" } else { "fc-topbar-logo" })
+    h.body()
+    if image { h.logo(s.brand, "") } else { h.bolt(s.brand) }
+    h.raw("</a></header><main class=\"p-[24px]\">")
+    h.add(page)
+    h.raw("</main></div>")
+}
+
+priv fn Html.logo(mut h: Html, b: Brand, style: str) {
+    h.tag("img")
+    if b.logo_url.is_empty() { h.attr("src", "data:image/svg+xml;base64,${std.enc.base64_str(b.logo_svg, .Standard)}") } else { h.link("src", b.logo_url) }
+    h.attr("alt", if b.name.is_empty() { "Logo" } else { b.name.clone() })
+    h.some("style", style)
+    h.body()
+}
+priv fn Html.bolt(mut h: Html, b: Brand) {
+    h.raw("<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" width=\"100%\" height=\"100%\"")
+    h.attr("aria-label", if b.name.is_empty() { "FlowCatalyst" } else { b.name.clone() })
+    h.raw("><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.5\" d=\"M13 10V3L4 14h7v7l9-11h-7z\"></path></svg>")
+}
+
+pub fn Html.sidebar(mut h: Html, s: Shell) {
+    let high = if s.brand.logo_height == 0 { 32 } else { s.brand.logo_height }
+    h.raw("<aside id=\"fc-sidebar\" class=\"fc-sidebar\"><div class=\"fc-sidebar-header\"><a")
+    h.link("href", s.logo_href)
+    h.raw(" class=\"fc-sidebar-logo\" style=\"height: ${high}px\">")
+    if !s.brand.logo_url.is_empty() { h.logo(s.brand, "height: auto; max-height: ${high}px") } else if !s.brand.logo_svg.is_empty() { h.logo(s.brand, "") } else {
+        h.raw("<span style=\"width: ${high}px; height: ${high}px\">")
+        h.bolt(s.brand)
+        h.raw("</span>")
+    }
+    h.raw("</a><button type=\"button\" id=\"fc-sidebar-close\" class=\"fc-sidebar-close\" aria-label=\"Close navigation\"")
+    h.attr("data-on:click", CLOSE_MOBILE)
+    h.body()
+    h.icon("x", "size-[1.25rem]")
+    h.raw("</button><button type=\"button\" class=\"fc-collapse-btn\" aria-label=\"Collapse sidebar\" aria-expanded=\"true\"")
+    h.attr("data-attr:aria-expanded", r"$sidebarCollapsed ? 'false' : 'true'")
+    h.attr("data-on:click", COLLAPSE)
+    h.body()
+    h.icon("chevron-left", "size-[1rem]")
+    h.raw("</button></div><nav class=\"fc-sidebar-nav\" aria-label=\"Main\"")
+    let open = s.opened()
+    let sections = false
+    for g in s.nav { if !g.label.is_empty() { sections = true } }
+    if sections { h.attr("data-signals", "{\"navOpen\":\"$open\"}") }
+    h.attr("data-init", START_SCROLL)
+    h.attr("data-on:click", SAVE_SCROLL)
+    h.attr("data-on:scroll__debounce.100ms", SAVE_SCROLL)
+    if s.nav_scroll > 0 { h.attr("style", "--fc-nav-scroll: ${s.nav_scroll}px") }
+    h.body()
+    for g in s.nav {
+        if g.label.is_empty() { for x in g.items { h.nav_link(x, "fc-nav-item") } } else { h.nav_section(g, g.slug() == open) }
+    }
+    h.raw("</nav><div class=\"fc-sidebar-footer\"><button type=\"button\" class=\"fc-user-trigger\" popovertarget=\"fc-user-menu\" aria-label=\"Account menu\"><span class=\"fc-avatar\">")
+    h.text(s.user.initials)
+    h.raw("</span><span class=\"fc-user-text min-w-0 flex-1\"><span class=\"fc-user-name\">")
+    h.text(s.user.name)
+    h.raw("</span><span class=\"fc-user-email\">")
+    h.text(s.user.email)
+    h.raw("</span></span>")
+    h.icon("chevron-up", "shrink-0 text-white/50 fc-user-text size-[11px]")
+    h.raw("</button></div></aside>")
+}
+
+priv fn Html.nav_link(mut h: Html, x: NavItem, class: str) {
+    h.tag("a")
+    h.link("href", x.href)
+    h.attr("class", class)
+    h.attr("title", x.label)
+    if x.current { h.attr("aria-current", "page") }
+    h.body()
+    h.nav_label(x.icon, x.label)
+    h.raw("</a>")
+}
+priv fn Html.nav_label(mut h: Html, icon: str, label: str) {
+    h.icon(icon, "fc-nav-icon")
+    h.raw("<span class=\"fc-nav-label\">")
+    h.text(label)
+    h.raw("</span>")
+}
+priv fn Html.nav_section(mut h: Html, g: NavGroup, open: bool) {
+    let key = g.slug()
+    if key.is_empty() { h.refuse("a section '${g.label}' without a key") }
+    h.raw(if g.has_current() { "<div class=\"fc-nav-section fc-nav-section-current\">" } else { "<div class=\"fc-nav-section\">" })
+    h.raw("<button type=\"button\" id=\"fc-nav-btn-$key\" class=\"fc-nav-section-btn\" aria-controls=\"fc-nav-sec-$key\" aria-expanded=\"$open\"")
+    h.attr("data-attr:aria-expanded", "$$navOpen === \"$key\" ? 'true' : 'false'")
+    h.attr("data-on:click", "$$navOpen = $$navOpen === \"$key\" ? '' : \"$key\"; document.cookie = 'fc_nav=' + ($$navOpen || '-') + ';path=/;max-age=31536000;samesite=lax'")
+    h.body()
+    h.nav_label(g.icon, g.label)
+    h.icon("chevron-down", "fc-nav-chevron fc-nav-chevron-open")
+    h.icon("chevron-right", "fc-nav-chevron fc-nav-chevron-closed")
+    h.raw("</button><button type=\"button\" class=\"fc-nav-rail-btn\" popovertarget=\"fc-nav-fly-$key\"")
+    h.attr("title", g.label)
+    h.body()
+    h.nav_label(g.icon, g.label)
+    h.raw("</button><div id=\"fc-nav-sec-$key\" class=\"fc-nav-section-items\" role=\"group\" aria-labelledby=\"fc-nav-btn-$key\"")
+    h.attr("data-show", "$$navOpen === \"$key\"")
+    if !open { h.attr("style", "display: none") }
+    h.body()
+    for x in g.items { h.nav_link(x, "fc-nav-item") }
+    h.raw("</div></div>")
+}
+
+/// The pages of each section, beside its icon while the sidebar is collapsed.
+pub fn Html.fly_outs(mut h: Html, s: Shell) {
+    for g in s.nav {
+        if g.label.is_empty() { continue }
+        h.raw("<div id=\"fc-nav-fly-${g.slug()}\" popover class=\"fc-nav-flyout\" role=\"group\"")
+        h.attr("aria-label", g.label)
+        h.attr("data-on:beforetoggle", PLACE_FLY_OUT)
+        h.attr("data-on:toggle", KEEP_FLY_OUT)
+        h.raw("><div class=\"fc-nav-flyout-head\" aria-hidden=\"true\">")
+        h.nav_label(g.icon, g.label)
+        h.raw("</div>")
+        for x in g.items { h.nav_link(x, "fc-nav-flyout-item") }
+        h.raw("</div>")
+    }
+}
+
+pub fn Html.user_menu(mut h: Html, s: Shell) {
+    h.raw("<div id=\"fc-user-menu\" popover class=\"fc-user-menu\"><div class=\"flex items-center gap-3 p-4\"><span class=\"fc-avatar fc-avatar-lg\">")
+    h.text(s.user.initials)
+    h.raw("</span><div class=\"min-w-0\"><p class=\"truncate text-[15px] font-semibold\">")
+    h.text(s.user.name)
+    h.raw("</p><p class=\"truncate text-[13px] text-muted-foreground\">")
+    h.text(s.user.email)
+    h.raw("</p></div></div>")
+    if !s.profile_href.is_empty() || !s.reset_password_href.is_empty() {
+        h.raw("<div class=\"border-t border-border p-2\">")
+        h.menu_link(s.profile_href, "user", "Profile")
+        h.menu_link(s.reset_password_href, "key-round", "Reset Password")
+        h.raw("</div>")
+    }
+    if s.theme is .Some(now) {
+        h.raw("<div class=\"border-t border-border p-2\"><div class=\"fc-theme-choice\" role=\"group\" aria-label=\"Theme\">")
+        h.theme_choice(now == .System, "system", "monitor", "System", USE_SYSTEM)
+        h.theme_choice(now == .Light, "light", "sun", "Light", USE_LIGHT)
+        h.theme_choice(now == .Dark, "dark", "moon", "Dark", USE_DARK)
+        h.raw("</div></div>")
+    }
+    h.raw("<div class=\"border-t border-border p-2\"><form method=\"post\"")
+    h.link("action", s.sign_out)
+    h.attrs(s.sign_out_attrs)
+    h.raw("><button type=\"submit\" class=\"fc-menu-item danger\">")
+    h.icon("log-out", "size-[1.1rem]")
+    h.raw("Sign Out</button></form></div><div class=\"flex justify-between border-t border-border px-4 py-2.5 text-xs text-muted-foreground\"><span>Version</span><span>")
+    h.text(s.version)
+    h.raw("</span></div></div>")
+}
+priv fn Html.menu_link(mut h: Html, href: str, icon: str, label: str) {
+    if href.is_empty() { return }
+    h.tag("a")
+    h.link("href", href)
+    h.raw(" class=\"fc-menu-item\">")
+    h.icon(icon, "size-[1.1rem]")
+    h.text(label)
+    h.raw("</a>")
+}
+priv fn Html.theme_choice(mut h: Html, on: bool, word: str, icon: str, label: str, click: str) {
+    h.raw("<button type=\"button\" class=\"fc-theme-option\" aria-pressed=\"$on\"")
+    h.attr("data-attr:aria-pressed", "$$theme === '$word' ? 'true' : 'false'")
+    h.attr("data-on:click", click)
+    h.body()
+    h.icon(icon, "size-[0.95rem]")
+    h.text(label)
+    h.raw("</button>")
+}
+
+// The expressions are those of the other languages, where the reasons for them are.
+priv const COLLAPSE: str = r#"$sidebarCollapsed = !$sidebarCollapsed; document.cookie = 'fc_sidebar=' + ($sidebarCollapsed ? 'collapsed' : '') + ';path=/;max-age=31536000;samesite=lax'"#
+priv const OPEN_MOBILE: str = r#"$sidebarMobileOpen = true; setTimeout(() => document.getElementById('fc-sidebar-close').focus())"#
+priv const CLOSE_MOBILE: str = r#"$sidebarMobileOpen = false; document.getElementById('fc-topbar-menu').focus()"#
+priv const ESCAPE_MOBILE: str = r#"evt.key === 'Escape' && $sidebarMobileOpen && !document.querySelector('dialog[open], [popover]:popover-open') && ($sidebarMobileOpen = false, document.getElementById('fc-topbar-menu').focus())"#
+priv const START_SCROLL: str = r#"const o = parseInt(el.style.getPropertyValue('--fc-nav-scroll')) || 0; el.style.removeProperty('--fc-nav-scroll'); el.scrollTop = o; const c = el.querySelector('[aria-current="page"]'); const r = c && c.getClientRects().length ? c.getBoundingClientRect() : null; const n = el.getBoundingClientRect(); r && r.top < n.top && (el.scrollTop -= n.top - r.top + 8); r && r.bottom > n.bottom && (el.scrollTop += r.bottom - n.bottom + 8); true"#
+priv const SAVE_SCROLL: str = r#"document.cookie = 'fc_nav_scroll=' + Math.round(el.scrollTop) + ';path=/;max-age=31536000;samesite=lax'"#
+priv const PLACE_FLY_OUT: str = r#"const b = document.querySelector('[popovertarget="' + el.id + '"]'); b && b.toggleAttribute('data-open', evt.newState === 'open'); evt.newState === 'open' && !!b && (el.style.left = (b.getBoundingClientRect().right + 10) + 'px', el.style.top = (b.getBoundingClientRect().top - 7) + 'px'); true"#
+priv const KEEP_FLY_OUT: str = r#"evt.newState === 'open' && (el.style.top = Math.max(8, Math.min(parseFloat(el.style.top) || 8, document.documentElement.clientHeight - el.offsetHeight - 8)) + 'px'); true"#
+priv const WATCH_THEME: str = r#"const m = window.matchMedia('(prefers-color-scheme: dark)'); const sync = () => { if ($theme !== 'system') return; $dark = m.matches; document.cookie = 'fc_scheme=' + (m.matches ? 'dark' : 'light') + ';path=/;max-age=31536000;samesite=lax' }; sync(); m.addEventListener('change', sync)"#
+priv const USE_SYSTEM: str = r#"$theme = 'system'; $dark = window.matchMedia('(prefers-color-scheme: dark)').matches; document.cookie = 'fc_theme=;path=/;max-age=0;samesite=lax'; document.cookie = 'fc_scheme=' + ($dark ? 'dark' : 'light') + ';path=/;max-age=31536000;samesite=lax'"#
+priv const USE_LIGHT: str = r#"$theme = 'light'; $dark = false; document.cookie = 'fc_theme=light;path=/;max-age=31536000;samesite=lax'"#
+priv const USE_DARK: str = r#"$theme = 'dark'; $dark = true; document.cookie = 'fc_theme=dark;path=/;max-age=31536000;samesite=lax'"#

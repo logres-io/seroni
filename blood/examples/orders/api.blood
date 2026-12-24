@@ -59,7 +59,7 @@ priv fn view_of(o: Order) -> OrderView {
 }
 
 pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, webhooks: seroni.workflow.Webhooks, chasing: seroni.workflow.Workflows): seroni.http.Api needs {
-    seroni.objectstore.Objects, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
+    seroni.pages.Frame, seroni.objectstore.Objects, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
     seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> { routes() }
@@ -80,7 +80,7 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site, w
             "getOrder" => http.Response.json(200, view_of(one(mut lease.conn, call.param("id")?, cx)?))
             "orderPage" => {
                 let o = one(mut lease.conn, call.param("id")?, cx)?
-                site.answer(call, "Order ${o.id}", order_html(site, o, seroni.logres.workflows.latest_run(chasing, mut lease.conn, cx, CHASE, "order_id", o.id)?)?)
+                site.answer(call, "Order ${o.id}", order_html(site, o, seroni.logres.workflows.latest_run(chasing, mut lease.conn, cx, CHASE, "order_id", o.id)?)?)?
             }
             // The caller may see the order: only then a link is signed. It is short, because whoever has it can use it.
             "addPhoto" => {

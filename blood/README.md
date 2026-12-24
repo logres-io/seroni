@@ -264,8 +264,7 @@ own style sheets in `Site.styles`. The page of an order in the example is `/orde
 ### Components
 
 `seroni.kit` has the components of the other languages, with the same markup: they are tested against `ui-kit/fixtures`.
-Give the site their style sheet, `Site { styles: [seroni.kit.STYLE], class: seroni.kit.MAIN }`, and add `WithKit`, which
-serves it and the icons. A page is then written into a `seroni.kit.Html`:
+Give the site their style sheet, `Site { styles: [seroni.kit.STYLE] }`, and add `WithKit`, which serves it and the icons. A page is then written into a `seroni.kit.Html`:
 
 ```blood
 let rows = seroni.kit.Html.new()
@@ -289,8 +288,16 @@ site.answer(call, "Orders", h.finish()?)
 - Classes work only when they are in `kit.css`, which has what the components and the pages of the other languages use. Put
   others in a style sheet of your own.
 
-There are 36 of the 102 kinds of fixture: buttons, forms, tables, notices, cards, steps and what a list or a detail page
-needs. `NOT_YET` in `kit/kit_tests.blood` lists the others, among them the app shell, dialogs, drawers and tabs.
+There are 40 of the 102 kinds of fixture: the shell, buttons, forms, tables, notices, cards, steps and what a list or a detail
+page needs. `NOT_YET` in `kit/kit_tests.blood` lists the others, among them dialogs, drawers and tabs.
+
+### What is around a page
+
+Every page needs a `seroni.pages.Frame`. `Frame.Bare` is only a `<main>`. For the sidebar, the user menu and the light and
+dark themes write a layer that calls `seroni.kit.dress` with a `Shell`; `around.blood` in the example is one. It is asked for
+every whole document, with the request: show only the pages that the caller may open. It marks the page that is shown by its
+address, and reads from the browser's cookies which theme, section and width the reader left. `sign_out_attrs()` lets the menu
+sign out by `/auth/logout`. With `.None` in place of the shell a page has the theme and no sidebar.
 
 ## Dispatch jobs
 
@@ -515,8 +522,8 @@ A test provides `seroni.trace.Spans.None`.
   `std.tasks.scope_cancelled()`.
 - **Old partitions of the workflows are not dropped.** `prepare` and the repair make those of this week and the next four.
   Detach and drop old ones yourself, once no run in them is active.
-- **The pages for workflows** have no drawer and no app shell around them, show the diagram as its
-  Mermaid text, and have only English.
+- **The pages for workflows** open a run as a page of its own, not in a drawer, show the
+  diagram as its Mermaid text, and have only English.
   Pages can listen to `seroni.workflow.topic_pattern`, which gets a push at every change.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
 - **A push holds 16384 bytes of data at most.** `push.max-data-bytes` is ignored, with a warning.
@@ -529,7 +536,8 @@ A test provides `seroni.trace.Spans.None`.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
-- **Of pages, these are not built:** 66 of the kit's 102 components, the themes and the dark look, translations, streams that the service holds
+- **Of pages, these are not built:** 62 of the kit's 102 components, a theme of the application or of
+  a client, the redirect of an open page whose session ended, flash messages, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores, these are not built:** several named stores, and a health check of the clean-up. The routes behind the
   links of a store in memory or in a folder hold the whole body, so a value or a part has 64 MiB at most there unless the store

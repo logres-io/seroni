@@ -1,9 +1,6 @@
 /// The style sheet and the icons, by the contract's rules for static files (section 4).
 namespace seroni.kit
 
-/// Classes for the element around a page that has no shell: `Site.class`.
-pub const MAIN: str = "p-[24px]"
-
 priv const FILE: str = "kit.file"
 priv const ICONS: str = "kit.icons"
 

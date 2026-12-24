@@ -8,8 +8,6 @@ pub struct Site {
     pub prefix: str = "/ui",
     /// Paths of style sheets, first `seroni.kit.STYLE` for the kit's. The policy allows no `<style>` in a page.
     pub styles: Vec<str> = [],
-    /// Classes of the element around every page.
-    pub class: str = "",
     pub lang: str = "en",
 }
 
@@ -37,25 +35,44 @@ pub fn Site.listener(s: Site, id: str, path: str, topics: Vec<str>, ticket_path:
     }
 }
 
+/// A page with what is around it, and the attributes of its `<html>`.
+pub struct Dressed { pub attrs: http.SafeHtml, pub body: http.SafeHtml }
+
+/// What is around every page: navigation, a menu, a theme. It is asked only for whole documents.
+pub shareable service Frame {
+    fn dress(call: seroni.http.Call, page: http.SafeHtml) -> Dressed fails { seroni.Error }
+}
+/// Nothing but a `<main>`.
+pub layer Frame.Bare: Frame {
+    fn dress(call: seroni.http.Call, page: http.SafeHtml) -> Dressed fails { seroni.Error } {
+        let b = http.HtmlBuf.new()
+        b.raw("<main>")
+        b.safe(page)
+        b.raw("</main>")
+        Dressed { attrs: http.SafeHtml.raw_trusted(""), body: b.finish() }
+    }
+}
+
 /// The page, or only its content when the request came from an open one. `content` is written with
-/// `http.HtmlBuf`, which escapes texts.
-pub fn Site.answer(s: Site, call: seroni.http.Call, title: str, content: http.SafeHtml) -> http.Response {
+/// `http.HtmlBuf`, which escapes texts, or with the components of `seroni.kit`.
+pub fn Site.answer(s: Site, call: seroni.http.Call, title: str, content: http.SafeHtml) -> http.Response needs { Frame } fails { seroni.Error } {
     let m = http.HtmlBuf.new()
-    m.raw("<main id=\"fw-page\"")
-    if !s.class.is_empty() { let _ = m.attr("class", s.class) }
-    m.raw(">")
+    m.raw("<div id=\"fw-page\">")
     m.safe(content)
-    m.raw("</main>")
-    let main = m.finish()
-    if from_open_page(call.head) { return patch(move main) }
+    m.raw("</div>")
+    let page = m.finish()
+    if from_open_page(call.head) { return patch(move page) }
+    let whole = Frame.dress(call, page)?
     let b = http.HtmlBuf.new()
-    b.raw("<!doctype html><html lang=\"${s.lang}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+    b.raw("<!doctype html><html lang=\"${s.lang}\"")
+    b.safe(whole.attrs)
+    b.raw("><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
     b.elem("title", [], title)
     for x in s.styles { b.raw("<link rel=\"stylesheet\" href=\"$x\">") }
     b.raw("<script type=\"module\" src=\"${s.prefix}/assets/$DATASTAR_VERSION/datastar.js\"></script>")
     if s.gateway is .Some(_) { b.raw("<script defer src=\"${s.prefix}/assets/$FC_PUSH_VERSION/fc-push.js\"></script>") }
     b.raw("</head><body>")
-    b.safe(main)
+    b.safe(whole.body)
     b.raw("</body></html>")
     http.Response.html(200, b.finish()).with_header("Content-Security-Policy", s.policy()).with_header("Referrer-Policy", "same-origin").with_header("Cache-Control", "no-store")
 }

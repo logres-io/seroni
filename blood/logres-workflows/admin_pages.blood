@@ -1,5 +1,5 @@
 /// The operators' pages for workflows, `/admin/workflows`, made of the kit's components: the service needs `WithKit` and
-/// the kit's style sheet in its `Site`. Their forms need no script.
+/// the kit's style sheet in its `Site`, and a `Frame`. Their forms need no script.
 namespace seroni.logres.workflows
 
 priv const PAGES: str = "/admin/workflows"
@@ -8,7 +8,7 @@ priv const STATES: [str; 8] = ["QUEUED", "RUNNING", "SLEEPING", "WAITING", "RETR
 /// Adds the pages. They ask for the permissions of `WithAdmin`, and do not need it. `ticket_path` is the route that
 /// gives push tickets; a page that gets none asks again every 15 seconds.
 pub layer WithAdminPages(w: seroni.workflow.Workflows, pool: sql.pg.Pool, site: seroni.pages.Site, ticket_path: str): seroni.http.Api needs {
-    seroni.http.Api, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.http.Api, seroni.pages.Frame, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> {
         let all = own_routes()
@@ -23,7 +23,7 @@ pub layer WithAdminPages(w: seroni.workflow.Workflows, pool: sql.pg.Pool, site: 
         let any = cx.tier == .Some("ANCHOR")
         if what == "list" {
             let f = filter_of(call)?
-            return site.answer(call, "Workflows", list_html(w, admin_list(w, pool, cx, any, f)?, f)?)
+            return site.answer(call, "Workflows", list_html(w, admin_list(w, pool, cx, any, f)?, f)?)?
         }
         let id = call.param("id")?
         let shown: Option<AdminPayload> = .None
@@ -45,7 +45,7 @@ pub layer WithAdminPages(w: seroni.workflow.Workflows, pool: sql.pg.Pool, site: 
         }
         let d = admin_run(w, pool, cx, any, id)?
         let live = site.listener("workflow-live", "$PAGES/$id", [d.run.topic.clone()], ticket_path)?
-        let page = site.answer(call, "${d.run.workflow} $id", run_html(w, cx, d, shown, wrong, live)?)
+        let page = site.answer(call, "${d.run.workflow} $id", run_html(w, cx, d, shown, wrong, live)?)?
         if wrong is .Some(e) && !seroni.pages.from_open_page(call.head) { page.status = e.kind.status() }
         page
     }
