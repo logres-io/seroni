@@ -400,6 +400,27 @@ try:
     check("a service cannot hold the streams itself", (lambda r: (r[0], "push gateway" in r[1]))(sync(PUSH_DRIVER="postgres")), (1, True))
     check("a path without an address is refused", sync(LOGRES_SUBSCRIPTION_TARGET_BASE_URL="")[0], 1)
 
+    # A photo goes from the client to the store by a signed link, and comes back by another.
+    def photo(size, kind="image/png", bearer=other, order=placed): return raw("POST", f"/orders/{order}/photo", json.dumps({"contentType": kind, "size": size}), Authorization=bearer, Content_Type="application/json")
+    def follow(url, method="GET", body=None, **headers): return raw(method, url[len(APP):], body, **headers)
+    picture = os.urandom(3 << 20)
+    check("no link for a file that is too large or no picture", sorted(json.loads(photo(10485761, "text/html").text)["details"]), ["contentType", "size"])
+    check("nor for another client's order", photo(1, order=order).status, 404)
+    link = json.loads(photo(len(picture)).text)
+    check("the link", (link["method"], link["url"].startswith(APP + "/object-stores/photos?v=1&key=orders%2F" + placed), link["contentType"]), ("PUT", True, "image/png"))
+    check("a link that was changed", json.loads(follow(link["url"].replace("len=", "len=1"), "PUT", picture, Content_Type="image/png").text)["error"], "SIGNED_URL_INVALID")
+    check("another length or type", [follow(link["url"], "PUT", b, Content_Type=t).status for b, t in ((b"x", "image/png"), (picture, "text/html"))], [400, 400])
+    check("more than the store takes", follow(link["url"], "PUT", b"", Content_Type="image/png", Content_Length=str(64 * 1024 * 1024 + 1)).status, 413)
+    check("no photo yet", follow(raw("GET", f"/orders/{placed}/photo", Authorization=other).headers["Location"]).status, 404)
+    check("three megabytes go up", (lambda r: (r.status, r.text))(follow(link["url"], "PUT", picture, Content_Type="image/png")), (200, ""))
+    r = raw("GET", f"/orders/{placed}/photo", Authorization=other)
+    shown = http.client.HTTPConnection("127.0.0.1", PORT, timeout=15); shown.request("GET", r.headers["Location"][len(APP):]); got = shown.getresponse(); data = got.read()
+    check("and come back, shut in", (r.status, got.status, data == picture, got.getheader("Content-Type"), got.getheader("Content-Security-Policy"), got.getheader("X-Content-Type-Options"), got.getheader("Cache-Control")), (302, 200, True, "image/png", "sandbox; default-src 'none'", "nosniff", "private, no-store"))
+    shown.request("HEAD", r.headers["Location"][len(APP):]); got = shown.getresponse(); got.read()
+    check("a link answers HEAD", (got.status, got.getheader("Content-Length")), (200, str(len(picture))))
+    check("a link to read does not write", follow(r.headers["Location"], "PUT", "x", Content_Type="image/png").status, 403)
+    check("no signature is in the log", "sig=" in open(log.name).read(), False)
+
     # Tools for agents. A token for the endpoint opens nothing else, and one for the platform opens no tool.
     def agent(scope="orders:admin:mcp:call orders:order:*", **claims):
         return token({"aud": APP + "/mcp", "token_use": "api", "type": "SERVICE", "sub": "svc_agent", "scope": scope, "clients": ["clt_7:agents"], **claims})

@@ -1,0 +1,141 @@
+/// The store in memory, for tests, and the store in a folder, for local work.
+namespace seroni.objectstore
+
+/// It forgets everything when the process ends. Its links are routes of the service: `WithObjects` with the same `Links`.
+pub layer Objects.Memory(links: Links): Objects needs { std.sys.Clock } {
+    let kept: std.sync.Shared<std.sync.Mutex<Map<str, Object>>> = std.sync.Shared.new_mutex<Map<str, Object>>(Map.new())
+
+    fn put(key: str, value: Object) fails { StoreError } {
+        check_put(key, value, links.max)?
+        std.sync.Shared.with_mutex(kept, { mut m => { m.insert(key.clone(), Object { content: value.content.clone(), content_type: type_or_default(value.content_type) }) } })
+    }
+    fn get(key: str) -> Option<Object> fails { StoreError } {
+        check_key(key)?
+        std.sync.Shared.with_mutex(kept, { mut m => match m.lookup(key) { .Some(o) => .Some(o.twin()), .None => .None } })
+    }
+    fn delete(key: str) fails { StoreError } {
+        check_key(key)?
+        std.sync.Shared.with_mutex(kept, { mut m => { let _ = m.remove(key) } })
+    }
+    fn list(prefix: str, after: str, limit: u64) -> Page fails { StoreError } {
+        check_page(prefix, after, limit)?
+        let all: Vec<Entry> = std.sync.Shared.with_mutex(kept, { mut m => sizes(m) })
+        page_of(mut all, prefix, after, limit)
+    }
+    fn read_url(key: str, link: Link) -> SignedUrl fails { StoreError } { links.read(key, link)? }
+    fn write_url(key: str, upload: Upload) -> SignedUrl fails { StoreError } { links.write(key, upload)? }
+}
+
+priv fn sizes(m: Map<str, Object>) -> Vec<Entry> { [Entry { key: k.clone(), size: match m.lookup(k) { .Some(o) => o.content.len(), .None => 0 } } for k in m.keys()] }
+
+priv fn check_put(key: str, value: Object, max: u64) fails { StoreError } {
+    check_key(key)?
+    check_type(value.content_type)?
+    check_size(value.content.len(), max)?
+}
+
+/// A folder that a store may use.
+pub struct Folder { priv root: str }
+
+/// Everything in it that is not hidden is a value. Only where `APP_ENV` is `local` or `test`.
+pub fn Folder.open(path: str, environment: str) -> Folder needs { std.sys.Fs } fails { StoreError } {
+    if environment != "local" && environment != "test" { fail no("an object store in a folder is only for APP_ENV local or test") }
+    if !path.starts_with("/") { fail no("the folder of an object store is an absolute path") }
+    std.sys.Fs.make_dir_all(path) catch { e => fail StoreError.Failed { why: "the folder of the object store cannot be made: $e" } }
+    Folder { root: std.sys.Fs.resolve(path) catch { e => fail StoreError.Failed { why: "the folder of the object store cannot be read: $e" } } }
+}
+
+/// The files are those of the other languages: a value under its key, and beside it `.<name>.content-type`. When a put
+/// changes the type, a reader may see the new value with the old type for a moment.
+pub layer Objects.Folder(at: Folder, links: Links): Objects needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    fn put(key: str, value: Object) fails { StoreError } {
+        check_put(key, value, links.max)?
+        let (dir, name) = place(at.root, key)
+        std.sys.Fs.make_dir_all(dir) catch { e => fail broken("write", key, "$e") }
+        if !inside(at.root, dir, key)? { fail broken("write", key, "it leads outside the folder") }
+        replace(dir, name, value.content, key)?
+        let kind = "$dir/.$name.content-type"
+        if type_or_default(value.content_type) == DEFAULT_TYPE { forget(kind, key)? } else {
+            replace(dir, ".$name.content-type", bytes_of(value.content_type), key)?
+        }
+    }
+    fn get(key: str) -> Option<Object> fails { StoreError } {
+        check_key(key)?
+        let (dir, name) = place(at.root, key)
+        let size = match look("$dir/$name", key)? { .Some(n) => n, .None => return .None }
+        if !inside(at.root, "$dir/$name", key)? { fail broken("read", key, "it leads outside the folder") }
+        if size > links.max { fail broken("read", key, "it has $size bytes, more than ${links.max}") }
+        let content = std.sys.Fs.read("$dir/$name") catch { e => fail broken("read", key, "$e") }
+        let kind = "$dir/.$name.content-type"
+        let content_type = DEFAULT_TYPE
+        if look(kind, key)? is .Some(_) {
+            content_type = std.sys.Fs.read_text(kind) catch { _ => fail broken("read", key, "its content type cannot be read") }
+            if content_type.is_empty() || (try check_type(content_type)) is .Err(_) { fail broken("read", key, "its content type is not one") }
+        }
+        .Some(Object { content, content_type })
+    }
+    fn delete(key: str) fails { StoreError } {
+        check_key(key)?
+        let (dir, name) = place(at.root, key)
+        if look("$dir/$name", key)? is .None { return }
+        if !inside(at.root, dir, key)? { fail broken("delete", key, "it leads outside the folder") }
+        forget("$dir/$name", key)?
+        forget("$dir/.$name.content-type", key)?
+    }
+    fn list(prefix: str, after: str, limit: u64) -> Page fails { StoreError } {
+        check_page(prefix, after, limit)?
+        let all: Vec<Entry> = []
+        let open: Vec<str> = [""]
+        while !open.is_empty() {
+            let dir = open.pop() ?? ""
+            for e in std.sys.Fs.list("${at.root}/$dir") catch { x => fail broken("list", dir, "$x") } {
+                let key = "$dir${e.name}"
+                // Hidden files are the store's own.
+                if (try check_key(key)) is .Err(_) { continue }
+                match e.kind {
+                    .Dir => open.push("$key/")
+                    .File => if look("${at.root}/$key", key)? is .Some(size) { all.push(Entry { key, size }) }
+                    _ => {}
+                }
+            }
+        }
+        page_of(mut all, prefix, after, limit)
+    }
+    fn read_url(key: str, link: Link) -> SignedUrl fails { StoreError } { links.read(key, link)? }
+    fn write_url(key: str, upload: Upload) -> SignedUrl fails { StoreError } { links.write(key, upload)? }
+}
+
+priv fn broken(what: str, key: str, why: str) -> StoreError { .Failed { why: "cannot $what '$key': $why" } }
+
+/// The folder and the name of a key's file.
+priv fn place(root: str, key: str) -> (str, str) {
+    let parts = key.split("/")
+    let name = parts.pop() ?? ""
+    if parts.is_empty() { (root.clone(), name) } else { ("$root/${std.text.join(parts, "/")}", name) }
+}
+
+/// The size of the file, or `.None` when there is none.
+priv fn look(path: str, key: str) -> Option<u64> needs { std.sys.Fs } fails { StoreError } {
+    let there = std.sys.Fs.exists(path) catch { e => fail broken("read", key, "$e") }
+    if !there { return .None }
+    let s = std.sys.Fs.stat(path) catch { std.sys.IoError { kind, path: at } => { if kind == .NotFound { return .None }; fail broken("read", key, "${std.sys.io(kind, at)}") } }
+    if s.kind == .Dir { fail broken("read", key, "other keys begin with it") }
+    .Some(s.len)
+}
+
+/// Whether the path is under the root when every link in it is followed.
+priv fn inside(root: str, path: str, key: str) -> bool needs { std.sys.Fs } fails { StoreError } {
+    let real = std.sys.Fs.resolve(path) catch { e => fail broken("read", key, "$e") }
+    real == root || real.starts_with("$root/")
+}
+
+priv fn replace(dir: str, name: str, content: Vec<u8>, key: str) needs { std.sys.Fs, std.sys.Random } fails { StoreError } {
+    let id = std.enc.hex_str(std.sys.Random.bytes(12) catch { _ => fail broken("write", key, "no system randomness") })
+    let temporary = "$dir/.$id.tmp"
+    std.sys.Fs.write(temporary, content) catch { e => { let _ = try std.sys.Fs.remove(temporary); fail broken("write", key, "$e") } }
+    std.sys.Fs.rename(temporary, "$dir/$name") catch { e => { let _ = try std.sys.Fs.remove(temporary); fail broken("write", key, "$e") } }
+}
+
+priv fn forget(path: str, key: str) needs { std.sys.Fs } fails { StoreError } {
+    std.sys.Fs.remove(path) catch { std.sys.IoError { kind, path: at } => { if kind == .NotFound { return }; fail broken("delete", key, "${std.sys.io(kind, at)}") } }
+}

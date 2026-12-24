@@ -1,0 +1,101 @@
+/// Keys for AWS: from the environment, or from the role of an ECS task, which gets new ones before they end. Profiles,
+/// instance roles and web identities are not read.
+namespace seroni.aws
+
+/// It has no `Show`, so that it cannot get into a log.
+pub struct Keys {
+    pub id: str,
+    pub secret: str,
+    pub token: str = "",
+    /// When they stop working.
+    pub until: Option<std.time.Timestamp> = .None,
+}
+
+priv fn Keys.twin(k: Keys) -> Keys { Keys { id: k.id.clone(), secret: k.secret.clone(), token: k.token.clone(), until: k.until } }
+
+/// Why there are no keys. It never repeats what was read.
+@derive(Eq, Show)
+pub struct NoKeys { pub why: str }
+
+pub enum Source {
+    Fixed(Keys),
+    /// The address at the agent of the container.
+    Container(str),
+}
+
+/// Where this process finds its keys. The environment goes first, as in the SDKs of AWS.
+pub fn source() -> Source needs { std.sys.Env } fails { NoKeys } {
+    let id = std.sys.Env.var("AWS_ACCESS_KEY_ID") ?? ""
+    let secret = std.sys.Env.var("AWS_SECRET_ACCESS_KEY") ?? ""
+    if !id.is_empty() && !secret.is_empty() { return .Fixed(Keys { id, secret, token: std.sys.Env.var("AWS_SESSION_TOKEN") ?? "" }) }
+    if !id.is_empty() || !secret.is_empty() { fail NoKeys { why: "only one of AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY is set" } }
+    let path = std.sys.Env.var("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI") ?? ""
+    if !path.starts_with("/") { fail NoKeys { why: "there are no AWS keys: neither AWS_ACCESS_KEY_ID nor the role of a container" } }
+    .Container("$AGENT$path")
+}
+
+/// `AWS_REGION`, else `AWS_DEFAULT_REGION`.
+pub fn zone() -> Option<str> needs { std.sys.Env } {
+    for name in ["AWS_REGION", "AWS_DEFAULT_REGION"] {
+        let found = std.sys.Env.var(name) ?? ""
+        if !found.is_empty() { return .Some(found) }
+    }
+    .None
+}
+
+pub shareable service Credentials {
+    fn current() -> Keys fails { NoKeys }
+}
+
+priv const AGENT: str = "http://169.254.170.2"
+/// New ones are asked for five minutes before the old ones end.
+priv const EARLY: i64 = 300000000000
+
+pub layer Credentials.Of(move from: Source): Credentials
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+    let kept: std.sync.Shared<std.sync.Mutex<Option<Keys>>> = std.sync.Shared.new_mutex<Option<Keys>>(.None)
+
+    fn current() -> Keys fails { NoKeys } {
+        let url = match from {
+            .Fixed(k) => return k.twin()
+            .Container(u) => u.clone()
+        }
+        let now = std.sys.Clock.wall().ns
+        let known: Option<Keys> = std.sync.Shared.with_mutex(kept, { mut k => match k { .Some(x) => .Some(x.twin()), .None => .None } })
+        if known is .Some(k) && lasts(k, now + EARLY) { return k.twin() }
+        // Two that ask at once each get keys, which does no harm.
+        match (try ask(url)) {
+            .Ok(k) => {
+                std.sync.Shared.with_mutex(kept, { mut old => { old = .Some(k.twin()) } })
+                k.twin()
+            }
+            .Err(e) => {
+                if known is .Some(k) && lasts(k, now) { return k.twin() }
+                fail NoKeys { why: e.why.clone() }
+            }
+        }
+    }
+}
+
+priv fn lasts(k: Keys, at: i64) -> bool { match k.until { .Some(t) => at < t.ns, .None => true } }
+
+/// The agent is on a link-local address without TLS, which the service's own client refuses.
+priv fn ask(url: str) -> Keys needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { NoKeys } {
+    provide { http.DnsLookup } { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let wait = http.ClientTimeout { connect_ms: 2000, headers_ms: 5000, total_ms: 5000, idle_ms: 5000 }
+        let r = http.Client.execute(http.ClientRequest.get(url).with_timeout(wait).with_max_response_bytes(65536)) catch { _ => fail NoKeys { why: "the container's agent gave no AWS keys: it did not answer" } }
+        if r.status != 200 { fail NoKeys { why: "the container's agent gave no AWS keys: status ${r.status}" } }
+        parse(r.bytes())?
+    } }
+}
+
+@derive(std.Json)
+priv struct Answer { AccessKeyId: str = "", SecretAccessKey: str = "", Token: str = "", Expiration: str = "" }
+
+priv fn parse(body: [u8]) -> Keys fails { NoKeys } {
+    let text = std.text.from_utf8_slice(body) catch { _ => fail NoKeys { why: "the container's agent gave no AWS keys: not text" } }
+    let a = std.json.decode<Answer>(text) catch { _ => fail NoKeys { why: "the container's agent gave no AWS keys: not the JSON that was expected" } }
+    if a.AccessKeyId.is_empty() || a.SecretAccessKey.is_empty() { fail NoKeys { why: "the container's agent gave no AWS keys: some are missing" } }
+    let until = std.time.parse_rfc3339(a.Expiration) catch { _ => fail NoKeys { why: "the container's agent gave AWS keys without their end" } }
+    Keys { id: a.AccessKeyId, secret: a.SecretAccessKey, token: a.Token, until: .Some(until) }
+}

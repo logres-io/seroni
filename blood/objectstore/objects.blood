@@ -1,0 +1,205 @@
+/// Object stores (object-stores contract). A store keeps whole values by key, and signs links with which a browser reads or
+/// writes one value itself. The code that uses it is the same for every store.
+namespace seroni.objectstore
+
+pub struct Object {
+    pub content: Vec<u8>,
+    /// A media type. An empty one is stored as `application/octet-stream`.
+    pub content_type: str = "",
+}
+pub fn Object.twin(o: Object) -> Object { Object { content: o.content.clone(), content_type: o.content_type.clone() } }
+
+@derive(Eq, Show)
+pub enum StoreError {
+    /// What was asked for is not allowed: a key, a type, a size, a time. Nothing was stored.
+    Refused { why: str },
+    /// The store failed. Seroni does not try again.
+    Failed { why: str },
+    /// This store cannot do it.
+    Unsupported { why: str },
+}
+
+/// As the error of a use case. A value that a caller chose should be checked before; here a refusal is a bug.
+pub fn StoreError.error(e: StoreError) -> seroni.Error {
+    match e {
+        .Refused { why } => seroni.internal("OBJECT_REFUSED", why)
+        .Failed { why } => seroni.internal("OBJECT_STORE_FAILED", why)
+        .Unsupported { why } => seroni.internal("OBJECT_STORE_UNSUPPORTED", why)
+    }
+}
+
+@derive(Eq, Show)
+pub struct Entry { pub key: str, pub size: u64 }
+
+/// `next` is the key to go on after, when there may be more.
+@derive(Eq, Show)
+pub struct Page { pub entries: Vec<Entry>, pub next: Option<str> = .None }
+
+/// What a link may do. A link is a credential: whoever has it may do this until it ends, so authorise first.
+pub struct Link {
+    /// 1 to 604800.
+    pub seconds: i64 = 900,
+    /// For a read: the browser saves the value under this name.
+    pub download_as: Option<str> = .None,
+}
+/// A link for one upload: exactly this many bytes, of exactly this type.
+pub struct Upload { pub content_type: str = "", pub size: u64, pub seconds: i64 = 900 }
+
+/// It shows as `[signed url]`: never log or store the URL itself.
+pub struct SignedUrl {
+    pub method: str,
+    pub url: str,
+    /// What the client must send.
+    pub headers: Vec<(str, str)> = [],
+    pub until: std.time.Timestamp,
+}
+impl std.Show for SignedUrl { fn show(_x: Self, mut s: str) { s.push("[signed url]") } }
+
+pub shareable service Objects {
+    /// Replaces an earlier value and its type. A reader sees the old one or the new one.
+    fn put(key: str, value: Object) fails { StoreError }
+    fn get(key: str) -> Option<Object> fails { StoreError }
+    /// It is no error when there is none.
+    fn delete(key: str) fails { StoreError }
+    /// Keys that begin with `prefix` (a key, or one with a `/` after it, or nothing) and come after `after`, in the order
+    /// of their bytes. `clients/c1` also begins `clients/c10/x`, so end the prefix of a client with `/`.
+    fn list(prefix: str, after: str, limit: u64) -> Page fails { StoreError }
+    /// It does not look whether there is a value.
+    fn read_url(key: str, link: Link) -> SignedUrl fails { StoreError }
+    fn write_url(key: str, upload: Upload) -> SignedUrl fails { StoreError }
+}
+
+pub const DEFAULT_TYPE: str = "application/octet-stream"
+/// 64 MiB, for a value that is held in memory.
+pub const DEFAULT_MAX_BYTES: u64 = 67108864
+/// 5 GiB, for one that a client sends to the store itself.
+pub const DEFAULT_MAX_UPLOAD: u64 = 5368709120
+pub const MAX_PAGE: u64 = 1000
+
+pub fn type_or_default(t: str) -> str { if t.is_empty() { DEFAULT_TYPE } else { t.clone() } }
+
+priv fn bytes_of(s: str) -> Vec<u8> { let b: [u8] = s; std.slice.to_vec(b) }
+priv fn no(why: str) -> StoreError { .Refused { why: why.clone() } }
+priv fn is_alnum(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') }
+
+/// 1 to 512 characters; segments with one `/` between them, each of letters, digits, `.`, `-` and `_`, beginning with a
+/// letter or a digit.
+pub fn check_key(key: str) fails { StoreError } {
+    if key.len() < 1 || key.len() > 512 { fail no("a key is 1 to 512 characters, not ${key.len()}") }
+    let bytes: [u8] = key
+    let begins = true
+    for c in bytes {
+        if is_alnum(c) { begins = false; continue }
+        if begins || !(c == '/' || c == '.' || c == '-' || c == '_') { fail no("a segment of a key is letters, digits, '.', '-' and '_', and begins with a letter or a digit") }
+        begins = c == '/'
+    }
+    if begins { fail no("a key does not end with '/'") }
+}
+
+pub fn check_prefix(prefix: str) fails { StoreError } {
+    if prefix.is_empty() { return }
+    check_key(prefix.strip_suffix("/") ?? prefix.clone())?
+}
+
+pub fn check_download_name(name: str) fails { StoreError } {
+    if name.len() > 255 || name.contains("/") { fail no("a download name is one segment of a key, of at most 255 characters") }
+    check_key(name)?
+}
+
+pub fn check_seconds(n: i64) fails { StoreError } {
+    if n < 1 || n > 604800 { fail no("a link works for 1 second to 7 days, not $n seconds") }
+}
+
+pub fn check_size(n: u64, max: u64) fails { StoreError } { if n > max { fail no("the value has $n bytes, and the store takes at most $max") } }
+
+/// Everything about an upload, and the type that is signed.
+pub fn check_upload(u: Upload, max: u64) -> str fails { StoreError } {
+    check_type(u.content_type)?
+    check_seconds(u.seconds)?
+    if u.size < 1 { fail no("an upload has 1 byte or more") }
+    check_size(u.size, max)?
+    type_or_default(u.content_type)
+}
+
+pub fn check_page(prefix: str, after: str, limit: u64) fails { StoreError } {
+    check_prefix(prefix)?
+    if !after.is_empty() { check_key(after)? }
+    if limit < 1 || limit > MAX_PAGE { fail no("a page has 1 to 1000 keys, not $limit") }
+}
+
+/// At most 255 printable ASCII characters, and a media type: `type`, `type/subtype`, with `; name=value` after it.
+pub fn check_type(t: str) fails { StoreError } {
+    if t.is_empty() { return }
+    if t.len() > 255 { fail no("a content type has at most 255 characters") }
+    let bytes: [u8] = t
+    for c in bytes { if c < 32 || c > 126 { fail no("a content type is printable ASCII") } }
+    if !is_media_type(bytes) { fail no("the content type is not a media type") }
+}
+
+priv fn is_token(c: u8) -> bool {
+    if is_alnum(c) { return true }
+    for x in b"!#$%&'*+-.^_`{|}~" { if x == c { return true } }
+    false
+}
+priv fn token_end(b: [u8], from: u64) -> u64 { let i = from; while i < b.len() && is_token(b[i]) { i += 1 }; i }
+priv fn after_spaces(b: [u8], from: u64) -> u64 { let i = from; while i < b.len() && b[i] == ' ' { i += 1 }; i }
+
+/// It decides as Go's `mime.ParseMediaType` does.
+priv fn is_media_type(b: [u8]) -> bool {
+    let begin = after_spaces(b, 0)
+    let i = token_end(b, begin)
+    if i == begin { return false }
+    if i < b.len() && b[i] == '/' {
+        let sub = i + 1
+        i = token_end(b, sub)
+        if i == sub { return false }
+    }
+    i = after_spaces(b, i)
+    let seen: Vec<(str, str)> = []
+    while i < b.len() {
+        if b[i] != ';' { return false }
+        let name_from = after_spaces(b, i + 1)
+        // One `;` at the end is allowed.
+        if name_from == b.len() { return true }
+        i = token_end(b, name_from)
+        if i == name_from { return false }
+        let name = std.text.ascii_lower_str(std.text.from_utf8_lossy(b[name_from..i]))
+        i = after_spaces(b, i)
+        if i >= b.len() || b[i] != '=' { return false }
+        i = after_spaces(b, i + 1)
+        let value = std.bytes.Bytes.new()
+        if i < b.len() && b[i] == '"' {
+            i += 1
+            let closed = false
+            while i < b.len() {
+                if b[i] == '"' { closed = true; i += 1; break }
+                if b[i] == '\\' && i + 1 < b.len() && !is_token(b[i + 1]) && b[i + 1] != ' ' { i += 1 }
+                value.push_byte(b[i])
+                i += 1
+            }
+            if !closed { return false }
+        } else {
+            let end = token_end(b, i)
+            if end == i { return false }
+            value.push_bytes(b[i..end])
+            i = end
+        }
+        let got = std.text.from_utf8_lossy(value.view_of())
+        for (n, v) in seen { if n == name && v != got { return false } }
+        seen.push((name, got))
+        i = after_spaces(b, i)
+    }
+    true
+}
+
+/// The page of keys that are all in memory.
+priv fn page_of(mut all: Vec<Entry>, prefix: str, after: str, limit: u64) -> Page {
+    all.sort_by { a, b => a.key.cmp(b.key) }
+    let found: Vec<Entry> = []
+    for e in all {
+        if !e.key.starts_with(prefix) || (!after.is_empty() && !(e.key.cmp(after) is .Greater)) { continue }
+        if found.len() == limit { let last = found[limit - 1].key.clone(); return Page { entries: found, next: .Some(last) } }
+        found.push(e.clone())
+    }
+    Page { entries: found }
+}

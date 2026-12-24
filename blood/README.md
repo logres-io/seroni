@@ -22,6 +22,9 @@ writes, because the port is not released.
 | `workflow` (`seroni.workflow`) | durable workflows in PostgreSQL: the states, their diagram, the engine, the repair |
 | `logres-workflows` (`seroni.logres.workflows`) | the route that the platform's wake-ups come to, and the repair beside the server |
 | `mcp` (`seroni.mcp`) | chosen routes as tools for AI agents, over the Model Context Protocol |
+| `objectstore` (`seroni.objectstore`) | named values by key: in memory, in a folder, and the links with which a browser reads or writes one |
+| `objectstore-s3` (`seroni.objectstore.s3`) | the same store in Amazon S3, on [blood-aws](https://github.com/adonm/blood-aws) (Apache-2.0) |
+| `aws` (`seroni.aws`) | the keys for AWS: from the environment, or the role of an ECS task |
 | `pages` (`seroni.pages`) | pages that the service renders, and `<fc-push>`, which updates an open one |
 | `metrics` (`seroni.metrics`) | counters, gauges and timers, in the text that Prometheus reads |
 | `mail` (`seroni.mail`) | messages, and what is checked before one is sent |
@@ -176,6 +179,33 @@ address opens it, and such a token opens nothing else. So an agent asks the plat
 the address (`mcp.public-url`), which `sync` declares when `Definitions.resources` has it. Its role needs
 `{application}:admin:mcp:call` beside the permissions of the tools. `endpoint_of` wants a limit, usually by `.Principal`.
 
+## Object stores
+
+`seroni.objectstore.Objects` keeps whole values by key: `put`, `get`, `delete`, `list`. Provide one store:
+
+```blood
+provide { seroni.aws.Credentials.Of(seroni.aws.source()?) } {
+    provide { seroni.objectstore.s3.Objects(seroni.objectstore.s3.Bucket { name: "acme-files", zone: "eu-west-1", prefix: "orders" }) } { .. }
+}
+```
+
+or `Objects.Memory(links)` in tests, or `Objects.Folder(folder, links)`, which is refused unless `APP_ENV` is `local` or `test`.
+Check `bucket.problems()` at the start, and `bucket.reach()` where the role has `s3:ListBucket`. A service with a second store
+declares a service of its own over it.
+
+`read_url` and `write_url` sign a link, with which a browser fetches or sends one value itself. An upload is for exactly one
+size and type. **A link is a credential:** check the caller first, keep it short, and never log or store it; it shows as
+`[signed url]`. With the keys of a role a link to S3 ends when those keys do, and `until` says when. S3 checks its own links;
+those of the other two stores are routes of the service, `WithObjects(links)`, with the settings `object-stores.signed-urls.*`.
+A browser may call S3 only when the bucket's CORS rules allow the page. The example does this with the photo of a parcel.
+
+The tests of `objectstore-s3` need a server that checks signatures, with a bucket `seroni-test` (`SERONI_TEST_S3_ENDPOINT`):
+
+```sh
+docker run --rm -p 54567:9000 -e RUSTFS_ACCESS_KEY=test -e RUSTFS_SECRET_KEY=test-secret rustfs/rustfs
+curl -X PUT --aws-sigv4 aws:amz:us-east-1:s3 --user test:test-secret http://127.0.0.1:54567/seroni-test
+```
+
 ## Pages that show a change at once
 
 `seroni.pages` is for pages that the service renders itself. `site.answer(call, title, content)` answers with a whole
@@ -323,6 +353,7 @@ A test provides `seroni.trace.Spans.None`.
 | `config/config.json`, `config/dotenv.json` | every case | |
 | `migrations/outbox.json`, `outbox/outbox.json`, `outbox/outbox-push.json`, `outbox/outbox-timers.json` | every case | |
 | `push/topics.json`, `push/mint.json` | every case | |
+| `objectstore/keys.json` | every case | |
 | `mail/messages.json` | 57 of 58 cases | the zero instant as an expiry: Blood has an `Option` |
 | `mail/smtp.json` | every case, byte for byte | |
 | `push/tickets.json` | the key set; the rest is for the gateway | |
@@ -386,5 +417,10 @@ A test provides `seroni.trace.Spans.None`.
 - **A dropped metric is counted, not logged.** The other languages also warn once.
 - **Of pages, these are not built:** the kit's components and its style sheet, translations, streams that the service holds
   itself, and compression. The page policy allows `'unsafe-eval'`, which Datastar needs.
+- **Of object stores, these are not built:** streams, uploads in parts and their clean-up (`object-stores.uploads.*`), several
+  named stores. A value is held in memory, 64 MiB at most unless a store says
+  otherwise; an upload by a link to S3 may have 5 GiB. It was tested with RustFS and LocalStack, not with Amazon S3.
+- **AWS keys** come from the environment or an ECS task's role. Profiles, instance roles and web identities are not read.
+- **A body over a route's limit** is refused by Blood itself, with a plain `413` and no envelope, when the limit is 1 MiB or more.
 - **Of MCP, these are not built:** `mcp.accept-issuer-audience`, which the other languages have for one release only, and
   keeping the spans of a call because its caller asks for it.

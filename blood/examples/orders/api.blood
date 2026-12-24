@@ -15,6 +15,15 @@ priv struct OrderView {
     id: str, version: i64, customer: str, quantity: i64,
     @seroni.http.Described(one_of: "PLACED,CANCELLED,SHIPPED") status: str,
 }
+/// The photo of a parcel, which the client sends to the store itself.
+@derive(std.Json, seroni.http.Described)
+priv struct NewPhoto {
+    @seroni.http.Described(one_of: "image/jpeg,image/png") contentType: str = "",
+    @seroni.http.Described(min: 1, max: 10485760) size: i64 = 0,
+}
+/// Send exactly the announced bytes to `url`, with this content type, before `expiresAt`.
+@derive(std.Json, seroni.http.Described)
+priv struct UploadView { method: str, url: str, contentType: str, expiresAt: str }
 @derive(std.Json, seroni.http.Described)
 priv struct OrderList { items: Vec<OrderView> }
 
@@ -32,6 +41,9 @@ pub fn routes() -> Vec<seroni.http.Route> {
         orders.post("placeOrder", "", .Permission(PLACE)).describe("Place an order")
             .takes(seroni.http.model<NewOrder>()).answers(201, seroni.http.model<OrderView>())
             .rate(seroni.http.Limit { name: "place-order", policy: seroni.http.per_minute(300).with_burst(50), by: .Client }).once(),
+        order.post("addPhoto", "/photo", .Permission(PLACE)).describe("Get a link to upload the parcel's photo")
+            .takes(seroni.http.model<NewPhoto>()).answers(201, seroni.http.model<UploadView>()),
+        seroni.http.get("photo", "/orders/{id}/photo", .Permission(READ)),
         order.post("cancelOrder", "/cancel", .Permission(CANCEL)).describe("Cancel an order")
             .takes(seroni.http.model<Cancel>()).answers(200, seroni.http.model<OrderView>())
             .error(409, "ORDER_SHIPPED", "a shipped order cannot be cancelled").once(),
@@ -43,7 +55,7 @@ priv fn view_of(o: Order) -> OrderView {
 }
 
 pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site): seroni.http.Api needs {
-    seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
+    seroni.objectstore.Objects, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
     seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> { routes() }
@@ -70,6 +82,18 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site): 
                 let o = one(mut lease.conn, call.param("id")?, cx)?
                 site.answer(call, "Order ${o.id}", order_html(site, o)?)
             }
+            // The caller may see the order: only then a link is signed. It is short, because whoever has it can use it.
+            "addPhoto" => {
+                let o = one(mut lease.conn, call.param("id")?, cx)?
+                let body: NewPhoto = call.json()?
+                let link = seroni.objectstore.Objects.write_url(photo_key(o), seroni.objectstore.Upload { size: body.size.to_u64(), content_type: body.contentType.clone(), seconds: 300 }) catch { e => fail e.error() }
+                http.Response.json(201, UploadView { method: link.method.clone(), url: link.url.clone(), contentType: body.contentType.clone(), expiresAt: std.time.format_rfc3339(link.until) })
+            }
+            "photo" => {
+                let o = one(mut lease.conn, call.param("id")?, cx)?
+                let link = seroni.objectstore.Objects.read_url(photo_key(o), seroni.objectstore.Link { seconds: 60 }) catch { e => fail e.error() }
+                http.Response.empty(302).with_header("Location", link.url).with_header("Cache-Control", "no-store")
+            }
             "placeOrder" => {
                 let body: NewOrder = call.json()?
                 let id = seroni.new_id("ord")
@@ -88,6 +112,9 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, site: seroni.pages.Site): 
         }
     }
 }
+
+/// Of the order that was read, never of the request.
+priv fn photo_key(o: Order) -> str { "orders/${o.id}/photo" }
 
 priv fn one(mut db: pg.Conn, id: str, cx: seroni.Context) -> Order needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
     let rows = seroni.data.query_in(mut db, cx, find(id, cx.client)) catch { e => fail seroni.internal("DATABASE", "$e") }

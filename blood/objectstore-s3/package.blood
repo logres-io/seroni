@@ -1,0 +1,14 @@
+/// The object store in Amazon S3, or in a service that speaks its protocol.
+Package {
+    name: "seroni.objectstore.s3"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni.aws", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "seroni.objectstore", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        // v0.2.2. Its signer and its S3 requests were read at this commit: read what changed before moving it.
+        Dep { name: "aws", source: .Git { url: "https://github.com/adonm/blood-aws.git", rev: "e03c024e9a3692ea6ab9dc8ba4625bb9022a3676" }, caps: [] }
+    ]
+}

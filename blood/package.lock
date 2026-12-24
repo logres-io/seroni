@@ -1,6 +1,13 @@
 Lock {
   deps: [
     LockedDep {
+      name: "aws"
+      url: "https://github.com/adonm/blood-aws.git"
+      version: "0.2.0"
+      commit: "e03c024e9a3692ea6ab9dc8ba4625bb9022a3676"
+      hash: "blake3:c34976c20674909efb4580006cd0a588d55f82ef2ea825ad5271a5549b117d56"
+    }
+    LockedDep {
       name: "http"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

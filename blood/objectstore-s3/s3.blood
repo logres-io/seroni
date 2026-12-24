@@ -1,0 +1,167 @@
+/// Requests to S3. Signatures, addresses and XML are those of blood-aws; the rest is the object-stores contract.
+namespace seroni.objectstore.s3
+
+/// A bucket, which must exist already.
+pub struct Bucket {
+    pub name: str,
+    pub zone: str,
+    /// Every key goes under it. It is a key itself.
+    pub prefix: str = "",
+    /// A service that is not Amazon's: its keys are then in the path, and not the bucket in the host.
+    pub endpoint: str = "",
+    /// Of a value that is held in memory.
+    pub max_bytes: u64 = seroni.objectstore.DEFAULT_MAX_BYTES,
+    /// Of an upload that a client sends to S3 itself.
+    pub max_upload: u64 = seroni.objectstore.DEFAULT_MAX_UPLOAD,
+}
+
+/// Everything that is wrong with it, before anything is asked of S3.
+pub fn Bucket.problems(b: Bucket) -> Vec<str> {
+    let all: Vec<str> = []
+    let name: [u8] = b.name
+    let good = name.len() >= 3 && name.len() <= 63 && !b.name.contains("..")
+    for i in 0..name.len() {
+        let c = name[i]
+        let plain = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+        if !(plain || ((c == '-' || c == '.') && i > 0 && i + 1 < name.len())) { good = false }
+    }
+    if !good { all.push("'${b.name}' is not the name of an S3 bucket") }
+    if b.zone.is_empty() { all.push("the S3 bucket '${b.name}' has no region: set AWS_REGION") }
+    if !b.prefix.is_empty() && (try seroni.objectstore.check_key(b.prefix)) is .Err(_) { all.push("the prefix of the S3 bucket '${b.name}' is not a key") }
+    if !b.endpoint.is_empty() && ((try http.parse_url(b.endpoint)) is .Err(_) || b.endpoint.contains("?") || b.endpoint.contains("@")) { all.push("the endpoint of the S3 bucket '${b.name}' is not a URL") }
+    if b.max_bytes < 1 || b.max_upload < 1 { all.push("a limit of the S3 bucket '${b.name}' is 0") }
+    all
+}
+
+priv fn Bucket.config(b: Bucket) -> aws.S3UrlConfig {
+    // A name with a dot does not fit the certificate of the host-style address.
+    aws.S3UrlConfig { endpoint: b.endpoint.clone(), aws_region: b.zone.clone(), path_style: !b.endpoint.is_empty() || b.name.contains(".") }
+}
+priv fn Bucket.key(b: Bucket, key: str) -> str { if b.prefix.is_empty() { key.clone() } else { "${b.prefix}/$key" } }
+
+/// Links that were signed with the keys of a role end with those keys, whatever time was asked for; `SignedUrl.until`
+/// says so. A link that must work for days goes to a route of the service, which redirects to one signed at that moment.
+pub layer Objects(bucket: Bucket): seroni.objectstore.Objects needs { seroni.aws.Credentials, http.Client, std.sys.Clock } {
+    fn put(key: str, value: seroni.objectstore.Object) fails { seroni.objectstore.StoreError } {
+        seroni.objectstore.check_key(key)?
+        seroni.objectstore.check_type(value.content_type)?
+        seroni.objectstore.check_size(value.content.len(), bucket.max_bytes)?
+        let kind = seroni.objectstore.type_or_default(value.content_type)
+        let (creds, _) = keys()?
+        // The signature has one space where a header has several.
+        let signed = aws.s3_put_object_request(bucket.name, bucket.key(key), .Prehashed(aws.sha256_hex(value.content.view_of())), bucket.config(), date(), creds, aws.S3PutObjectOptions { content_type: one_space(kind) })
+        let request = http.ClientRequest.put(signed.url).with_bytes_body(value.content.clone())
+        let r = send(request, signed, [("Content-Type", kind)], 65536, "write", key)?
+        if r.status != 200 { fail refused("write", key, r) }
+    }
+    fn get(key: str) -> Option<seroni.objectstore.Object> fails { seroni.objectstore.StoreError } {
+        seroni.objectstore.check_key(key)?
+        let (creds, _) = keys()?
+        let signed = aws.s3_get_object_request(bucket.name, bucket.key(key), bucket.config(), date(), creds, aws.S3GetObjectOptions {})
+        let r = send(http.ClientRequest.get(signed.url), signed, [], bucket.max_bytes, "read", key)?
+        if r.status == 404 && code_of(r) == "NoSuchKey" { return .None }
+        if r.status != 200 { fail refused("read", key, r) }
+        let kind = r.header("content-type") ?? ""
+        // What S3 says of an object that was stored without a type.
+        if kind == "binary/octet-stream" { kind = "" }
+        .Some(seroni.objectstore.Object { content: r.body.clone(), content_type: seroni.objectstore.type_or_default(kind) })
+    }
+    fn delete(key: str) fails { seroni.objectstore.StoreError } {
+        seroni.objectstore.check_key(key)?
+        let (creds, _) = keys()?
+        let signed = aws.s3_delete_object_request(bucket.name, bucket.key(key), bucket.config(), date(), creds)
+        let r = send(http.ClientRequest.delete(signed.url), signed, [], 65536, "delete", key)?
+        if r.status != 204 && r.status != 200 { fail refused("delete", key, r) }
+    }
+    fn list(prefix: str, after: str, limit: u64) -> seroni.objectstore.Page fails { seroni.objectstore.StoreError } {
+        seroni.objectstore.check_page(prefix, after, limit)?
+        let root = if bucket.prefix.is_empty() { "" } else { "${bucket.prefix}/" }
+        let found: Vec<seroni.objectstore.Entry> = []
+        let token = ""
+        while true {
+            let (creds, _) = keys()?
+            let options = aws.ListObjectsV2Options { prefix: "$root$prefix", start_after: if after.is_empty() { "" } else { "$root$after" }, continuation_token: token.clone(), max_keys: limit - found.len() }
+            let signed = aws.s3_list_objects_v2_request(bucket.name, bucket.config(), date(), creds, options)
+            let r = send(http.ClientRequest.get(signed.url), signed, [], 16777216, "list", prefix)?
+            if r.status != 200 { fail refused("list", prefix, r) }
+            if !std.text.from_utf8_lossy(r.bytes()).contains("<ListBucketResult") { fail failed("list", prefix, "the answer is not a list") }
+            let page = aws.parse_list_objects_v2_xml(r.bytes())
+            for o in page.objects {
+                let key = o.key.strip_prefix(root) ?? ""
+                // Something else wrote what has another kind of name.
+                if (try seroni.objectstore.check_key(key)) is .Ok(_) && found.len() < limit { found.push(seroni.objectstore.Entry { key, size: o.size }) }
+            }
+            if !page.is_truncated { return seroni.objectstore.Page { entries: found } }
+            if found.len() >= limit { let last = found[limit - 1].key.clone(); return seroni.objectstore.Page { entries: found, next: .Some(last) } }
+            if page.next_continuation_token.is_empty() || page.next_continuation_token == token { fail failed("list", prefix, "the list does not go on") }
+            token = page.next_continuation_token.clone()
+        }
+        seroni.objectstore.Page { entries: found }
+    }
+    fn read_url(key: str, link: seroni.objectstore.Link) -> seroni.objectstore.SignedUrl fails { seroni.objectstore.StoreError } {
+        seroni.objectstore.check_key(key)?
+        seroni.objectstore.check_seconds(link.seconds)?
+        let query = ""
+        if link.download_as is .Some(name) {
+            seroni.objectstore.check_download_name(name)?
+            query = "response-content-disposition=attachment; filename=\"$name\""
+        }
+        presign(bucket, "GET", key, query, link.seconds, [])?
+    }
+    /// S3 itself refuses another length or type, because both are signed.
+    fn write_url(key: str, upload: seroni.objectstore.Upload) -> seroni.objectstore.SignedUrl fails { seroni.objectstore.StoreError } {
+        seroni.objectstore.check_key(key)?
+        let kind = seroni.objectstore.check_upload(upload, bucket.max_upload)?
+        let made = presign(bucket, "PUT", key, "", upload.seconds, [("content-length", "${upload.size}"), ("content-type", one_space(kind))])?
+        made.headers = [("Content-Type", kind)]
+        made
+    }
+}
+
+/// Whether the bucket is there and may be used, for the start of a service. The role needs `s3:ListBucket` for it.
+pub fn Bucket.reach(b: Bucket) needs { seroni.aws.Credentials, http.Client, std.sys.Clock } fails { seroni.objectstore.StoreError } {
+    let (creds, _) = keys()?
+    let signed = aws.s3_head_object_request(b.name, "", b.config(), date(), creds)
+    let r = send(http.ClientRequest.head(signed.url), signed, [], 65536, "reach the bucket", b.name)?
+    if r.status != 200 { fail failed("reach the bucket", b.name, "status ${r.status}; it must exist in ${b.zone}, and the role needs s3:ListBucket") }
+}
+
+priv fn presign(b: Bucket, method: str, key: str, query: str, seconds: i64, extra: Vec<(str, str)>) -> seroni.objectstore.SignedUrl
+    needs { seroni.aws.Credentials, std.sys.Clock } fails { seroni.objectstore.StoreError } {
+    let (creds, until) = keys()?
+    let now = std.sys.Clock.wall().ns
+    let at = aws.s3_head_object_request(b.name, b.key(key), b.config(), date(), creds)
+    let signed = aws.presign_v4(aws.PresignV4Request {
+        method: method.clone(), aws_region: b.zone.clone(), host: at.host.clone(), path: at.path.clone(), query: query.clone(), amz_date: aws.format_amz_date((now / 1000000000).to_u64()),
+        expires_secs: seconds.to_u64(), scheme: if at.url.starts_with("http://") { "http" } else { "https" }, extra_headers: extra.clone(),
+    }, creds) catch { e => fail failed("sign a link to", key, e.message()) }
+    let end = now + seconds * 1000000000
+    if until is .Some(t) && t.ns < end { end = t.ns }
+    seroni.objectstore.SignedUrl { method: method.clone(), url: signed.url, until: std.time.Timestamp { ns: end } }
+}
+
+priv fn keys() -> (aws.Credentials, Option<std.time.Timestamp>) needs { seroni.aws.Credentials } fails { seroni.objectstore.StoreError } {
+    let k = seroni.aws.Credentials.current() catch { e => fail seroni.objectstore.StoreError.Failed { why: e.why } }
+    (aws.Credentials { access_key_id: k.id.clone(), secret_access_key: k.secret.clone(), session_token: k.token.clone() }, k.until)
+}
+priv fn date() -> str needs { std.sys.Clock } { aws.format_amz_date((std.sys.Clock.wall().ns / 1000000000).to_u64()) }
+
+priv fn one_space(s: str) -> str { let out = s.clone(); while out.contains("  ") { out = out.replace("  ", " ") }; out }
+
+/// Sends what was signed, with the headers of the signature.
+priv fn send(move request: http.ClientRequest, signed: aws.SignedS3Request, more: Vec<(str, str)>, max: u64, what: str, key: str) -> http.ClientResponse
+    needs { http.Client } fails { seroni.objectstore.StoreError } {
+    let r = request.with_max_response_bytes(max).with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 60000, total_ms: 300000, idle_ms: 30000 })
+    let all: Vec<(str, str)> = [("Authorization", signed.headers.authorization.clone()), ("X-Amz-Date", signed.headers.x_amz_date.clone()), ("X-Amz-Content-Sha256", signed.headers.x_amz_content_sha256.clone())]
+    if !signed.headers.x_amz_security_token.is_empty() { all.push(("X-Amz-Security-Token", signed.headers.x_amz_security_token.clone())) }
+    for h in more { all.push(h.clone()) }
+    for (name, value) in all { r = r.with_header(name, value) catch { _ => fail failed(what, key, "a header is not one") } }
+    http.Client.execute(r) catch {
+        http.ClientError.Request { kind, .. } => fail failed(what, key, "$kind")
+        http.ClientError.Response { status, kind, .. } => fail failed(what, key, "status $status, $kind")
+    }
+}
+
+priv fn code_of(r: http.ClientResponse) -> str { match (try aws.parse_s3_error_xml(r.bytes())) { .Ok(e) => e.code.clone(), .Err(_) => "" } }
+priv fn failed(what: str, key: str, why: str) -> seroni.objectstore.StoreError { .Failed { why: "S3 cannot $what '$key': $why" } }
+priv fn refused(what: str, key: str, r: http.ClientResponse) -> seroni.objectstore.StoreError { failed(what, key, "status ${r.status} ${code_of(r)}") }

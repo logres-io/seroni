@@ -1,0 +1,15 @@
+/// Named byte values by key: the store, two stores for tests and local work, and links that a browser may use.
+Package {
+    name: "seroni.objectstore"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.config", caps: [.Env, .Fs] }
+        Dep { name: "seroni.metrics", caps: [] }
+        Dep { name: "seroni.trace", caps: [.Clock, .Random] }
+        Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

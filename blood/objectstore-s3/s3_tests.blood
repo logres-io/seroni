@@ -1,0 +1,53 @@
+/// The store on a service that checks the signatures of requests and of links, such as RustFS (`SERONI_TEST_S3_ENDPOINT`,
+/// the keys `test` and `test-secret`, a bucket `seroni-test`). LocalStack checks only those of links.
+namespace seroni.objectstore.s3.s3_test
+
+priv fn bucket(prefix: str) -> seroni.objectstore.s3.Bucket needs { std.sys.Env } {
+    seroni.objectstore.s3.Bucket { name: "seroni-test", zone: "us-east-1", prefix: prefix.clone(), endpoint: std.sys.Env.var("SERONI_TEST_S3_ENDPOINT") ?? "http://127.0.0.1:54567" }
+}
+priv fn test_keys(secret: str) -> seroni.aws.Source { .Fixed(seroni.aws.Keys { id: "test", secret: secret.clone() }) }
+
+test "S3 does what every store does, and its links too" {
+    provide { std.sys.Host, http.DnsLookup } { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }), seroni.aws.Credentials.Of(test_keys("test-secret")) } {
+        let run = "run-${std.enc.hex_str(std.sys.Random.bytes(6)?)}"
+        let b = bucket(run)
+        assert b.problems() == []
+        b.reach()?
+        provide { seroni.objectstore.s3.Objects(b) } {
+            assert seroni.objectstore.check_objects()? == []
+            assert seroni.objectstore.check_links()? == []
+            // More than a page of S3's, and one of ours at a time.
+            for i in 0u64..7 { seroni.objectstore.Objects.put("p/$i", seroni.objectstore.Object { content: [1] })? }
+            let seen: Vec<str> = []
+            let after = ""
+            while true {
+                let page = seroni.objectstore.Objects.list("p/", after, 3)?
+                for e in page.entries { seen.push(e.key.clone()) }
+                match page.next { .Some(n) => { after = n.clone() }, .None => break }
+            }
+            assert std.text.join(seen, " ") == "p/0 p/1 p/2 p/3 p/4 p/5 p/6"
+        }
+        // The prefix keeps two stores in one bucket apart.
+        provide { seroni.objectstore.s3.Objects(bucket("$run-other")) } { assert seroni.objectstore.Objects.list("", "", 10)?.entries == [] }
+        let small = bucket(run)
+        small.max_bytes = 10
+        provide { seroni.objectstore.s3.Objects(small) } {
+            assert (try seroni.objectstore.Objects.get("a/bytes")) is .Err(.Failed { .. })
+            assert (try seroni.objectstore.Objects.put("a/x", seroni.objectstore.Object { content: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] })) is .Err(.Refused { .. })
+        }
+        let none = bucket(run)
+        none.name = "seroni-none"
+        assert (try none.reach()) is .Err(.Failed { .. })
+        // That there is no bucket is not that there is no value.
+        provide { seroni.objectstore.s3.Objects(none) } { assert (try seroni.objectstore.Objects.get("a")) is .Err(.Failed { .. }) }
+        provide { seroni.aws.Credentials.Of(test_keys("wrong-secret")) } { provide { seroni.objectstore.s3.Objects(b) } {
+            let got = try seroni.objectstore.Objects.get("p/1")
+            assert got is .Err(.Failed { why }) && why.contains("SignatureDoesNotMatch") && !why.contains("wrong-secret")
+        } }
+    } }
+}
+
+test "what is wrong with a bucket" {
+    for name in ["ab", "Upper", "-a-b", "a..b", "a_b_c", "abc-"] { assert seroni.objectstore.s3.Bucket { name: name.clone(), zone: "eu-west-1" }.problems().len() == 1 }
+    assert seroni.objectstore.s3.Bucket { name: "a.b-c", zone: "", prefix: "/x", endpoint: "nowhere", max_bytes: 0 }.problems().len() == 4
+}

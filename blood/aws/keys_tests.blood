@@ -1,0 +1,15 @@
+/// The keys of a container's role, from an agent in this test.
+namespace seroni.aws
+
+priv fn answer(until: i64) -> str { "{\"RoleArn\":\"r\",\"AccessKeyId\":\"AK\",\"SecretAccessKey\":\"S\",\"Token\":\"T\",\"Expiration\":\"${std.time.format_rfc3339(std.time.Timestamp { ns: until })}\"}" }
+
+test "what the agent says" {
+    let k = parse(answer(1796292000000000000))?
+    assert k.id == "AK" && k.secret == "S" && k.token == "T" && k.until is .Some(t) && t.ns == 1796292000000000000
+    for text in ["", "[]", "{}", "{\"AccessKeyId\":\"AK\",\"SecretAccessKey\":\"S\",\"Expiration\":\"soon\"}", "{\"AccessKeyId\":\"AK\",\"Expiration\":\"2026-12-24T00:00:00Z\"}"] {
+        let got = try parse(text)
+        let .Err(e) = got else { assert false; return }
+        assert !e.why.contains("AK")
+    }
+    assert lasts(k, 1796291999000000000) && !lasts(k, 1796292000000000000)
+}

@@ -1,0 +1,138 @@
+/// Links to the stores that have no service of their own: routes of this service, signed with a key of the service. The
+/// format is the contract's (section 13), so a service in another language can check them.
+namespace seroni.objectstore
+
+/// The signer of one store. It has no `Show`, because it holds the keys.
+pub struct Links {
+    pub store: str,
+    /// Where clients reach the service. Without it there are no links.
+    pub base: str = "",
+    /// The largest value the store takes, and so the largest upload.
+    pub max: u64 = DEFAULT_MAX_BYTES,
+    pub path: str = "/object-stores",
+    /// The key that signs first, then the one before it.
+    pub keys: Vec<LinkKey> = [],
+}
+pub struct LinkKey { pub id: str, pub secret: Vec<u8> }
+
+/// For a service that hands out no links.
+pub fn Links.none(store: str) -> Links { Links { store: store.clone() } }
+
+/// `{id}:{base64url of 32 to 64 bytes}`, at most two of them, separated by commas.
+pub fn link_keys(text: str) -> Vec<LinkKey> fails { StoreError } {
+    let keys: Vec<LinkKey> = []
+    for raw in text.split(",") {
+        let one = raw.trim()
+        let colon = one.find(":") ?? 0
+        let id = one[0..colon].clone()
+        let good = colon >= 1 && colon <= 64
+        for c in bytes_of(id) { if !(is_alnum(c) || c == '.' || c == '_' || c == '-') { good = false } }
+        if !good { fail no("a signing key begins with its id: 1 to 64 letters, digits, '.', '_' and '-', then ':'") }
+        let material = one[colon + 1..].clone().replace("=", "")
+        let secret = std.enc.base64_decode_vec(material, .UrlNoPad) catch { _ => fail no("the key '$id' is not base64url") }
+        if secret.len() < 32 || secret.len() > 64 { fail no("the key '$id' has ${secret.len()} bytes, not 32 to 64") }
+        for k in keys { if k.id == id { fail no("the key '$id' is there twice") } }
+        keys.push(LinkKey { id, secret })
+    }
+    if keys.len() > 2 { fail no("there are at most two signing keys: the current one, and the one before it") }
+    keys
+}
+
+priv struct Fields { key: str, exp: str, ct: str = "", len: str = "", dl: str = "", upload: str = "", part: str = "" }
+
+priv fn mac(k: LinkKey, method: str, store: str, f: Fields) -> [u8; 32] {
+    let text = ""
+    for x in ["fw-object-url-v1", method.clone(), store.clone(), f.key.clone(), f.exp.clone(), f.ct.clone(), f.len.clone(), f.dl.clone(), f.upload.clone(), f.part.clone()] {
+        text.push(x)
+        text.push("\n")
+    }
+    std.crypto.hmac_sha256(k.secret.view_of(), text)
+}
+
+priv fn Links.sign(l: Links, method: str, move f: Fields, seconds: i64) -> SignedUrl needs { std.sys.Clock } fails { StoreError } {
+    if l.base.is_empty() || l.keys.is_empty() {
+        fail StoreError.Unsupported { why: "the object store '${l.store}' cannot sign links: object-stores.signed-urls.public-base-url is not set" }
+    }
+    let until = std.sys.Clock.wall().ns / 1000000000 + seconds
+    f.exp = "$until"
+    let url = "${l.base}${l.path}/${l.store}?v=1"
+    for (name, value) in [("key", f.key.clone()), ("exp", f.exp.clone()), ("ct", f.ct.clone()), ("len", f.len.clone()), ("dl", f.dl.clone()), ("kid", l.keys[0].id.clone()), ("sig", std.enc.base64_str(mac(l.keys[0], method, l.store, f), .UrlNoPad))] {
+        if value.is_empty() { continue }
+        url.push("&$name=")
+        std.url.encode_form(mut url, value)
+    }
+    let headers: Vec<(str, str)> = if f.ct.is_empty() { [] } else { [("Content-Type", f.ct.clone())] }
+    SignedUrl { method: method.clone(), url, headers, until: std.time.Timestamp { ns: until * 1000000000 } }
+}
+
+pub fn Links.read(l: Links, key: str, link: Link) -> SignedUrl needs { std.sys.Clock } fails { StoreError } {
+    check_key(key)?
+    check_seconds(link.seconds)?
+    if link.download_as is .Some(n) { check_download_name(n)? }
+    l.sign("GET", Fields { key: key.clone(), exp: "", dl: link.download_as.clone() ?? "" }, link.seconds)?
+}
+
+pub fn Links.write(l: Links, key: str, upload: Upload) -> SignedUrl needs { std.sys.Clock } fails { StoreError } {
+    check_key(key)?
+    let ct = check_upload(upload, l.max)?
+    l.sign("PUT", Fields { key: key.clone(), exp: "", ct, len: "${upload.size}" }, upload.seconds)?
+}
+
+/// What a good link allows.
+@derive(Eq, Show)
+pub struct Allowed { pub key: str, pub content_type: str = "", pub size: u64 = 0, pub download_as: str = "" }
+
+@derive(Eq, Show)
+pub enum BadLink {
+    /// Why is for a test, not for the caller: it would say what to change in a forged link.
+    Invalid { why: str },
+    /// This service signed it, and its time is over.
+    Expired,
+}
+priv fn bad(why: str) -> BadLink { .Invalid { why: why.clone() } }
+
+/// Digits without a zero in front.
+priv fn decimal(s: str) -> Option<i64> {
+    if s.is_empty() || s.len() > 18 || (s.len() > 1 && s.starts_with("0")) { return .None }
+    for c in bytes_of(s) { if c < '0' || c > '9' { return .None } }
+    let n: Option<i64> = try std.num.parse_i64(s)
+    n
+}
+
+priv fn at(p: Map<str, str>, name: str) -> str { match p.lookup(name) { .Some(v) => v.clone(), .None => "" } }
+
+/// Checks a request to the routes. `method` is GET or PUT.
+pub fn Links.check(l: Links, method: str, store: str, query: str) -> Allowed needs { std.sys.Clock } fails { BadLink } {
+    let all = http.parse_query_pairs(query) catch { _ => fail bad("the query is malformed") }
+    let p: Map<str, str> = Map.new()
+    let named: Vec<str> = ["v", "key", "exp", "ct", "len", "dl", "upload", "part", "kid", "sig"]
+    for (name, value) in all {
+        // What the contract does not name is not signed, and nothing reads it.
+        if !named.contains(name) { continue }
+        if p.contains(name) { fail bad("$name is there twice") }
+        p.insert(name.clone(), value.clone())
+    }
+    if at(p, "v") != "1" { fail bad("v is not 1") }
+    let .Some(exp) = decimal(at(p, "exp")) else { fail bad("exp is not a time") }
+    if p.contains("upload") || p.contains("part") { fail bad("this service has no uploads in parts") }
+    let size: i64 = 0
+    if method == "PUT" {
+        if p.contains("dl") || !p.contains("ct") { fail bad("a write has ct and len, and no dl") }
+        size = decimal(at(p, "len")) ?? 0
+        if size < 1 { fail bad("len is not a length") }
+    } else if method != "GET" || p.contains("ct") || p.contains("len") { fail bad("a read has no ct and no len") }
+    let kid = at(p, "kid")
+    let signer: Option<u64> = .None
+    for i in 0..l.keys.len() { if l.keys[i].id == kid { signer = .Some(i) } }
+    let .Some(which) = signer else { fail bad("no key has this kid") }
+    let sent = std.enc.base64_decode_vec(at(p, "sig"), .UrlNoPad) catch { _ => fail bad("sig is not base64url") }
+    let f = Fields { key: at(p, "key"), exp: at(p, "exp"), ct: at(p, "ct"), len: at(p, "len"), dl: at(p, "dl") }
+    if !std.crypto.ct_eq(sent.view_of(), mac(l.keys[which], method, store, f)) { fail bad("the signature is another one") }
+    if std.sys.Clock.wall().ns >= exp * 1000000000 { fail BadLink.Expired }
+    if store != l.store { fail bad("no such store") }
+    // They were checked when the link was signed. The key may have signed something else since.
+    if (try check_key(f.key)) is .Err(_) { fail bad("the key is not one") }
+    if !f.dl.is_empty() && (try check_download_name(f.dl)) is .Err(_) { fail bad("the download name is not one") }
+    if method == "PUT" && (f.ct.is_empty() || (try check_type(f.ct)) is .Err(_)) { fail bad("the content type is not one") }
+    Allowed { key: f.key.clone(), content_type: f.ct.clone(), size: size.to_u64(), download_as: f.dl.clone() }
+}

@@ -1,0 +1,139 @@
+/// The rules of keys, types and links against what the other languages recorded, and both stores.
+namespace seroni.objectstore.store_test
+
+priv fn key_of(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    let repeat = c.opt_str("repeat")? ?? ""
+    if repeat.is_empty() { return c.field("key")?.as_str()? }
+    let length = c.field("length")?.as_i64()?.to_u64()
+    let out = ""
+    while out.len() < length { out.push(repeat) }
+    out[0..length].clone()
+}
+
+test "conformance objectstore keys" {
+    provide { std.sys.Host } {
+        let cases = std.json.Cursor.new(std.sys.Fs.read_text("../conformance/objectstore/keys.json")?).field("cases")?
+        let wrong: Vec<str> = []
+        let count: u64 = 0
+        while cases.next_elem()? is .Some(c) {
+            count += 1
+            let key = key_of(c)?
+            if ((try seroni.objectstore.check_key(key)) is .Ok(_)) != c.field("valid")?.as_bool()? { wrong.push(key) }
+        }
+        assert wrong == [] && count == 47
+    }
+}
+
+priv fn fine(t: str) -> bool { (try seroni.objectstore.check_type(t)) is .Ok(_) }
+
+// The verdicts of Go's mime.ParseMediaType, as Java's tests hold them.
+test "content types" {
+    let long = "application/"
+    while long.len() < 255 { long.push("x") }
+    let good: Vec<str> = ["", "image/jpeg", "image", "IMAGE/JPEG", "image/jpeg;", "text/plain; charset=utf-8", "text/plain;charset=utf-8", "text/plain ; charset = utf-8",
+        "text/plain; charset=\"utf-8\"", "multipart/form-data; boundary=\"a b\"", "text/plain; x=\"\"", "text/plain; a=1; a=1", "application/vnd.api+json",
+        "text/plain; x=\"a\\\"b\"", "text/plain; x=\"a\\b\"", "text/plain; x*=utf-8''a", "text/plain; x*0=a; x*1=b", "text/plain; x=\"a@b\"", "text/plain; x=1;y=2",
+        " image/jpeg ", "text/plain; charset=utf-8 ", long.clone()]
+    let bad: Vec<str> = [" ", "image/jpeg; ;", "image/jpeg;;", "text/plain; x=", "text/plain; x", "text/plain; =y", "text/plain; a=1; a=2", "text/plain; a=1; A=2", "image/", "/jpeg",
+        "image /jpeg", "image/ jpeg", "image/jpeg/x", "image/jp eg", "not a type", "image/jpeg; charset", "text/plain\r\nX-Injected: 1", "téxt/plain", "text/plain; x=\"a\u{1}b\"",
+        "text/plain; x=\"é\"", "text/plain; x=\"unterminated", "a@b/c", "a/b@c", "text/plain; x=a@b", "text/plain;\tx=1", "text/plain; x=1 y", "text/plain x=1", "${long}x"]
+    assert [t.clone() for t in good if !fine(t)] == []
+    assert [t.clone() for t in bad if fine(t)] == []
+}
+
+priv const K1: str = "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+priv const AT: i64 = 1796292000
+priv layer At(seconds: i64): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: seconds * 1000000000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+priv fn links(keys: str) -> seroni.objectstore.Links fails { seroni.objectstore.StoreError } {
+    seroni.objectstore.Links { store: "t", base: "https://app.example.com", keys: seroni.objectstore.link_keys(keys)? }
+}
+priv fn query(url: str) -> str { let at = url.find("?") ?? 0; url[at + 1..].clone() }
+priv fn verdict(l: seroni.objectstore.Links, method: str, store: str, q: str) -> str needs { std.sys.Clock } {
+    match (try l.check(method, store, q)) { .Ok(a) => "ok ${a.key} ${a.size}", .Err(.Expired) => "expired", .Err(.Invalid { why }) => why.clone() }
+}
+
+test "the contract's example of a link, and what is done to one" {
+    let l = links(K1)?
+    provide { At(AT) } {
+        let read = l.read("clients/c1/invoices/2026-11.pdf", seroni.objectstore.Link { download_as: .Some("invoice.pdf") })?
+        assert read.url == "https://app.example.com/object-stores/t?v=1&key=clients%2Fc1%2Finvoices%2F2026-11.pdf&exp=1796292900&dl=invoice.pdf&kid=k1&sig=jLSUMPxG1JcVT3nCJeUr2hVzxi6H9_-QVRnMyugNSbg"
+        assert read.until.ns == 1796292900000000000 && "$read" == "[signed url]"
+        let q = query(read.url)
+        assert verdict(l, "GET", "t", q) == "ok clients/c1/invoices/2026-11.pdf 0"
+        assert verdict(l, "GET", "t", "$q&utm_source=mail") == "ok clients/c1/invoices/2026-11.pdf 0"
+        for (method, store, changed) in [("PUT", "t", q.clone()), ("DELETE", "t", q.clone()), ("GET", "u", q.clone()), ("GET", "t", "$q&key=a"), ("GET", "t", q.replace("c1", "c2")), ("GET", "t", q.replace("exp=1796292900", "exp=1796999999")),
+            ("GET", "t", q.replace("&dl=invoice.pdf", "")), ("GET", "t", q.replace("kid=k1", "kid=k2")), ("GET", "t", q.replace("v=1", "v=2")), ("GET", "t", "$q&len=1"), ("GET", "t", "$q&part=1"), ("GET", "t", "$q&x=%zz"), ("GET", "t", ""), ("GET", "t", q.replace("exp=1", "exp=01"))] {
+            assert !verdict(l, method, store, changed).starts_with("ok")
+        }
+        let write = l.write("uploads/a1.txt", seroni.objectstore.Upload { size: 12, content_type: "text/plain; charset=utf-8" })?
+        assert write.url.contains("&ct=text%2Fplain%3B+charset%3Dutf-8&len=12&kid=k1&sig=")
+        assert verdict(l, "PUT", "t", query(write.url)) == "ok uploads/a1.txt 12"
+        assert !verdict(l, "PUT", "t", query(write.url).replace("len=12", "len=13")).starts_with("ok")
+        assert !verdict(l, "GET", "t", query(write.url)).starts_with("ok")
+        // A new key goes first, and links of the one before still work.
+        let turned = links("k2:HwECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,$K1")?
+        assert verdict(turned, "GET", "t", q).starts_with("ok")
+        assert turned.read("a", seroni.objectstore.Link {})?.url.contains("&kid=k2&")
+        assert (try seroni.objectstore.Links.none("t").read("a", seroni.objectstore.Link {})) is .Err(.Unsupported { .. })
+        provide { At(1796292899) } { assert verdict(l, "GET", "t", q).starts_with("ok") }
+        provide { At(1796292900) } {
+            assert verdict(l, "GET", "t", q) == "expired"
+            assert verdict(l, "GET", "t", q.replace("c1", "c2")) != "expired"
+        }
+    }
+}
+
+test "signing keys, and the settings" {
+    for text in ["", "k1", ":AAAA", "k1:AAAA", "k 1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "$K1,$K1", "$K1,k2:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k3:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "k1:****"] {
+        assert (try seroni.objectstore.link_keys(text)) is .Err(.Refused { .. })
+    }
+    provide { std.sys.Host } {
+        assert wrong([("APP_ENV", "local")], "http://localhost:8080")? == 0
+        assert wrong([("APP_ENV", "production")], "https://a.example.com")? == 1
+        assert wrong([("APP_ENV", "production"), ("OBJECT_STORES_SIGNED_URLS_KEY", K1)], "https://a.example.com")? == 0
+        assert wrong([("APP_ENV", "production"), ("OBJECT_STORES_SIGNED_URLS_KEY", "x"), ("OBJECT_STORES_SIGNED_URLS_PATH", "/a/")], "http://a.example.com")? == 3
+    }
+}
+priv fn wrong(pairs: Vec<(str, str)>, base: str) -> u64 needs { std.sys.Random } fails { seroni.config.Problems } {
+    let env: Map<str, str> = Map.new()
+    for (k, v) in pairs { env.insert(k.clone(), v.clone()) }
+    let values = seroni.config.load(seroni.config.Sources { env }, seroni.objectstore.settings(), seroni.config.Rules {})?
+    match (try seroni.objectstore.links_of(values, "t", base)) { .Ok(_) => 0, .Err(e) => e.problems.len() }
+}
+
+test "both stores do what every store does" {
+    provide { std.sys.Host } {
+        let l = links(K1)?
+        provide { seroni.objectstore.Objects.Memory(l) } { assert seroni.objectstore.check_objects()? == [] }
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        assert (try seroni.objectstore.Folder.open(root, "production")) is .Err(_)
+        assert (try seroni.objectstore.Folder.open("relative", "local")) is .Err(_)
+        let folder = seroni.objectstore.Folder.open("$root/store", "test")?
+        provide { seroni.objectstore.Objects.Folder(folder, l) } {
+            assert seroni.objectstore.check_objects()? == []
+            // The files are the other languages'.
+            seroni.objectstore.Objects.put("a/note", seroni.objectstore.Object { content: [104, 105], content_type: "text/plain" })?
+            assert std.sys.Fs.read_text("$root/store/a/note")? == "hi" && std.sys.Fs.read_text("$root/store/a/.note.content-type")? == "text/plain"
+            for e in std.sys.Fs.list("$root/store/a")? { assert !e.name.ends_with(".tmp") }
+            // A key cannot be a value and the beginning of another, and a link out of the folder is not followed.
+            assert (try seroni.objectstore.Objects.put("a/note/b", seroni.objectstore.Object { content: [] })) is .Err(.Failed { .. })
+            assert (try seroni.objectstore.Objects.get("a")) is .Err(.Failed { .. })
+            std.sys.Fs.make_dir_all("$root/outside")?
+            std.sys.Fs.write("$root/outside/secret", [1])?
+            std.sys.Fs.symlink("$root/outside", "$root/store/way")?
+            std.sys.Fs.symlink("$root/outside/secret", "$root/store/file")?
+            assert (try seroni.objectstore.Objects.get("way/secret")) is .Err(.Failed { .. })
+            assert (try seroni.objectstore.Objects.get("file")) is .Err(.Failed { .. })
+            assert (try seroni.objectstore.Objects.put("way/new", seroni.objectstore.Object { content: [] })) is .Err(.Failed { .. })
+            assert (try seroni.objectstore.Objects.delete("way/secret")) is .Err(.Failed { .. })
+            assert std.sys.Fs.exists("$root/outside/secret")? && !std.sys.Fs.exists("$root/outside/new")?
+        }
+    }
+}

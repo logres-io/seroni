@@ -1,0 +1,81 @@
+/// What every store does, for the tests of a store.
+namespace seroni.objectstore
+
+/// The value and its type as text.
+priv fn get(key: str) -> str needs { Objects } {
+    match (try Objects.get(key)) { .Ok(.Some(o)) => "${o.content_type}|${std.text.from_utf8_lossy(o.content.view_of())}", .Ok(.None) => "none", .Err(e) => "$e" }
+}
+priv fn put(key: str, text: str, kind: str) -> bool needs { Objects } { (try Objects.put(key, Object { content: bytes_of(text), content_type: kind.clone() })) is .Ok(_) }
+priv fn names(p: Page) -> str { "${std.text.join([e.key.clone() for e in p.entries], " ")} > ${p.next.clone() ?? "-"}" }
+/// The status, the body and how a browser saves it.
+priv fn send(method: str, url: str, kind: str, body: str) -> (u16, str, str) needs { http.Client } {
+    let r = if method == "PUT" { http.ClientRequest.put(url).with_bytes_body(bytes_of(body)) } else { http.ClientRequest.get(url) }
+    if !kind.is_empty() { r = r.with_header("Content-Type", kind) catch { e => return (0, "$e", "") } }
+    let a = http.Client.execute(r) catch { e => return (0, "$e", "") }
+    (a.status, std.text.from_utf8_lossy(a.bytes()), a.header("content-disposition") ?? "")
+}
+
+/// Everything that the provided store does otherwise. It needs one with nothing in it.
+pub fn check_objects() -> Vec<str> needs { Objects } fails { StoreError } {
+    let wrong: Vec<str> = []
+    if get("a/none") != "none" { wrong.push("a value that is not there: ${get("a/none")}") }
+    if !put("a/b", "one", "") || get("a/b") != "application/octet-stream|one" { wrong.push("a value without a type: ${get("a/b")}") }
+    if !put("a/b", "two", "text/plain; charset=utf-8") || get("a/b") != "text/plain; charset=utf-8|two" { wrong.push("another value and type: ${get("a/b")}") }
+    if !put("a/b", "", "") || get("a/b") != "application/octet-stream|" { wrong.push("an empty value, and the default type again: ${get("a/b")}") }
+    if !put("a/two-spaces", "x", "text/plain; x=\"a  b\"") || get("a/two-spaces") != "text/plain; x=\"a  b\"|x" { wrong.push("a type with two spaces: ${get("a/two-spaces")}") }
+    let all: Vec<u8> = []
+    for i in 0u64..70000 { all.push((i % 256).to_u8()) }
+    Objects.put("a/bytes", Object { content: all.clone() })?
+    if Objects.get("a/bytes")? is .Some(o) && o.content == all {} else { wrong.push("every byte comes back") }
+    Objects.delete("a/b")?
+    Objects.delete("a/b")?
+    if get("a/b") != "none" { wrong.push("a deleted value is gone") }
+    if put("../a", "x", "") || put("a//b", "x", "") || put("a/ok", "x", "not a type") || get("a/ok") != "none" { wrong.push("a bad key or type is refused") }
+    if !((try Objects.get(".a")) is .Err(.Refused { .. })) || !((try Objects.delete("a/")) is .Err(.Refused { .. })) { wrong.push("a bad key is refused everywhere") }
+    for k in ["l/c10/x", "l/c1/b", "l/c1/a", "l/C9/a", "l/c1-x"] { if !put(k, "xy", "") { wrong.push("cannot write $k") } }
+    let pages: Vec<(str, str, u64, str)> = [
+        ("l/", "", 1000, "l/C9/a l/c1-x l/c1/a l/c1/b l/c10/x > -"),
+        ("l/c1", "", 2, "l/c1-x l/c1/a > l/c1/a"),
+        ("l/c1", "l/c1/a", 2, "l/c1/b l/c10/x > -"),
+        ("l/c1/", "", 1000, "l/c1/a l/c1/b > -"),
+        ("l/none/", "", 1, " > -"),
+    ]
+    for (prefix, after, limit, want) in pages {
+        let got = names(Objects.list(prefix, after, limit)?)
+        if got != want { wrong.push("list $prefix after $after: $got") }
+    }
+    if Objects.list("l/c10/", "", 1)?.entries != [Entry { key: "l/c10/x", size: 2 }] { wrong.push("the size of a value in a list") }
+    let bad: Vec<(str, str, u64)> = [("/", "", 1), ("a//", "", 1), ("", "a/", 1), ("", "", 0), ("", "", 1001)]
+    for (prefix, after, limit) in bad {
+        if !((try Objects.list(prefix, after, limit)) is .Err(.Refused { .. })) { wrong.push("list '$prefix' after '$after' $limit is refused") }
+    }
+    if !((try Objects.read_url("a", Link { seconds: 0 })) is .Err(.Refused { .. })) || !((try Objects.read_url("a", Link { seconds: 604801 })) is .Err(.Refused { .. })) { wrong.push("the time of a link") }
+    if !((try Objects.read_url("a", Link { download_as: .Some("a/b") })) is .Err(.Refused { .. })) { wrong.push("a download name is one segment") }
+    if !((try Objects.write_url("a", Upload { size: 0 })) is .Err(.Refused { .. })) { wrong.push("an empty upload") }
+    if !((try Objects.write_url("a", Upload { size: 1, content_type: "no type" })) is .Err(.Refused { .. })) { wrong.push("the type of an upload") }
+    wrong
+}
+
+/// Uses the links of the provided store as a browser does.
+pub fn check_links() -> Vec<str> needs { Objects, http.Client } fails { StoreError } {
+    let wrong: Vec<str> = []
+    let up = Objects.write_url("u/one.txt", Upload { size: 5, content_type: "text/plain; charset=utf-8" })?
+    if up.method != "PUT" || up.headers != [("Content-Type", "text/plain; charset=utf-8")] || "$up" != "[signed url]" { wrong.push("what a link says") }
+    let down = Objects.read_url("u/one.txt", Link { download_as: .Some("note.txt") })?
+    if send("GET", down.url, "", "").0 != 404 { wrong.push("a link to nothing: ${send("GET", down.url, "", "").0}") }
+    for (what, kind, body) in [("another length", "text/plain; charset=utf-8", "hello!"), ("another type", "text/html", "hello")] {
+        let got = send("PUT", up.url, kind, body).0
+        if got != 400 && got != 403 { wrong.push("$what is refused: $got") }
+    }
+    let got = send("PUT", up.url, "text/plain; charset=utf-8", "hello")
+    if got.0 != 200 { wrong.push("an upload: ${got.0} ${got.1}") }
+    if Objects.get("u/one.txt")? is .Some(o) && o.content_type == "text/plain; charset=utf-8" && o.content == bytes_of("hello") {} else { wrong.push("the value that was uploaded") }
+    let read = send("GET", down.url, "", "")
+    if read != (200, "hello", "attachment; filename=\"note.txt\"") { wrong.push("a download: ${read.0} ${read.1} ${read.2}") }
+    for (what, url) in [("another key", down.url.replace("one.txt", "two.txt")), ("another signature", "${down.url[0..down.url.len() - 1]}${if down.url.ends_with("0") { "1" } else { "0" }}")] {
+        let s = send("GET", url, "", "").0
+        if s != 403 { wrong.push("$what is refused: $s") }
+    }
+    if send("PUT", down.url, "", "hello").0 != 403 { wrong.push("a link to read does not write") }
+    wrong
+}

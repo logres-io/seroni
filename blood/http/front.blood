@@ -37,7 +37,8 @@ pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOr
     let table: Vec<Route> = move routes
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        for i in 0..table.len() { b.add(table[i].method, table[i].pattern, i.to_u32())? }
+        // Blood itself reads at most 1 MiB of a body, unless the route says more. Below that the refusal is ours, with its envelope.
+        for i in 0..table.len() { b.add(table[i].method, table[i].pattern, i.to_u32(), http.RoutePolicy { max_body: .Some(std.num.max<u64>(table[i].max_body, 1048576)) })? }
     }
 
     fn handle(mut req: http.Request) -> http.Response {

@@ -18,6 +18,7 @@ Copy the orders example (`blood/examples/orders`): it has one of each thing belo
 | A scheduled job | `summary.blood` |
 | A workflow: states, a wait, a timeout | `chase.blood` |
 | Tools for AI agents | `tools.blood` |
+| Files, and links to them | `api.blood` (`addPhoto`, `photo`), `main.blood` |
 | A page that shows a change at once | `order_page.blood` |
 | A mail with a change | `order.blood` (`confirmation`) |
 | Roles, event types, mail types, subscriptions, jobs, push topics sent by `sync` | `definitions.blood` |
@@ -99,6 +100,11 @@ Use one for work that waits for people, for other services or for days. For one 
 - To let agents use a route, add `seroni.mcp.tool(route_id, name, description)` to the offer, marked `.writes()` or
   `.destructive()` when it is. Choose few, and only those that a role should give an agent. The description says what it does,
   when to use it and what it returns; no stored text goes into it. Then write the list again: `mcp-tools --out FILE`.
+- Files go into `seroni.objectstore.Objects`, never into the database. Build a key from what was read (the order's id), never
+  from the request, and put the client's id in it when you list by client. Check the caller, then sign a link; say the size and
+  the type of an upload, and refuse types that you do not want. Do not log a link or keep it.
+- Something of AWS is signed with `aws.sign_v4` of blood-aws and the keys of `seroni.aws.Credentials`. Give it a query that is not
+  encoded yet. The dependency is pinned to a commit: read what changed before you move it.
 - A page of your own is `site.answer(call, title, content)` with `content` from `http.HtmlBuf`: `elem` and `text` escape,
   so never put a value in `raw`. To keep it up to date add `b.safe(site.listener(id, path, topics, ticket_path)?)`; the
   topics need a rule, or the ticket is refused and the page only asks every 15 seconds.
