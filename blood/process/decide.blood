@@ -1,0 +1,294 @@
+/// One question of the platform, and the answer to it (process-managers contract, section 5.2).
+namespace seroni.process
+
+/// An instance, and the event that came for it.
+pub struct Case {
+    pub manager: str,
+    /// The version of the manager that the instance started with.
+    pub manager_version: i64 = 0,
+    pub scenario: str = "",
+    pub instance: str,
+    pub client_id: str,
+    pub client: str = "",
+    /// The event starts the instance.
+    pub is_new: bool = false,
+    pub state: str,
+    pub version: i64 = 0,
+    pub correlation: str = "",
+    pub keys: Vec<(str, str)> = [],
+    /// What barriers have seen so far.
+    pub flags: Vec<str> = [],
+    pub created: Option<std.time.Timestamp> = .None,
+    pub event_id: str = "",
+    /// Empty for a timeout.
+    pub event_type: str = "",
+    pub occurred: Option<std.time.Timestamp> = .None,
+    /// What the instance holds, and the event's data, as JSON. `data` and `event` read them.
+    pub stored: Option<str> = .None,
+    pub sent: Option<str> = .None,
+}
+
+/// A text that does not have the shape it should.
+@derive(Eq, Show)
+pub struct Unreadable { pub why: str, pub from_event: bool = false }
+
+/// What the last decision kept. `.None` when nothing was kept yet.
+pub fn Case.data<T: std.Json>(c: Case) -> Option<T> fails { Unreadable } {
+    let text = match c.stored { .Some(t) => t.clone(), .None => return .None }
+    .Some(std.json.decode<T>(text) catch { _ => fail Unreadable { why: "the stored data of ${c.manager} does not decode" } })
+}
+/// The event's data. An event without data reads as `{}`.
+pub fn Case.event<T: std.Json>(c: Case) -> T fails { Unreadable } {
+    std.json.decode<T>(c.sent.clone() ?? "{}") catch { _ => fail Unreadable { why: "the data of ${c.event_type} does not decode", from_event: true } }
+}
+pub fn Case.key(c: Case, name: str) -> Option<str> {
+    for (k, v) in c.keys { if k == name { return .Some(v.clone()) } }
+    .None
+}
+
+/// What the service's managers are, and what they do.
+pub shareable service Managers {
+    fn all() -> Vec<Manager>
+    /// Choose by `c.manager`, `c.event_type` and `c.state`. Asked only for an event that one of the manager's triggers
+    /// takes in this state. It may be asked twice: change nothing here, and send jobs with the decision instead.
+    fn decide(c: Case) -> Decision fails { Unreadable, seroni.Error }
+}
+
+@derive(Eq, Show)
+pub enum Way {
+    To(str),
+    Stay,
+    Later { ms: i64, why: str },
+    Fail { code: str, message: str },
+}
+
+/// A job for the platform to send, with the decision or not at all.
+@derive(Eq, Show)
+pub struct Job {
+    pub code: str,
+    /// JSON.
+    pub payload: str,
+    /// Jobs of one group arrive in order.
+    pub group: str = "",
+    /// Tells two jobs of one code in one decision apart.
+    pub key: str = "",
+    pub at: Option<std.time.Timestamp> = .None,
+}
+@derive(Eq, Show)
+pub struct Raised { pub event_type: str, pub data: str, pub subject: str = "" }
+
+@derive(Eq, Show)
+pub struct Decision {
+    pub way: Way,
+    /// The data to keep, as JSON. `.None` leaves it as it is.
+    pub data: Option<str> = .None,
+    pub keys: Vec<(str, str)> = [],
+    pub flags: Vec<str> = [],
+    pub attributes: Vec<(str, str)> = [],
+    pub jobs: Vec<Job> = [],
+    pub events: Vec<Raised> = [],
+    pub timeout: Option<(i64, str)> = .None,
+}
+
+/// On to `state`, and keep `data`.
+pub fn go<D: std.Json>(state: str, data: D) -> Decision { Decision { way: .To(state.clone()), data: .Some(std.json.encode(data)) } }
+/// The event is seen, and nothing changes.
+pub fn stay() -> Decision { Decision { way: .Stay } }
+/// Send the event again after `ms`, a second at least.
+pub fn later(ms: i64, why: str) -> Decision { Decision { way: .Later { ms, why: why.clone() } } }
+/// The instance failed for good. The code and the message are shown to operators: no personal data.
+pub fn give_up(code: str, message: str) -> Decision { Decision { way: .Fail { code: code.clone(), message: message.clone() } } }
+
+/// Later events that know only this key find the instance too.
+pub fn Decision.bind(move d: Decision, key: str, value: str) -> Decision { put(mut d.keys, key, value); d }
+/// One of the flags that a barrier waits for.
+pub fn Decision.flag(move d: Decision, name: str) -> Decision { d.flags.push(name.clone()); d }
+/// Something to find the instance by.
+pub fn Decision.with_attribute(move d: Decision, name: str, value: str) -> Decision { put(mut d.attributes, name, value); d }
+/// Sends a job. Its code is one of the trigger's `sends`.
+pub fn Decision.send<P: std.Json>(move d: Decision, code: str, group: str, payload: P) -> Decision {
+    d.jobs.push(Job { code: code.clone(), payload: std.json.encode(payload), group: group.clone() })
+    d
+}
+pub fn Decision.send_job(move d: Decision, move job: Job) -> Decision { d.jobs.push(move job); d }
+pub fn Decision.emit<P: std.Json>(move d: Decision, event_type: str, subject: str, data: P) -> Decision {
+    d.events.push(Raised { event_type: event_type.clone(), data: std.json.encode(data), subject: subject.clone() })
+    d
+}
+/// Another timeout than the state's own.
+pub fn Decision.within(move d: Decision, ms: i64, label: str) -> Decision { d.timeout = .Some((ms, label.clone())); d }
+
+/// The last value of a key counts.
+priv fn put(mut list: Vec<(str, str)>, key: str, value: str) {
+    list = [(k.clone(), v.clone()) for (k, v) in list if k != key]
+    list.push((key.clone(), value.clone()))
+}
+
+/// What is wrong with a decision. The platform would refuse it, or could not store it.
+pub fn Decision.problems(d: Decision) -> Vec<str> {
+    let out: Vec<str> = []
+    match d.way {
+        .To(state) => if state.trim().is_empty() { out.push("a transition needs a next state") }
+        .Fail { code, .. } => {
+            if code.trim().is_empty() { out.push("a failure needs an error code") }
+            else if letters(code) > 100 { out.push("the error code is longer than 100 characters") }
+        }
+        _ => {}
+    }
+    for (k, v) in d.keys {
+        if k.trim().is_empty() || letters(k) > 63 { out.push("bound key names must be 1 to 63 characters") }
+        if v.is_empty() || letters(v) > 255 { out.push("bound key values must be 1 to 255 characters") }
+    }
+    for f in d.flags { if f.trim().is_empty() { out.push("a flag name must not be blank") } }
+    for (k, _v) in d.attributes { if k.trim().is_empty() { out.push("an attribute name must not be blank") } }
+    for j in d.jobs { if j.code.trim().is_empty() { out.push("the code of a job must not be blank") } }
+    for e in d.events { if e.event_type.trim().is_empty() { out.push("the type of an event must not be blank") } }
+    if d.timeout is .Some((ms, _label)) { if ms <= 0 { out.push("a timeout must be positive") } }
+    out
+}
+priv fn letters(s: str) -> u64 {
+    let n: u64 = 0
+    for _c in std.text.chars(s) { n += 1 }
+    n
+}
+
+/// The answer as the platform reads it. What is empty is left out.
+pub fn Decision.json(d: Decision) -> str {
+    let o = Object {}
+    o.text("outcome", match d.way { .To(_) => "TRANSITION", .Stay => "NO_OP", .Later { .. } => "DEFER", .Fail { .. } => "FAIL" })
+    if d.way is .To(state) { o.text("nextState", state) }
+    if d.data is .Some(json) { o.raw("data", json) }
+    o.pairs("bindKeys", d.keys)
+    o.words("setFlags", d.flags)
+    o.pairs("attributes", d.attributes)
+    o.list("dispatchJobs", [j.json() for j in d.jobs])
+    o.list("events", [e.json() for e in d.events])
+    if d.timeout is .Some((ms, label)) {
+        let t = Object {}
+        t.text("after", duration(ms))
+        t.said("label", label)
+        o.raw("timeout", t.json())
+    }
+    match d.way {
+        .Later { ms, why } => { o.raw("delaySeconds", "${std.num.max(ms / 1000, 1)}"); o.said("reason", why) }
+        .Fail { code, message } => { o.text("errorCode", code); o.said("message", message) }
+        _ => {}
+    }
+    o.json()
+}
+priv fn Job.json(j: Job) -> str {
+    let o = Object {}
+    o.text("code", j.code)
+    o.said("messageGroup", j.group)
+    o.said("idempotencyKeySuffix", j.key)
+    if j.at is .Some(t) { o.text("scheduledFor", seroni.instant_text(t)) }
+    o.raw("payload", j.payload)
+    o.json()
+}
+priv fn Raised.json(e: Raised) -> str {
+    let o = Object {}
+    o.text("eventType", e.event_type)
+    o.said("subject", e.subject)
+    o.raw("data", e.data)
+    o.json()
+}
+fn Object.pairs(mut o: Object, name: str, list: Vec<(str, str)>) {
+    if !list.is_empty() { o.raw(name, "{${std.text.join(["${std.json.encode(k)}:${std.json.encode(v)}" for (k, v) in list], ",")}}") }
+}
+
+/// The trigger that takes the event in the state it finds: one that names the state, before `ANY_ACTIVE`.
+pub fn Manager.trigger(m: Manager, c: Case) -> Option<Trigger> {
+    if c.event_type.is_empty() { return .None }
+    let fallback: Option<Trigger> = .None
+    for t in m.triggers {
+        if t.event_type != c.event_type { continue }
+        let from = sources(t)
+        if (c.is_new && from.contains(START)) || from.contains(c.state) { return .Some(t.clone()) }
+        if fallback is .None && from.contains(ANY_ACTIVE) { fallback = .Some(t.clone()) }
+    }
+    fallback
+}
+
+/// Why there is no decision.
+@derive(Eq, Show)
+pub struct Undecided {
+    /// The question was wrong, not the service.
+    pub asked: bool,
+    /// For the platform.
+    pub message: str,
+    /// For the log.
+    pub why: str,
+}
+
+/// The decision for `c`. An event that no trigger takes, and a timeout, change nothing: the platform moves an instance on
+/// by itself when its time is up.
+pub fn Manager.answer(m: Manager, c: Case) -> Decision needs { Managers } fails { Undecided } {
+    if m.trigger(c) is .None { return stay() }
+    let d = Managers.decide(c) catch {
+        Unreadable { why, from_event } => fail Undecided { asked: from_event, message: if from_event { why.clone() } else { UNDECIDED }, why }
+        seroni.Error { code, message, cause, .. } => fail Undecided { asked: false, message: UNDECIDED, why: "$code ${if cause.is_empty() { message } else { cause }}" }
+    }
+    let wrong = d.problems()
+    if !wrong.is_empty() { fail Undecided { asked: false, message: UNDECIDED, why: "invalid decision: ${std.text.join(wrong, "; ")}" } }
+    d
+}
+priv const UNDECIDED: str = "the decision could not be produced"
+
+/// Reads the platform's question. The text says what is wrong with it.
+pub fn Case.parse(text: str) -> Case fails { Unreadable } {
+    let c = std.json.Cursor.new(text)
+    let version = whole(c, "protocolVersion")?
+    if version != 1 { fail bad("unsupported protocolVersion") }
+    let instance = object(c, "instance")?
+    let trigger = object(c, "trigger")?
+    let out = Case {
+        manager: words(c, "processCode")?, manager_version: whole(c, "processVersion")?, scenario: words(c, "scenarioCode")?,
+        instance: words(instance, "id")?, client_id: words(instance, "clientId")?, client: words(instance, "clientCode")?,
+        state: words(instance, "state")?, version: whole(instance, "version")?, correlation: words(instance, "correlationId")?,
+        created: moment(instance, "createdAt")?, stored: json_of(instance, "data")?,
+        event_id: words(trigger, "eventId")?, event_type: words(trigger, "eventType")?,
+        occurred: moment(trigger, "occurredAt")?, sent: json_of(trigger, "data")?,
+    }
+    if there(instance, "isNew")? is .Some(v) { out.is_new = v.as_bool() catch { _ => fail bad("isNew must be a boolean") } }
+    if there(instance, "keys")? is .Some(found) {
+        let list = found
+        while (list.next_field() catch { _ => fail bad("keys must be an object") }) is .Some(f) {
+            out.keys.push(try { (f.key_str()?, f.value.as_str()?) } catch { _ => fail bad("the values of keys must be strings") })
+        }
+    }
+    if there(instance, "flags")? is .Some(found) {
+        let list = found
+        while (list.next_elem() catch { _ => fail bad("flags must be an array") }) is .Some(f) {
+            out.flags.push(f.as_str() catch { _ => fail bad("the entries of flags must be strings") })
+        }
+    }
+    out
+}
+
+priv fn bad(why: str) -> Unreadable { Unreadable { why: why.clone(), from_event: true } }
+/// A member that is there and not `null`.
+priv fn there(c: std.json.Cursor, name: str) -> Option<std.json.Cursor> fails { Unreadable } {
+    let v = match (c.get_field(name) catch { _ => fail bad("the request must be a JSON object") }) { .Some(v) => v, .None => return .None }
+    if (v.kind() catch { _ => fail bad("$name is malformed") }) == .Null { .None } else { .Some(v) }
+}
+priv fn object(c: std.json.Cursor, name: str) -> std.json.Cursor fails { Unreadable } {
+    let v = match there(c, name)? { .Some(v) => v, .None => fail bad("$name must be an object") }
+    if (v.kind() catch { _ => fail bad("$name is malformed") }) != .Object { fail bad("$name must be an object") }
+    v
+}
+priv fn words(c: std.json.Cursor, name: str) -> str fails { Unreadable } {
+    match there(c, name)? { .Some(v) => v.as_str() catch { _ => fail bad("$name must be a string") }, .None => "" }
+}
+priv fn whole(c: std.json.Cursor, name: str) -> i64 fails { Unreadable } {
+    let n = match there(c, name)? { .Some(v) => v.as_i64() catch { _ => fail bad("$name must be a non-negative integer") }, .None => return 0 }
+    if n < 0 { fail bad("$name must be a non-negative integer") }
+    n
+}
+priv fn moment(c: std.json.Cursor, name: str) -> Option<std.time.Timestamp> fails { Unreadable } {
+    let text = words(c, name)?
+    if text.is_empty() { return .None }
+    .Some(std.time.parse_rfc3339(text) catch { _ => fail bad("$name must be an RFC 3339 time") })
+}
+priv fn json_of(c: std.json.Cursor, name: str) -> Option<str> fails { Unreadable } {
+    match there(c, name)? { .Some(v) => .Some(std.text.from_utf8_lossy(v.raw() catch { _ => fail bad("$name is malformed") })), .None => .None }
+}

@@ -1,0 +1,284 @@
+/// A process manager as data: its states, the events that move it on, and the jobs it may send. Start-up checks the
+/// graph, and the diagram and the platform's document are made from it (process-managers contract, sections 4 and 7).
+namespace seroni.process
+
+/// How a state ends an instance.
+@derive(Copy, Eq, Show)
+pub enum End { Completed, Cancelled, Failed }
+pub fn End.text(e: End) -> str { match e { .Completed => "COMPLETED", .Cancelled => "CANCELLED", .Failed => "FAILED" } }
+
+/// What happens to an event that fits no instance.
+@derive(Copy, Eq, Show)
+pub enum Missing {
+    /// It starts one, in the manager's initial state.
+    Start,
+    /// It waits for the event that starts one, `wait_ms` at most: events may come out of order.
+    Defer,
+    Ignore,
+}
+pub fn Missing.text(m: Missing) -> str { match m { .Start => "START_IF_MISSING", .Defer => "DEFER_IF_MISSING", .Ignore => "IGNORE_IF_MISSING" } }
+
+/// A `from` that means every state which does not end the instance.
+pub const ANY_ACTIVE: str = "ANY_ACTIVE"
+/// A `from` that means no instance yet. `Missing.Start` adds it by itself.
+pub const START: str = "*"
+
+/// A milestone that people see. Several states may share one.
+@derive(Eq, Show)
+pub struct Stage { pub key: str, pub label: str }
+
+/// Where an instance goes when it stayed too long.
+@derive(Eq, Show)
+pub struct Timeout { pub after_ms: i64, pub to: str, pub label: str = "" }
+
+@derive(Eq, Show)
+pub struct State {
+    pub name: str,
+    pub stage: str = "",
+    pub timeout: Option<Timeout> = .None,
+    /// Set for a state that ends the instance.
+    pub end: Option<End> = .None,
+}
+
+/// Where an event says which instance it is about: `Key { key: "order_id", path: "$.orderId" }`.
+@derive(Eq, Show)
+pub struct Key { pub key: str, pub path: str }
+
+/// One type of event, and what may come of it.
+@derive(Eq, Show)
+pub struct Trigger {
+    pub event_type: str,
+    /// Tried in this order, until one finds an instance.
+    pub keys: Vec<Key>,
+    /// The states in which it counts, or `ANY_ACTIVE`.
+    pub from: Vec<str> = [],
+    /// The states that a decision may name. The platform refuses any other.
+    pub to: Vec<str> = [],
+    pub missing: Missing = .Ignore,
+    pub wait_ms: i64 = 0,
+    /// The codes of the jobs that a decision may send.
+    pub sends: Vec<str> = [],
+}
+
+/// Goes on when every flag is there, in whatever order the events came.
+@derive(Eq, Show)
+pub struct Barrier { pub state: str, pub flags: Vec<str>, pub to: str, pub label: str = "" }
+
+/// Where a job goes.
+@derive(Eq, Show)
+pub struct Target { pub code: str, pub connection: str = "", pub pool: str = "" }
+
+@derive(Eq, Show)
+pub struct Manager {
+    /// `application:area:name`
+    pub code: str,
+    pub name: str,
+    pub initial: str,
+    pub states: Vec<State>,
+    pub triggers: Vec<Trigger>,
+    pub description: str = "",
+    /// The scenario for which a client may choose this flow.
+    pub scenario: str = "",
+    /// The codes of the clients that may have it. None means every client.
+    pub clients: Vec<str> = [],
+    pub stages: Vec<Stage> = [],
+    pub barriers: Vec<Barrier> = [],
+    pub targets: Vec<Target> = [],
+}
+
+pub fn Manager.state(m: Manager, name: str) -> Option<State> {
+    for s in m.states { if s.name == name { return .Some(s.clone()) } }
+    .None
+}
+
+/// Where an event counts: `START` is added to a trigger that starts instances.
+fn sources(t: Trigger) -> Vec<str> {
+    let out = t.from.clone()
+    if t.missing == .Start && !out.contains(START) { out.push(START.clone()) }
+    out
+}
+
+/// Everything wrong with a manager, for the start-up report.
+pub fn Manager.problems(m: Manager) -> Vec<str> {
+    let out: Vec<str> = []
+    if m.code.split(":").len() != 3 { out.push("code must have 3 colon-separated segments") }
+    if m.name.trim().is_empty() { out.push("name is required") }
+    match m.state(m.initial) {
+        .None => out.push("initialState \"${m.initial}\" not declared")
+        .Some(s) => if s.end is .Some(_) { out.push("initialState \"${m.initial}\" cannot be terminal") }
+    }
+    let ends = false
+    let ways: Vec<(str, str)> = []
+    let seen: Vec<str> = []
+    for s in m.states {
+        if seen.contains(s.name) { out.push("state \"${s.name}\" is declared twice") }
+        seen.push(s.name.clone())
+        if s.end is .Some(_) { ends = true; continue }
+        if s.timeout is .Some(t) {
+            if m.state(t.to) is .None { out.push("timeout target \"${t.to}\" not found") } else { ways.push((s.name.clone(), t.to.clone())) }
+        }
+    }
+    if !ends { out.push("at least one terminal state is required") }
+    let starts = false
+    for t in m.triggers {
+        if t.missing == .Start { starts = true }
+        if t.keys.is_empty() { out.push("trigger ${t.event_type} requires correlation extractors") }
+        let from: Vec<str> = []
+        for f in sources(t) {
+            if f == START { from.push(m.initial.clone()) }
+            else if f == ANY_ACTIVE { for s in m.states { if s.end is .None { from.push(s.name.clone()) } } }
+            else if m.state(f) is .None { out.push("unknown from state \"$f\"") }
+            else { from.push(f.clone()) }
+        }
+        for to in t.to {
+            if m.state(to) is .None { out.push("unknown nextState \"$to\""); continue }
+            for f in from { ways.push((f.clone(), to.clone())) }
+        }
+    }
+    if !starts { out.push("at least one trigger must use StartIfMissing") }
+    for b in m.barriers {
+        if m.state(b.state) is .None { out.push("barrier state \"${b.state}\" not found") }
+        if m.state(b.to) is .None { out.push("barrier target \"${b.to}\" not found") } else { ways.push((b.state.clone(), b.to.clone())) }
+    }
+    if !out.is_empty() { return out }
+    let reached: Vec<str> = [m.initial.clone()]
+    let i: u64 = 0
+    while i < reached.len() {
+        for (from, to) in ways { if from == reached[i] && !reached.contains(to) { reached.push(to.clone()) } }
+        i += 1
+    }
+    let lost = in_order([s.name.clone() for s in m.states if !reached.contains(s.name)])
+    if !lost.is_empty() { out.push("unreachable states: ${std.text.join(lost, ", ")}") }
+    out
+}
+
+/// Of all the managers of a service, each with its code in front.
+pub fn problems(all: Vec<Manager>) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    for m in all {
+        if seen.contains(m.code) { out.push("duplicate process manager \"${m.code}\"") }
+        seen.push(m.code.clone())
+        for p in m.problems() { out.push("process manager \"${m.code}\": $p") }
+    }
+    out
+}
+
+/// By their bytes, as in every language.
+priv fn in_order(move list: Vec<str>) -> Vec<str> { list.sort_by(|a, b| std.text.cmp(a, b)); list }
+
+/// The manager as a Mermaid `stateDiagram-v2`, the same text in every language.
+pub fn Manager.mermaid(m: Manager) -> str {
+    let out = "stateDiagram-v2\n"
+    let starts: Vec<str> = []
+    let edges: Vec<str> = []
+    for t in m.triggers {
+        let label = t.label()
+        for to in t.to {
+            if t.missing == .Start { starts.push("    [*] --> ${id(to)} : $label\n") }
+            for f in t.from { if f != START && f != ANY_ACTIVE { edges.push("    ${id(f)} --> ${id(to)} : $label\n") } }
+        }
+    }
+    for b in m.barriers {
+        let label = if b.label.is_empty() { "all(${std.text.join(in_order(b.flags.clone()), ", ")})" } else { b.label.clone() }
+        edges.push("    ${id(b.state)} --> ${id(b.to)} : ${plain(label)}\n")
+    }
+    for s in m.states {
+        if s.timeout is .Some(t) {
+            let label = if t.label.is_empty() { "timeout ${duration(t.after_ms)}" } else { t.label.clone() }
+            edges.push("    ${id(s.name)} --> ${id(t.to)} : ${plain(label)}\n")
+        }
+    }
+    for list in [in_order(starts), in_order(edges)] {
+        let last = ""
+        for line in list { if line != last { out.push(line) }; last = line.clone() }
+    }
+    for name in in_order([s.name.clone() for s in m.states if s.end is .Some(_)]) { out.push("    ${id(name)} --> [*]\n") }
+    out
+}
+
+priv fn Trigger.label(t: Trigger) -> str {
+    plain(if t.sends.is_empty() { t.event_type.clone() } else { "${t.event_type} / dispatch ${std.text.join(in_order(t.sends.clone()), ", ")}" })
+}
+priv fn id(name: str) -> str { name.replace("-", "_") }
+/// Mermaid trips on a colon and on an arrow in a label.
+priv fn plain(s: str) -> str { s.replace("-->", " to ").replace("->", " to ").replace(":", "∶").replace("\n", " ").trim() }
+
+/// `90m`, `4h` or `61s`, in the largest unit that fits.
+pub fn duration(ms: i64) -> str {
+    let s = ms / 1000
+    if s <= 0 { "1s" } else if s % 3600 == 0 { "${s / 3600}h" } else if s % 60 == 0 { "${s / 60}m" } else { "${s}s" }
+}
+
+/// The document that the platform keeps of the manager, the same bytes in every language.
+pub fn Manager.graph_json(m: Manager) -> str {
+    let states: Vec<str> = []
+    for name in in_order([s.name.clone() for s in m.states]) {
+        let s = m.state(name) ?? State { name: name.clone() }
+        let o = Object {}
+        if s.end is .Some(e) { o.text("outcome", e.text()) }
+        o.said("stage", s.stage)
+        if s.end is .Some(_) { o.raw("terminal", "true") }
+        if s.timeout is .Some(t) {
+            let inner = Object {}
+            inner.text("after", duration(t.after_ms))
+            inner.said("label", t.label)
+            inner.text("to", t.to)
+            o.raw("timeout", inner.json())
+        }
+        states.push("${std.json.encode(name)}:${o.json()}")
+    }
+    let g = Object {}
+    g.text("availability", if m.clients.is_empty() { "GLOBAL" } else { "CLIENT_SCOPED" })
+    g.list("barriers", [b.json() for b in m.barriers])
+    g.words("clientCodes", m.clients)
+    g.text("code", m.code)
+    g.said("description", m.description)
+    g.list("dispatchTargets", [t.json() for t in m.targets])
+    g.text("initialState", m.initial)
+    g.text("name", m.name)
+    g.said("scenarioCode", m.scenario)
+    g.raw("schemaVersion", "1")
+    g.list("stages", ["{\"key\":${std.json.encode(s.key)},\"label\":${std.json.encode(s.label)}}" for s in m.stages])
+    g.raw("states", "{${std.text.join(states, ",")}}")
+    g.raw("triggers", "[${std.text.join([t.json() for t in m.triggers], ",")}]")
+    // Go writes these so in a text, and the documents are compared byte for byte.
+    g.json().replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026").replace("\u{2028}", "\\u2028").replace("\u{2029}", "\\u2029")
+}
+
+priv fn Barrier.json(b: Barrier) -> str {
+    let o = Object {}
+    o.said("label", b.label)
+    o.raw("requireAll", std.json.encode(b.flags))
+    o.text("state", b.state)
+    o.text("to", b.to)
+    o.json()
+}
+priv fn Target.json(t: Target) -> str {
+    let o = Object {}
+    o.text("code", t.code)
+    o.said("connection", t.connection)
+    o.said("pool", t.pool)
+    o.json()
+}
+priv fn Trigger.json(t: Trigger) -> str {
+    let o = Object {}
+    o.raw("allowedNextStates", std.json.encode(t.to))
+    o.raw("correlate", "[${std.text.join(["{\"key\":${std.json.encode(k.key)},\"path\":${std.json.encode(k.path)}}" for k in t.keys], ",")}]")
+    if t.wait_ms > 0 { o.text("deferMaxWait", duration(t.wait_ms)) }
+    o.words("emitsDispatchCodes", t.sends)
+    o.text("eventType", t.event_type)
+    o.raw("from", std.json.encode(sources(t)))
+    o.text("mode", "REMOTE_HTTP")
+    o.text("whenMissing", t.missing.text())
+    o.json()
+}
+
+/// A JSON object, member by member. What is empty is left out, except by `text` and `raw`.
+struct Object { parts: Vec<str> = [] }
+fn Object.raw(mut o: Object, name: str, json: str) { o.parts.push("\"$name\":$json") }
+fn Object.text(mut o: Object, name: str, value: str) { o.raw(name, std.json.encode(value)) }
+fn Object.said(mut o: Object, name: str, value: str) { if !value.is_empty() { o.text(name, value) } }
+fn Object.list(mut o: Object, name: str, items: Vec<str>) { if !items.is_empty() { o.raw(name, "[${std.text.join(items, ",")}]") } }
+fn Object.words(mut o: Object, name: str, items: Vec<str>) { if !items.is_empty() { o.raw(name, std.json.encode(items)) } }
+fn Object.json(o: Object) -> str { "{${std.text.join(o.parts, ",")}}" }

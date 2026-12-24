@@ -1,0 +1,193 @@
+/// The shared vectors conformance/process, whose managers are those of go/process/conformance_test.go, and the decisions.
+namespace seroni.process
+
+priv fn by(key: str, path: str) -> Vec<Key> { [Key { key: key.clone(), path: path.clone() }] }
+priv fn order() -> Vec<Key> { by("order_id", "$$.orderId") }
+priv const HOUR: i64 = 3600000
+
+priv fn trip() -> Manager {
+    Manager {
+        code: "haul:trips:standard-execution", name: "Standard Trip Execution", scenario: "haul:trips:trip-execution", initial: "in_transit",
+        stages: [Stage { key: "transit", label: "In Transit" }],
+        states: [
+            State { name: "in_transit", stage: "transit", timeout: .Some(Timeout { after_ms: 12 * HOUR, to: "overdue", label: "ETA +12h" }) },
+            State { name: "overdue", stage: "transit" }, State { name: "completed", end: .Some(.Completed) },
+        ],
+        triggers: [
+            Trigger { event_type: "haul:trips:trip:started", keys: by("trip_id", "$$.tripId"), to: ["in_transit"], missing: .Start, sends: ["notify:send-eta"] },
+            Trigger { event_type: "haul:trips:trip:completed", keys: by("trip_id", "$$.tripId"), from: ["in_transit", "overdue"], to: ["completed"] },
+        ],
+        targets: [Target { code: "notify:send-eta", connection: "notify-app" }],
+    }
+}
+
+priv fn picking(code: str, name: str, more: Vec<Target>) -> Manager {
+    let targets: Vec<Target> = [Target { code: "warehouse:pick-order", connection: "warehouse-app" }, Target { code: "acme-int:request-qa", connection: "acme-qa" }]
+    for t in more { targets.push(t.clone()) }
+    Manager {
+        code: code.clone(), name: name.clone(), scenario: "fulfil:orders:fulfilment-lifecycle", clients: ["acme"], initial: "awaiting_pick",
+        states: [
+            State { name: "awaiting_pick", stage: "picking", timeout: .Some(Timeout { after_ms: 4 * HOUR, to: "escalated", label: "pick SLA 4h" }) },
+            State { name: "qa_hold", stage: "qa" }, State { name: "escalated" }, State { name: "completed", end: .Some(.Completed) },
+        ],
+        triggers: [
+            Trigger { event_type: "fulfil:orders:order:released", keys: order(), to: ["awaiting_pick"], missing: .Start, sends: ["warehouse:pick-order"] },
+            Trigger { event_type: "warehouse:picking:order:picked", keys: order(), from: ["awaiting_pick", "escalated"], to: ["qa_hold", "completed"], missing: .Defer, wait_ms: 600000, sends: ["acme-int:request-qa"] },
+        ],
+        targets,
+    }
+}
+
+pub fn fulfilment() -> Manager {
+    let m = picking("acme-int:fulfil:acme-qa-fulfilment", "Acme QA-Hold Fulfilment", [Target { code: "warehouse:cancel-pick", connection: "warehouse-app" }])
+    m.stages = [Stage { key: "picking", label: "Picking" }, Stage { key: "qa", label: "QA Inspection" }]
+    m.states.push(State { name: "cancelled", end: .Some(.Cancelled) })
+    m.triggers.push(Trigger { event_type: "fulfil:orders:order:cancelled", keys: order(), from: [ANY_ACTIVE], to: ["cancelled"], sends: ["warehouse:cancel-pick"] })
+    m
+}
+
+/// What the simple ones lack: characters to escape, a letter above U+FFFF next to one below it, barriers, and timeouts without a label.
+priv fn rich() -> Manager {
+    let (odd, smile) = ("\u{E000}", "\u{1F600}")
+    let both = order()
+    both.push(Key { key: "pay_id", path: "$$.payId" })
+    Manager {
+        code: "acme:flow:rich", name: "Rich flow", description: "A rich <flow> & more", scenario: "acme:flow:sc", clients: ["acme", "zeta"], initial: "start-here",
+        stages: [Stage { key: "s1", label: "Stage One" }, Stage { key: "s2", label: "Stage Two" }],
+        states: [
+            State { name: "start-here", stage: "s1", timeout: .Some(Timeout { after_ms: 5400000, to: "wait" }) },
+            State { name: "wait", stage: "s2", timeout: .Some(Timeout { after_ms: 3661000, to: "start-here", label: "back --> again" }) },
+            State { name: odd.clone() }, State { name: smile.clone() }, State { name: "done", end: .Some(.Completed) }, State { name: "cancelled", end: .Some(.Cancelled) },
+        ],
+        triggers: [
+            Trigger { event_type: "acme:flow:order:placed", keys: order(), to: ["start-here"], missing: .Start, sends: ["z:b", "a:c", "a-d:x"] },
+            Trigger { event_type: "acme:flow:order:paid", keys: both, from: ["start-here", "wait"], to: ["wait", odd.clone(), smile.clone()], missing: .Defer, wait_ms: 600000 },
+            Trigger { event_type: "acme:flow:order:cancel", keys: order(), from: [ANY_ACTIVE], to: ["cancelled"] },
+            Trigger { event_type: "acme:flow:a->b:c", keys: order(), from: ["wait"], to: ["done"], sends: ["a:b", "a\u{2000}b", "a\u{3000}b"] },
+        ],
+        barriers: [Barrier { state: "wait", flags: ["picked", "paid"], to: odd.clone() }, Barrier { state: "wait", flags: ["x"], to: "done", label: "joined --> ok" }],
+        targets: [Target { code: "z:b", connection: "conn-z" }, Target { code: "a:c" }],
+    }
+}
+
+priv fn vector(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("../conformance/process/$name")? }
+
+test "the documents are the other languages', byte for byte" {
+    provide { std.sys.Host } {
+        for (name, m) in [("trip", trip()), ("acme-qa", picking("acme-int:fulfil:acme-qa", "Acme QA Fulfilment", [])), ("fulfilment", fulfilment()), ("rich", rich())] {
+            assert m.problems() == []
+            assert m.mermaid() == vector("$name.mermaid.txt")?
+            assert m.graph_json() == vector("$name.graph.json")?
+        }
+    }
+}
+
+test "a manager that cannot work is refused with the other languages' words" {
+    let bad = Manager {
+        code: "one:two", name: "  ", initial: "nope", states: [State { name: "a", timeout: .Some(Timeout { after_ms: HOUR, to: "ghost" }) }],
+        triggers: [Trigger { event_type: "x:y:z:w", keys: [], from: ["zz"], to: ["q"] }], barriers: [Barrier { state: "a", flags: [], to: "gone" }],
+    }
+    provide { std.sys.Host } { assert "invalid process spec: ${std.text.join(bad.problems(), "; ")}" == vector("invalid-spec.errors.txt")? }
+    let island = trip()
+    island.states.push(State { name: "z" })
+    island.states.push(State { name: "b" })
+    assert island.problems() == ["unreachable states: b, z"]
+    island.states.push(State { name: "b" })
+    island.initial = "completed"
+    assert island.problems() == ["initialState \"completed\" cannot be terminal", "state \"b\" is declared twice"]
+    assert problems([trip(), trip()]) == ["duplicate process manager \"haul:trips:standard-execution\""]
+    assert problems([bad])[0] == "process manager \"one:two\": code must have 3 colon-separated segments"
+}
+
+@derive(std.Json, Eq, Show)
+priv struct Held { cents: i64 }
+@derive(std.Json)
+priv struct Picked { orderId: str, items: i64 = 0 }
+
+layer Rules: Managers {
+    fn all() -> Vec<Manager> { [fulfilment()] }
+    fn decide(c: Case) -> Decision fails { Unreadable, seroni.Error } {
+        if c.event_type == "fulfil:orders:order:cancelled" { return go("cancelled", Held { cents: 0 }) }
+        let e = c.event<Picked>()?
+        if c.is_new { return go("awaiting_pick", Held { cents: 5 }).send("warehouse:pick-order", e.orderId, e.orderId) }
+        let held = c.data<Held>()? ?? Held { cents: 0 }
+        match e.items {
+            0 => stay()
+            1 => later(500, "too early")
+            2 => give_up("NO_STOCK", "Nothing was there.")
+            3 => fail seroni.internal("DB", "the secret of ${c.instance}")
+            4 => go("", held)
+            _ => go("qa_hold", held).bind("qa", "old").bind("qa", "QA-1").flag("picked").with_attribute("qa", "yes").within(90000, "soon")
+                .send_job(Job { code: "acme-int:request-qa", payload: "{\"n\":1}", key: "qa-1" }).emit("acme-int:qa:hold:asked", "ord_1", held)
+        }
+    }
+}
+
+priv fn asked(event: str, state: str, data: str) -> str {
+    "{\"protocolVersion\":1,\"processCode\":\"m\",\"processVersion\":2,\"instance\":{\"id\":\"pmi_1\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"isNew\":${state == "new"},\"state\":\"$state\",\"version\":3,\"correlationId\":\"c\",\"keys\":{\"order_id\":\"O-9\"},\"flags\":[\"paid\"],\"data\":{\"cents\":7},\"createdAt\":\"2026-12-11T10:00:00Z\"},\"trigger\":{\"kind\":\"EVENT\",\"eventId\":\"evt_1\",\"eventType\":\"$event\",\"occurredAt\":\"2026-12-11T10:42:00Z\",\"data\":$data}}"
+}
+priv fn said(event: str, state: str, data: str) -> str needs { Managers } fails { Unreadable, Undecided } { fulfilment().answer(Case.parse(asked(event, state, data))?)?.json() }
+
+test "each decision in the platform's words" {
+    provide { Rules } {
+        let picked = "warehouse:picking:order:picked"
+        assert said("fulfil:orders:order:released", "new", "{\"orderId\":\"O-9\"}")? ==
+            r#"{"outcome":"TRANSITION","nextState":"awaiting_pick","data":{"cents":5},"dispatchJobs":[{"code":"warehouse:pick-order","messageGroup":"O-9","payload":"O-9"}]}"#
+        assert said(picked, "awaiting_pick", "{\"orderId\":\"O-9\",\"items\":9}")? ==
+            r#"{"outcome":"TRANSITION","nextState":"qa_hold","data":{"cents":7},"bindKeys":{"qa":"QA-1"},"setFlags":["picked"],"attributes":{"qa":"yes"},"dispatchJobs":[{"code":"acme-int:request-qa","idempotencyKeySuffix":"qa-1","payload":{"n":1}}],"events":[{"eventType":"acme-int:qa:hold:asked","subject":"ord_1","data":{"cents":7}}],"timeout":{"after":"90s","label":"soon"}}"#
+        assert said(picked, "escalated", "{\"orderId\":\"O-9\"}")? == r#"{"outcome":"NO_OP"}"#
+        assert said(picked, "escalated", "{\"orderId\":\"O-9\",\"items\":1}")? == r#"{"outcome":"DEFER","delaySeconds":1,"reason":"too early"}"#
+        assert said(picked, "escalated", "{\"orderId\":\"O-9\",\"items\":2}")? == r#"{"outcome":"FAIL","errorCode":"NO_STOCK","message":"Nothing was there."}"#
+    }
+}
+
+priv fn taken(m: Manager, c: Case) -> str { match m.trigger(c) { .Some(t) => t.missing.text(), .None => "none" } }
+
+test "only a trigger that takes the event in this state is asked" {
+    provide { Rules } {
+        // No trigger takes it here, there is no such trigger, and a timeout has no type.
+        for (event, state) in [("warehouse:picking:order:picked", "qa_hold"), ("fulfil:orders:order:lost", "awaiting_pick"), ("", "awaiting_pick")] {
+            assert said(event, state, "{\"orderId\":4}")? == r#"{"outcome":"NO_OP"}"#
+        }
+        assert said("fulfil:orders:order:cancelled", "qa_hold", "null")?.contains("\"cancelled\"")
+        // One that names the state comes before ANY_ACTIVE, wherever it stands.
+        let m = fulfilment()
+        m.triggers.insert(0, Trigger { event_type: "warehouse:picking:order:picked", keys: order(), from: [ANY_ACTIVE], to: ["cancelled"] })?
+        let c = Case.parse(asked("warehouse:picking:order:picked", "escalated", "{}"))?
+        assert taken(m, c) == "DEFER_IF_MISSING"
+        c.state = "qa_hold"
+        assert taken(m, c) == "IGNORE_IF_MISSING"
+    }
+}
+
+test "why there is no decision: the platform hears little, the log more" {
+    provide { Rules } {
+        let picked = "warehouse:picking:order:picked"
+        for (data, by_question, part) in [("{}", true, "does not decode"), ("{\"orderId\":\"O\",\"items\":3}", false, "the secret of pmi_1"), ("{\"orderId\":\"O\",\"items\":4}", false, "needs a next state")] {
+            match try fulfilment().answer(Case.parse(asked(picked, "escalated", data))?) {
+                .Ok(_) => { assert data == "refused" }
+                .Err(e) => { assert e.asked == by_question && e.why.contains(part) && !e.message.contains("secret") }
+            }
+        }
+    }
+    assert stay().bind(" ", "").flag("").with_attribute("", "x").within(0, "").problems().len() == 5
+    assert give_up(std.text.repeat("é", 100), "").problems() == [] && give_up(std.text.repeat("é", 101), "").problems().len() == 1
+}
+
+test "a question with the wrong shape is refused, and what is missing has a zero value" {
+    let c = Case.parse(r#"{"protocolVersion":1,"instance":{"data":null,"keys":null},"trigger":{}}"#)?
+    assert !c.is_new && c.stored is .None && c.sent is .None && c.created is .None && c.key("x") is .None
+    let full = Case.parse(asked("e", "s", "[1]"))?
+    assert full.key("order_id") == .Some("O-9") && full.flags == ["paid"] && full.version == 3 && full.sent == .Some("[1]") && full.occurred is .Some(_)
+    for (text, why) in [
+        ("[]", "the request must be a JSON object"), ("{\"protocolVersion\":2}", "unsupported protocolVersion"), ("{\"protocolVersion\":1}", "instance must be an object"),
+        ("{\"protocolVersion\":1,\"instance\":[],\"trigger\":{}}", "instance must be an object"),
+        ("{\"protocolVersion\":1,\"instance\":{\"version\":-1},\"trigger\":{}}", "version must be a non-negative integer"),
+        ("{\"protocolVersion\":1,\"instance\":{\"flags\":[1]},\"trigger\":{}}", "the entries of flags must be strings"),
+        ("{\"protocolVersion\":1,\"instance\":{\"keys\":{\"a\":1}},\"trigger\":{}}", "the values of keys must be strings"),
+        ("{\"protocolVersion\":1,\"instance\":{\"isNew\":1},\"trigger\":{}}", "isNew must be a boolean"),
+        ("{\"protocolVersion\":1,\"instance\":{},\"trigger\":{\"occurredAt\":\"now\"}}", "occurredAt must be an RFC 3339 time"),
+    ] {
+        match try Case.parse(text) { .Ok(_) => { assert why == "refused" }, .Err(e) => { assert e.why == why } }
+    }
+}

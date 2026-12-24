@@ -286,6 +286,19 @@ try:
     check("so is an event nobody handles", deliver("dj_3", kept, kind="warehouse:shipping:parcel:lost").status, 422)
     raw("POST", f"/orders/{kept}/cancel", json.dumps({"reason": "x"}), Authorization=other, Content_Type="application/json")
     check("a cancelled order is not shipped", (deliver("dj_4", kept).status, order_of(kept)["status"]), (422, "CANCELLED"))
+    def ask(event, data, state="picking", stored=None, new=False, secret="whsec", code="orders:sales:delivery"):
+        body = json.dumps({"protocolVersion": 1, "processCode": code, "processVersion": 1, "instance": {"id": "pmi_1", "clientId": "clt_8", "isNew": new, "state": state, "keys": {"order_id": kept}, "flags": [], "data": stored},
+                           "trigger": {"kind": "EVENT", "eventId": "evt_1", "eventType": event, "occurredAt": "2026-10-09T12:00:00Z", "data": data}})
+        at = str(int(time.time()))
+        got = raw("POST", f"/fc/process/{code}/decide", body, X_Logres_Signature=hmac.new(secret.encode(), (at + body).encode(), "sha256").hexdigest(), X_Logres_Timestamp=at)
+        return got.status, json.loads(got.text)
+    begun = ask("orders:sales:order:placed", {"orderId": kept, "customer": "x", "quantity": 3}, new=True)
+    check("an order starts the platform's process", begun, (200, {"outcome": "TRANSITION", "nextState": "picking", "data": {"orderId": kept, "quantity": 3, "carrier": ""}, "attributes": {"order": kept},
+          "dispatchJobs": [{"code": "warehouse:pick-order", "messageGroup": kept, "payload": {"orderId": kept, "quantity": 3}}]}))
+    ended = ask("warehouse:shipping:parcel:sent", {"orderId": kept, "carrier": "Fast"}, state="overdue", stored=begun[1]["data"])
+    check("a parcel ends it, late too", (ended[1]["nextState"], ended[1]["data"]["carrier"]), ("sent", "Fast"))
+    check("nothing comes of an event that this state does not take", ask("warehouse:shipping:parcel:sent", {}, state="sent"), (200, {"outcome": "NO_OP"}))
+    check("a forged question, another manager, and data of the wrong shape", [ask("x", {}, secret="guess")[0], ask("x", {}, code="orders:sales:other")[0], ask("orders:sales:order:placed", {}, new=True)[0]], [401, 404, 400])
     def fire(instance, code="orders-summary", secret="whsec", **more):
         body = json.dumps({"jobId": "sj_1", "jobCode": code, "instanceId": instance, "firedAt": "2026-10-09T12:00:00Z", "triggerKind": "MANUAL", "tracksCompletion": True})
         at = str(int(time.time()))
@@ -383,7 +396,7 @@ try:
                 break
             except OSError: time.sleep(0.1)
         status, _ = with_mail("zoe@example.com", PORT + 1)
-        check("it sent the definitions first, and serves although the platform refused some", (len(synced) - sent_before, status), (9, 201))
+        check("it sent the definitions first, and serves although the platform refused some", (len(synced) - sent_before, status), (10, 201))
         got = Post.kept[0]
         check("the service sends its mail itself over SMTP", (status, got["asked"][1:]), (201, ["AUTH PLAIN " + base64.b64encode(b"\0u\0s3cret-mail").decode(), "MAIL FROM:<noreply@orders.example>", "RCPT TO:<zoe@example.com>", "DATA"]))
         check("with its headers", ("To: <zoe@example.com>\r\n" in got["text"], "MIME-Version: 1.0\r\n" in got["text"]), (True, True))
@@ -416,11 +429,13 @@ try:
     code, said = sync("--dry-run")
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 2: parcel-sent, mail-outcomes" in said), (0, [], True))
     code, said = sync()
-    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "resources"]))
+    check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "process-scenarios", "resources"]))
     check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read", "orders:sales:contact:read", "orders:admin:colours:edit"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
     check("so agents can get tokens", "so no agent gets a token" in said, False)
-    check("and the address that agents get tokens for", synced[8][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
+    check("and the address that agents get tokens for", synced[9][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
+    check("and the process manager's, with the scenario it is the default of", (lambda p, s: (p["code"], p["tags"], s["defaultManagerCode"], s["allowedDispatchCodes"]))(synced[5][1]["processes"][1], synced[8][1]["scenarios"][0]),
+          ("orders:sales:delivery", ["process-manager", "scenario:orders:sales:order-to-door"], "orders:sales:delivery", ["warehouse:pick-order", "warehouse:put-back"]))
     check("and says what came of the rules", "PUSH sent=4 created=7" in said, True)
     check("with the topic rules and the public key only", (synced[7][1]["rules"], synced[7][1]["keys"]["keys"][0]["kid"], "d" in synced[7][1]["keys"]["keys"][0]), ([{"pattern": "orders:long-run:{principal}:{run}", "requires": [], "public": False}] + [{"pattern": p, "requires": ["orders:sales:order:read"], "public": False} for p in ("orders:order:{id}", "orders:desk", "orders:workflow:{run}")], "k9", False))
     check("with this service as the target", (synced[4][1]["subscriptions"][0]["target"], synced[6][1]["jobs"][0]["targetUrl"]), (APP + "/fc/dispatch", APP + "/fc/scheduled-jobs"))
@@ -428,7 +443,7 @@ try:
     synced.clear()
     twist["deny"] = "event-types"
     code, said = sync()
-    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 9, True))
+    check("a kind that is refused fails the sync, after the others", (code, len(synced), "EVENT_TYPES FAILED 403 FORBIDDEN no" in said), (1, 10, True))
     check("a service cannot hold the streams itself", (lambda r: (r[0], "push gateway" in r[1]))(sync(PUSH_DRIVER="postgres")), (1, True))
     check("a path without an address is refused", sync(LOGRES_SUBSCRIPTION_TARGET_BASE_URL="")[0], 1)
 

@@ -1,0 +1,126 @@
+/// Process managers on the platform: it asks this service for each decision, and clients choose among flows
+/// (process-managers contract, sections 3 and 5.2).
+namespace seroni.logres
+
+/// Adds `POST {prefix}/process/{code}/decide`, where the platform asks for the decisions of `seroni.process.Managers`.
+/// `receivers` is that of the deliveries: the signature is the same.
+pub layer WithProcesses(receivers: Receivers): seroni.http.Api needs { seroni.http.Api, seroni.process.Managers, seroni.http.RequestLog, std.sys.Clock } {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = own_routes()
+        // The signature says who is calling, not a session or a token.
+        if !seroni.process.Managers.all().is_empty() { all.push(seroni.http.post(DECIDE, "${receivers.prefix}/process/{code}/decide", .Public)) }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != DECIDE { return own_handle(call)? }
+        decide(receivers, call.param("code")?, call.head, call.body)?
+    }
+}
+priv const DECIDE: str = "logres.decide"
+
+/// One question of the platform, from its signature to the answer.
+pub fn decide(r: Receivers, code: str, head: seroni.http.Head, body: std.bytes.Bytes) -> http.Response
+    needs { seroni.process.Managers, seroni.http.RequestLog, std.sys.Clock } fails { seroni.http.Refused } {
+    let found: Option<seroni.process.Manager> = .None
+    for m in seroni.process.Managers.all() { if m.code == code { found = .Some(m.clone()) } }
+    let manager = match found { .Some(m) => m, .None => fail seroni.http.Refused.new(404, "NOT_FOUND", "no route for this path") }
+    authenticate(r.signing, head, body)?
+    let text = std.text.from_utf8_slice(body.view_of()) catch { _ => fail wrong("the request body is not UTF-8") }
+    if !is_strict_object(text) { fail wrong("the request must be one JSON object with unique keys") }
+    let asked = seroni.process.Case.parse(text) catch { e => fail wrong(e.why) }
+    if asked.manager != code { fail wrong("processCode does not match the request path") }
+    let decision = manager.answer(asked) catch { e => {
+        seroni.http.RequestLog.line("error process=$code instance=${asked.instance} event=${asked.event_type} not decided: ${one_line(e.why)}")
+        if e.asked { fail wrong(e.message) }
+        fail seroni.http.Refused.new(500, "INTERNAL", e.message)
+    } }
+    http.Response.text(200, decision.json()).with_content_type("application/json")
+}
+priv fn wrong(message: str) -> seroni.http.Refused { seroni.http.Refused.new(400, "VALIDATION", message) }
+
+/// The managers for `Definitions.processes`, so that the platform shows their diagrams.
+pub fn managers(all: Vec<seroni.process.Manager>) -> Vec<ProcessDef> { [diagram_of(m) for m in all] }
+priv fn diagram_of(m: seroni.process.Manager) -> ProcessDef {
+    let tags: Vec<str> = ["process-manager"]
+    if !m.scenario.is_empty() { tags.push("scenario:${m.scenario}") }
+    ProcessDef {
+        code: m.code.clone(), name: m.name.clone(), description: if m.description.is_empty() { .None } else { .Some(m.description.clone()) },
+        body: .Some(m.mermaid()), diagram_type: .Some("mermaid"), tags,
+    }
+}
+
+/// A place in the application where each client may have a flow of its own.
+@derive(std.Json, Eq, Show)
+pub struct ScenarioDef {
+    /// `application:area:name`
+    @std.Json(rename_all: "camelCase") pub code: str,
+    pub name: str,
+    @std.Json(omit_empty: true) pub description: Option<str> = .None,
+    pub input_event_types: Vec<str> = [],
+    /// What a flow may send. A flow of another application may also use that application's own targets.
+    pub allowed_dispatch_codes: Vec<str> = [],
+    /// The manager for the clients that chose none.
+    @std.Json(omit_empty: true) pub default_manager_code: Option<str> = .None,
+}
+
+/// One flow that a client may choose.
+@derive(std.Json, Eq, Show)
+pub struct Candidate {
+    @std.Json(rename_all: "camelCase") pub manager_code: str,
+    pub name: str,
+    pub description: Option<str> = .None,
+    pub owner_application: str = "",
+    /// `DEFAULT`, `SHARED` or `CLIENT_CUSTOM`.
+    pub scope: str = "",
+    pub live_version: i64 = 0,
+    pub active: bool = false,
+    pub mermaid: str = "",
+}
+/// Instances that still run on a flow after the client changed to another one. They end there.
+@derive(std.Json, Eq, Show)
+pub struct Draining { @std.Json(rename_all: "camelCase") pub manager_code: str, pub active_instances: i64 }
+
+@derive(std.Json, Eq, Show)
+pub struct Candidates {
+    @std.Json(rename_all: "camelCase") pub client_id: str,
+    pub active_manager_code: Option<str> = .None,
+    /// The client chose none, so the scenario's default counts.
+    pub is_default: bool = false,
+    pub bound_by: Option<str> = .None,
+    /// Neither is there when it would be empty.
+    pub draining: Option<Vec<Draining>> = .None,
+    pub candidates: Option<Vec<Candidate>> = .None,
+}
+
+/// The flows that `client_id` may choose for a scenario, and the one it has. For a settings page: check first that the
+/// person may change this client's settings.
+pub fn candidates(platform: str, scenario: str, client_id: str) -> Candidates needs { ServiceAccount, http.Client } fails { seroni.auth.Unreachable } {
+    let text = ask_flows(http.ClientRequest.get("$platform/api/process-managers/scenarios/${named(scenario)?}/candidates?clientId=${named(client_id)?}"))?
+    std.json.decode<Candidates>(text) catch { _ => fail down("the platform's candidates are not ones that this version can read") }
+}
+/// From now on `manager` starts the client's new instances. Those under way end on the flow they have.
+pub fn choose_flow(platform: str, client_id: str, scenario: str, manager: str) needs { ServiceAccount, http.Client } fails { seroni.auth.Unreachable } {
+    let r = http.ClientRequest.put("$platform/api/clients/${named(client_id)?}/process-scenarios/${named(scenario)?}")
+    let _ = ask_flows(r.with_text_body("{\"managerCode\":${std.json.encode(manager)}}"))?
+}
+/// Back to the scenario's default flow.
+pub fn default_flow(platform: str, client_id: str, scenario: str) needs { ServiceAccount, http.Client } fails { seroni.auth.Unreachable } {
+    let _ = ask_flows(http.ClientRequest.delete("$platform/api/clients/${named(client_id)?}/process-scenarios/${named(scenario)?}"))?
+}
+
+/// A code or an id, which an address can hold as it is.
+priv fn named(id: str) -> str fails { seroni.auth.Unreachable } {
+    if is("[A-Za-z0-9._:-]{1,255}", id) { id.clone() } else { fail down("this is not the code of a scenario or the id of a client") }
+}
+priv fn ask_flows(move r: http.ClientRequest) -> str needs { ServiceAccount, http.Client } fails { seroni.auth.Unreachable } {
+    let token = ServiceAccount.token()?
+    let request = try {
+        r.with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 15000, total_ms: 15000, idle_ms: 15000 })
+            .with_header("Content-Type", "application/json")?.with_header("Authorization", "Bearer $token")?
+    } catch { _ => fail down("the request cannot be written") }
+    let answer = http.Client.execute(request) catch { e => fail down("$e") }
+    let text = std.text.from_utf8_lossy(answer.body.view_of())
+    if answer.status >= 200 && answer.status < 300 { return text }
+    let body = std.json.Cursor.new(text)
+    fail down("${answer.status} ${(body.opt_str("code") ?? .None) ?? ""} ${one_line((body.opt_str("message") ?? .None) ?? "")}")
+}

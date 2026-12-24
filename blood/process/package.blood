@@ -1,0 +1,8 @@
+/// Process managers: flows that events of many systems move on. The platform keeps the instances; the service declares the graph and decides.
+Package {
+    name: "seroni.process"
+    version: "0.1.0"
+    caps: [.Clock, .Random]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [Dep { name: "seroni", caps: [.Clock, .Random] }]
+}

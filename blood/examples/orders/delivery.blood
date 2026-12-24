@@ -1,0 +1,52 @@
+/// The way of an order to its customer's door, over the events of this service and of the warehouse. The platform keeps the
+/// instances and asks here what each event means. A client may have another flow for the same scenario.
+namespace orders
+
+const DELIVERY: str = "orders:sales:delivery"
+const TO_THE_DOOR: str = "orders:sales:order-to-door"
+priv const PICK: str = "warehouse:pick-order"
+priv const PUT_BACK: str = "warehouse:put-back"
+
+fn delivery() -> seroni.process.Manager {
+    let order: Vec<seroni.process.Key> = [seroni.process.Key { key: "order_id", path: "$$.orderId" }]
+    seroni.process.Manager {
+        code: DELIVERY.clone(), name: "Delivery", description: "From the order to the parcel.", scenario: TO_THE_DOOR.clone(), initial: "picking",
+        stages: [seroni.process.Stage { key: "warehouse", label: "In the warehouse" }, seroni.process.Stage { key: "road", label: "On the road" }],
+        states: [
+            seroni.process.State { name: "picking", stage: "warehouse", timeout: .Some(seroni.process.Timeout { after_ms: TWO_DAYS_MS, to: "overdue", label: "no parcel in 2 days" }) },
+            seroni.process.State { name: "overdue", stage: "warehouse" },
+            seroni.process.State { name: "sent", stage: "road", end: .Some(.Completed) },
+            seroni.process.State { name: "cancelled", end: .Some(.Cancelled) },
+        ],
+        triggers: [
+            seroni.process.Trigger { event_type: "orders:sales:order:placed", keys: order.clone(), to: ["picking"], missing: .Start, sends: [PICK.clone()] },
+            // The parcel's event may overtake the order's.
+            seroni.process.Trigger { event_type: PARCEL_SENT.clone(), keys: order.clone(), from: ["picking", "overdue"], to: ["sent"], missing: .Defer, wait_ms: 600000 },
+            seroni.process.Trigger { event_type: "orders:sales:order:cancelled", keys: order.clone(), from: [seroni.process.ANY_ACTIVE], to: ["cancelled"], sends: [PUT_BACK.clone()] },
+        ],
+        targets: [seroni.process.Target { code: PICK.clone(), connection: "warehouse" }, seroni.process.Target { code: PUT_BACK.clone(), connection: "warehouse" }],
+    }
+}
+
+/// What the manager keeps of an order.
+@derive(std.Json)
+priv struct OnItsWay { orderId: str, quantity: i64, carrier: str = "" }
+@derive(std.Json)
+priv struct ToPick { orderId: str, quantity: i64 = 1 }
+
+pub layer Deliveries: seroni.process.Managers {
+    fn all() -> Vec<seroni.process.Manager> { [delivery()] }
+    fn decide(c: seroni.process.Case) -> seroni.process.Decision fails { seroni.process.Unreadable, seroni.Error } {
+        if c.is_new {
+            let order: ToPick = c.event()?
+            return seroni.process.go("picking", OnItsWay { orderId: order.orderId.clone(), quantity: order.quantity }).with_attribute("order", order.orderId).send(PICK, order.orderId, order)
+        }
+        let kept = match c.data<OnItsWay>()? { .Some(k) => k, .None => fail seroni.internal("NO_DATA", "the instance ${c.instance} has no data") }
+        if c.event_type == PARCEL_SENT {
+            let parcel: ParcelSent = c.event()?
+            return seroni.process.go("sent", OnItsWay { orderId: kept.orderId.clone(), quantity: kept.quantity, carrier: parcel.carrier })
+        }
+        let id = kept.orderId.clone()
+        seroni.process.go("cancelled", kept).send(PUT_BACK, id, id)
+    }
+}

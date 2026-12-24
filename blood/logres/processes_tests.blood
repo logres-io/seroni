@@ -1,0 +1,111 @@
+/// The route on which the platform asks for decisions, and the clients' choice of a flow.
+namespace seroni.logres.processes_test
+
+const CODE: str = "orders:sales:delivery"
+
+layer Deciding: seroni.process.Managers {
+    fn all() -> Vec<seroni.process.Manager> { [manager()] }
+    fn decide(c: seroni.process.Case) -> seroni.process.Decision fails { seroni.process.Unreadable, seroni.Error } {
+        if c.state == "overdue" { fail seroni.internal("DB", "never-shown") }
+        let n = c.event<i64>()?
+        seroni.process.go("done", n)
+    }
+}
+layer Nobody: seroni.process.Managers {
+    fn all() -> Vec<seroni.process.Manager> { [] }
+    fn decide(_c: seroni.process.Case) -> seroni.process.Decision fails { seroni.process.Unreadable, seroni.Error } { seroni.process.stay() }
+}
+
+priv fn manager() -> seroni.process.Manager {
+    let key: Vec<seroni.process.Key> = [seroni.process.Key { key: "order_id", path: "$$.orderId" }]
+    seroni.process.Manager {
+        code: CODE.clone(), name: "Delivery", description: "To the door.", scenario: "orders:sales:order-to-door", initial: "waiting",
+        states: [seroni.process.State { name: "waiting", timeout: .Some(seroni.process.Timeout { after_ms: 60000, to: "overdue" }) }, seroni.process.State { name: "overdue" }, seroni.process.State { name: "done", end: .Some(.Completed) }],
+        triggers: [
+            seroni.process.Trigger { event_type: "a:b:c:placed", keys: key.clone(), to: ["waiting"], missing: .Start },
+            seroni.process.Trigger { event_type: "a:b:c:sent", keys: key.clone(), from: ["waiting", "overdue"], to: ["done"] },
+        ],
+    }
+}
+
+priv fn question(code: str, state: str, data: str) -> str {
+    "{\"protocolVersion\":1,\"processCode\":\"$code\",\"processVersion\":1,\"instance\":{\"id\":\"pmi_1\",\"clientId\":\"clt_1\",\"state\":\"$state\"},\"trigger\":{\"kind\":\"EVENT\",\"eventType\":\"a:b:c:sent\",\"data\":$data}}"
+}
+
+priv fn ask(code: str, secret: str, body: str) -> (u16, str) needs { seroni.process.Managers, seroni.http.RequestLog, std.sys.Clock } {
+    let r = seroni.logres.Receivers { application: "orders", signing: seroni.logres.Signing { secret: "whsec" } }
+    let head = seroni.http.Head { method: "POST", path: "", query: "", headers: [
+        ("x-logres-timestamp", "1791547200"), ("x-logres-signature", seroni.logres.signature(secret, "1791547200", body)),
+    ] }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(body)
+    let answer = match (try seroni.logres.decide(r, code, head, bytes)) { .Ok(a) => a.clone(), .Err(e) => e.response() }
+    (answer.status, match answer.body { .Text(t) => t.clone(), _ => "" })
+}
+
+test "one decision, and every refusal" {
+    provide { std.sys.Host, seroni.http.RequestLog.Quiet, Deciding } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-10-09T12:00:00Z")?) } {
+        assert ask(CODE, "whsec", question(CODE, "waiting", "4")) == (200, r#"{"outcome":"TRANSITION","nextState":"done","data":4}"#)
+        assert ask(CODE, "whsec", question(CODE, "done", "4")) == (200, r#"{"outcome":"NO_OP"}"#)
+        // A code that the service does not have is no route, whoever asks.
+        assert ask("orders:sales:other", "guess", "").0 == 404
+        assert ask(CODE, "guess", question(CODE, "waiting", "4")).0 == 401
+        for (body, part) in [
+            (question("orders:sales:other", "waiting", "4"), "processCode does not match the request path"), (question(CODE, "waiting", "\"x\""), "a:b:c:sent does not decode"),
+            ("[]", "one JSON object"), ("{\"protocolVersion\":1,\"protocolVersion\":1}", "unique keys"), ("{\"protocolVersion\":7}", "unsupported protocolVersion"),
+        ] {
+            let (status, text) = ask(CODE, "whsec", body)
+            assert status == 400 && text.contains(part)
+        }
+        let (status, text) = ask(CODE, "whsec", question(CODE, "overdue", "4"))
+        assert status == 500 && text.contains("could not be produced") && !text.contains("never-shown")
+    } }
+}
+
+test "the route is there when the service has managers" {
+    let r = seroni.logres.Receivers { application: "orders", signing: seroni.logres.Signing { secret: "s" }, prefix: "/in" }
+    provide { std.sys.Host, seroni.http.RequestLog.Quiet, NoRoutes } {
+        provide { Nobody } { provide { seroni.logres.WithProcesses(r) } { assert seroni.http.Api.routes().is_empty() } }
+        provide { Deciding } { provide { seroni.logres.WithProcesses(r) } { assert [x.pattern.clone() for x in seroni.http.Api.routes()] == ["/in/process/{code}/decide"] } }
+    }
+}
+layer NoRoutes: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [] }
+    fn handle(_call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { fail seroni.internal("", "no route") }
+}
+
+test "what the platform hears of managers and scenarios" {
+    let d = seroni.logres.Definitions { processes: seroni.logres.managers([manager()]), scenarios: [
+        seroni.logres.ScenarioDef { code: "orders:sales:order-to-door", name: "Order to door", input_event_types: ["a:b:c:placed"], default_manager_code: .Some(CODE.clone()) },
+    ] }
+    let p = d.processes[0].clone()
+    assert p.tags == ["process-manager", "scenario:orders:sales:order-to-door"] && p.diagram_type == .Some("mermaid") && p.body == .Some(manager().mermaid())
+    assert std.json.encode(d.scenarios[0]) == r#"{"code":"orders:sales:order-to-door","name":"Order to door","inputEventTypes":["a:b:c:placed"],"allowedDispatchCodes":[],"defaultManagerCode":"orders:sales:delivery"}"#
+    let reach = seroni.logres.Reach { jobs: false, base: .None }
+    assert d.problems("orders", reach) == []
+    d.scenarios.push(seroni.logres.ScenarioDef { code: "billing:a:b", name: "" })
+    assert d.problems("orders", reach).len() == 2
+}
+
+test "a client's flow: the choices, a choice, and back to the default" {
+    provide { std.sys.Host, seroni.logres.ServiceAccount.Fixed("svc") } { provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let at = "https://platform.test"
+        let list = "/api/process-managers/scenarios/orders:sales:order-to-door/candidates"
+        http.ClientStubCtrl.on(http.Method.Get, .Prefix { prefix: list.clone() }, 200, r#"{"scenario":{"code":"x"},"clientId":"clt_1","activeManagerCode":"orders:sales:delivery","isDefault":true,"draining":null,"candidates":[{"managerId":"pm_1","managerCode":"orders:sales:delivery","name":"Delivery","ownerApplication":"orders","ownerApplicationType":"APPLICATION","executorKind":"REMOTE_HTTP","scope":"DEFAULT","liveVersion":3,"active":true,"mermaid":"m"}]}"#)
+        let c = seroni.logres.candidates(at, "orders:sales:order-to-door", "clt_1")?
+        assert c.is_default && c.active_manager_code == .Some(CODE.clone()) && c.draining is .None && (c.candidates ?? [])[0].live_version == 3
+        assert http.ClientStubCtrl.requests()[0].url == "$at$list?clientId=clt_1"
+        let bound = "/api/clients/clt_1/process-scenarios/orders:sales:order-to-door"
+        http.ClientStubCtrl.on(http.Method.Put, .Exact { path: bound.clone() }, 200, "{}")
+        http.ClientStubCtrl.on(http.Method.Delete, .Exact { path: bound.clone() }, 204, "")
+        seroni.logres.choose_flow(at, "clt_1", "orders:sales:order-to-door", CODE)?
+        seroni.logres.default_flow(at, "clt_1", "orders:sales:order-to-door")?
+        let sent = http.ClientStubCtrl.requests()[1].clone()
+        assert (match sent.body { .Text { data } => data.clone(), _ => "" }) == "{\"managerCode\":\"orders:sales:delivery\"}" && sent.headers.get("authorization") == .Some("Bearer token-of-svc")
+        // What cannot be an id never becomes part of an address.
+        assert (try seroni.logres.default_flow(at, "clt_1/../x", "orders:sales:order-to-door")) is .Err(_) && http.ClientStubCtrl.requests().len() == 3
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on(http.Method.Put, .Exact { path: bound.clone() }, 404, r#"{"code":"SCENARIO_NOT_FOUND","message":"process scenario not found"}"#)
+        match try seroni.logres.choose_flow(at, "clt_1", "orders:sales:order-to-door", CODE) { .Ok(_) => { assert at == "refused" }, .Err(e) => { assert e.why.contains("404 SCENARIO_NOT_FOUND") } }
+    } }
+}

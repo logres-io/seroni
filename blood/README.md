@@ -28,6 +28,7 @@ writes, because the port is not released.
 | `logres-settings` (`seroni.logres.settings`) | the `push.*` and `workflow.*` settings |
 | `workflow` (`seroni.workflow`) | durable workflows in PostgreSQL: the states, their diagram, the engine, the repair |
 | `logres-workflows` (`seroni.logres.workflows`) | the routes of the platform's wake-ups and of signed webhook links, the operators' API, and the repair beside the server |
+| `process` (`seroni.process`) | process managers: flows that events of many systems move on; the graph, its diagram and the decisions |
 | `longrun` (`seroni.longrun`) | long-running operations: work that a request starts and a person waits for, in steps, with progress, a cancel and a result |
 | `logres-longruns` (`seroni.logres.longruns`) | the route of the platform's jobs for them, and a run on a page |
 | `mcp` (`seroni.mcp`) | chosen routes as tools for AI agents, over the Model Context Protocol |
@@ -528,6 +529,39 @@ To show people how far a run is, give the `Flow` its `stages`, find the run with
 own connection) and put `progress_html(run, title)` into your page; let the page listen to `run.topic` too. Your route decides
 who may see it. The order page of the example does this.
 
+## Process managers
+
+A process manager follows one thing, such as an order, through the events of many systems. The platform keeps the instances,
+finds the one that an event is about, waits, and sends the jobs. This service says what the flow looks like, and answers one
+question for each event: what now? Work that a use case of this service starts, and that writes to its own database, is a
+workflow instead. `examples/orders/delivery.blood` follows an order to its parcel.
+
+`seroni.process.Manager` is the graph as data: states, the events that count in each of them, what happens to an event that
+fits no instance (`Start`, `Defer`, `Ignore`), timeouts, barriers that wait for several events, and the jobs it may send.
+`seroni.process.problems` finds what is wrong before the service starts. A layer of `seroni.process.Managers` decides:
+
+```blood
+fn decide(c: seroni.process.Case) -> seroni.process.Decision fails { seroni.process.Unreadable, seroni.Error } {
+    let picked: Picked = c.event()?
+    seroni.process.go("qa_hold", Held { items: picked.items }).bind("qa_ticket", picked.ticket).send("acme:request-qa", picked.orderId, picked)
+}
+```
+
+- The other answers are `stay()`, `later(ms, why)` and `give_up(code, message)`.
+- Change nothing in `decide`: the platform may ask twice. What must happen goes out as a job, with the decision or not at all.
+- A decision names one of the trigger's `to` states, and its jobs are among the trigger's `sends` or the manager's `targets`. The
+  platform refuses any other.
+- A timeout asks nothing here: the platform moves the instance to the state that the graph names.
+
+`seroni.logres.WithProcesses(receivers)` adds `POST /fc/process/{code}/decide`, with the signature check of the deliveries. Put
+`seroni.logres.managers(..)` among the `processes` of the definitions, and `sync` sends the diagrams. It does not register the
+manager: somebody who may write process definitions posts `Manager.graph_json()` to the platform's `/api/process-managers`, with that path
+as `endpointPath` and `REMOTE_HTTP` as `executorKind`.
+
+A scenario is a place where each client may have a flow of its own. Declare it in `Definitions.scenarios`. For a settings page
+`seroni.logres.candidates` lists the flows a client may choose, `choose_flow` takes one and `default_flow` goes back. Check first
+that the person may change this client's settings: these calls act as the service. Instances under way end on the flow they have.
+
 ## Long-running operations
 
 An export or an import takes longer than a request may, and somebody waits for it. A route starts it, answers `202` with where to
@@ -911,6 +945,7 @@ A test provides `seroni.trace.Spans.None`.
 | `flowcatalyst/sync-bodies.json`, `job-targets.json` | every case | |
 | `workflows/ledger.json`, `workflows/tokens.json`, `workflows/mermaid.json` | every run and case | |
 | `workflows/failures.json` | all 11 runs | where another language's handler panics, this one fails |
+| `process/*` | the four diagrams and graphs byte for byte, and the list of problems | |
 | `partitions/bounds.json` | every case | |
 | `document-links/links.json` | every case | |
 | `filesign/fcsig-v1.json`, `zip-v1.json` | all 21 cases, 8 with another result | the policies `hybrid` and `pq` accept nothing without ML-DSA-65, so four genuine and four wrong files are refused with `policy_not_met`. The wrong ones are refused for the right reason under `classical` |
@@ -942,6 +977,8 @@ A test provides `seroni.trace.Spans.None`.
   wake-up again, so a state that always traps does so at every delivery. An external state that goes on after its
   `timeout_ms` is recorded as failed only when it returns, and a delivery's worker waits for it: ask
   `std.tasks.scope_cancelled()`.
+- **Signed questions for process managers do not arrive yet.** Logres signs them unlike its other deliveries, with a dot between the
+  time and the body, so every service refuses them with a 401, in the other languages too. That is for Logres to correct.
 - **A step of a long run must not trap, and must stop by itself**, for the same reasons.
 - **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no
   `GET {prefix}/long-runs/{id}/live`.

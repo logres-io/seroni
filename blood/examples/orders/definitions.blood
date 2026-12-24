@@ -2,6 +2,8 @@
 namespace orders
 
 priv fn definitions() -> seroni.logres.Definitions {
+    let processes = seroni.logres.workflows.processes(seroni.workflow.Workflows { application: "orders", target_url: "", flows: flows() })
+    for m in seroni.logres.managers([delivery()]) { processes.push(m.clone()) }
     seroni.logres.Definitions {
         roles: [
             role("clerk", "Clerk", "Places and cancels orders"),
@@ -27,7 +29,12 @@ priv fn definitions() -> seroni.logres.Definitions {
             code: "parcel-sent", name: "Parcel sent", target: "/fc/dispatch", event_types: [PARCEL_SENT], connection_code: .Some("self"),
         }, seroni.logres.mail_outcomes()],
         scheduled_jobs: [seroni.logres.ScheduledJobDef { code: SUMMARY, name: "Orders summary", crons: ["0 0 3 * * *"], tracks_completion: true }],
-        processes: seroni.logres.workflows.processes(seroni.workflow.Workflows { application: "orders", target_url: "", flows: flows() }),
+        processes,
+        scenarios: [seroni.logres.ScenarioDef {
+            code: TO_THE_DOOR.clone(), name: "Order to door", description: .Some("What happens to an order until its parcel left."),
+            input_event_types: ["orders:sales:order:placed", PARCEL_SENT, "orders:sales:order:cancelled"], allowed_dispatch_codes: [t.code.clone() for t in delivery().targets],
+            default_manager_code: .Some(DELIVERY.clone()),
+        }],
     }
 }
 

@@ -17,6 +17,7 @@ Copy the orders example (`blood/examples/orders`): it has one of each thing belo
 | Handling an event of the platform | `parcels.blood` |
 | A scheduled job | `summary.blood` |
 | A workflow: states, a wait, a timeout | `chase.blood` |
+| A process manager: a flow over events of several systems | `delivery.blood` |
 | Work that takes longer than a request: steps, progress, a file at the end | `archive.blood`, `api.blood` (`archiveOrders`) |
 | Tools for AI agents | `tools.blood` |
 | Files, and links to them | `api.blood` (`addPhoto`, `photo`), `main.blood` |
@@ -85,6 +86,21 @@ Use one for work that waits for people, for other services or for days. For one 
 - `fail seroni.workflow.failed(..)` tries again, `fatal(..)` does not.
 - A run in flight continues with new code after a deploy. Keep the states it may be in, and what their data decodes into.
 - Test the rules as pure functions, and the graph with `flow.problems() == []`.
+
+## Process managers
+
+Use one to follow a thing through the events of several systems. The platform keeps the instances and asks this service for each
+decision. For work on this service's own database, started by its own use case, use a workflow.
+
+- The graph is a `seroni.process.Manager`; report `seroni.process.problems(..)` at the start. A layer of `seroni.process.Managers` decides.
+- Change nothing in `decide`, and call nobody: it may be asked twice. What must happen is a job, `.send(code, group, payload)`.
+- Name only a state in the trigger's `to`, and a job in its `sends` or the manager's `targets`: the platform refuses others.
+- Events come out of order. Use `.Defer` with `wait_ms` for one that may overtake the event that starts the instance.
+- `c.data<T>()` is `.None` until a decision kept something. Instances outlive a deploy, so give a new field a default.
+- A timeout is not asked here: name its state in the graph.
+- Add `seroni.logres.WithProcesses(receivers)`, and `seroni.logres.managers(..)` to the definitions' `processes`. `sync` sends diagrams only;
+  the graph is registered at the platform once (`Manager.graph_json()`).
+- Test `decide` through `Manager.answer(Case { .. })`, and the graph with `m.problems() == []`.
 
 ## Long-running operations
 
