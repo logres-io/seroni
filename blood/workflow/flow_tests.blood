@@ -1,32 +1,5 @@
-/// The graph, the diagram and the pure parts of the partitions.
+/// The graph and the diagram.
 namespace seroni.workflow
-
-@derive(std.Json)
-priv struct Bound { interval: str, by: str, table: str, instant: str, partition: str, lower: str, upper: str, prefix: Option<str> = .None, column: Option<str> = .None }
-@derive(std.Json)
-priv struct IdBound { prefix: str, instant: str, bound: str }
-@derive(std.Json)
-priv struct LockKey { schema: str, table: str, key: str }
-@derive(std.Json)
-priv struct Bounds { bounds: Vec<Bound>, idBounds: Vec<IdBound>, lockKeys: Vec<LockKey> }
-
-test "bounds.json: weekly partitions, id bounds and lock keys" {
-    provide { std.sys.Host } {
-        let v = std.json.decode<Bounds>(std.sys.Fs.read_text("../conformance/partitions/bounds.json")?)?
-        let weeks: u64 = 0
-        for b in v.bounds {
-            if b.interval != "week" || b.by != "id" { continue }
-            weeks += 1
-            let start = monday(std.time.parse_rfc3339(b.instant)?.ns / 1000000)
-            assert partition_name(b.table, start) == b.partition
-            assert id_bound(b.prefix ?? "", start) == b.lower
-            assert id_bound(b.prefix ?? "", start + WEEK_MS) == b.upper
-        }
-        assert weeks > 0
-        for b in v.idBounds { assert id_bound(b.prefix, std.time.parse_rfc3339(b.instant)?.ns / 1000000) == b.bound }
-        for k in v.lockKeys { assert "${lock_key(k.schema, k.table)}" == k.key }
-    }
-}
 
 @derive(std.Json)
 priv struct DrawnState { name: str, label: str = "", kind: str, transitions: Vec<str> = [], terminal: bool = false, timeoutTarget: str = "", errorTarget: str = "" }

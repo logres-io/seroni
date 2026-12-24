@@ -1,0 +1,56 @@
+/// The loop that does it every hour, its health check and its metrics (partitions contract, section 6).
+namespace seroni.partitions
+
+/// The loop's name, for `seroni.background.LoopsCheck`.
+pub const LOOP: str = "partitions"
+pub const EVERY_MS: i64 = 3600000
+priv const FIRST_MS: i64 = 60000
+
+/// Looks after the tables until `stop`: a minute after the start, and then every `every_ms`. Fork it beside the server. One instance
+/// at a time does it, so `Locks` must be one that all share. What fails is tried again the next time.
+pub fn keep(pool: sql.pg.Pool, tables: Vec<Table>, every_ms: i64, stop: std.sync.WaitFlag) needs {
+    seroni.locks.Locks, seroni.background.Loops, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let wait = std.num.min(FIRST_MS, every_ms)
+    while !stop.wait_timeout(wait.to_u64() * 1000000) {
+        wait = every_ms
+        let began = seroni.background.began()
+        match (try pass(pool, tables, .None)) {
+            .Ok(.None) => seroni.background.skipped(LOOP)
+            .Ok(.Some(all)) => {
+                let good = true
+                for p in all { if !p.failed.is_empty() { good = false } }
+                seroni.background.finished(LOOP, good, began)
+            }
+            .Err(e) => {
+                seroni.http.RequestLog.line("error the partitions were not looked after: ${e.cause}")
+                seroni.background.finished(LOOP, false, began)
+            }
+        }
+    }
+}
+
+/// Adds the check `partitions:{table}` for each table. It fails when the next partition is missing, because then no row can be
+/// written once that time begins.
+pub layer PartitionsCheck(pool: sql.pg.Pool, tables: Vec<Table>): seroni.Health needs {
+    seroni.Health, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn checks() -> Vec<seroni.Check> { let all = seroni.other_checks(); for t in tables { all.push(seroni.Check { name: "partitions:${t.name}", informational: false }) }; all }
+    fn look(name: str) fails { seroni.Unwell } {
+        for t in tables {
+            if name != "partitions:${t.name}" { continue }
+            let there = has_next(pool, t) catch { _ => fail seroni.Unwell { why: "the partitions could not be read" } }
+            if !there { fail seroni.Unwell { why: "the next partition is missing" } }
+            return
+        }
+        seroni.other_look(name)?
+    }
+}
+
+pub fn metrics() -> Vec<seroni.metrics.Family> {
+    [
+        seroni.metrics.gauge("fw_partitions_ahead", "Partitions that exist after the current one.", ["table"]),
+        seroni.metrics.counter("fw_partition_failures_total", "Steps of passes that failed.", ["table", "step"]),
+        seroni.metrics.counter("fw_partitions_dropped_total", "Partitions dropped because they were old.", ["table"]),
+    ]
+}

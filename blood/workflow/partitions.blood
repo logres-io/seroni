@@ -1,64 +1,13 @@
-/// The weekly partitions of the workflows' tables, by the time in a run's id (partitions contract, sections 2 to 4).
-/// Old ones are not dropped here.
+/// How the tables of the workflows are cut: into weeks, by the time in a run's id.
 namespace seroni.workflow
 
-priv const WEEK_MS: i64 = 604800000
-/// The coming weeks that have a partition too.
-priv const AHEAD: i64 = 4
-const PARTITIONED: Vec<str> = ["fw_workflow_runs", "fw_workflow_transitions", "fw_workflow_resumes", "fw_workflow_attributes"]
-
-/// Monday 00:00 UTC of the week that `ms` is in. 1 January 1970 was a Thursday.
-priv fn monday(ms: i64) -> i64 {
-    let day = ms / 86400000
-    (day - (day + 3) % 7) * 86400000
+/// For `seroni.partitions`, which makes and drops their weeks. A run is gone when its week is dropped, **also one that still runs or
+/// waits**: so keep them for longer than your longest run takes.
+pub fn tables(retention: seroni.partitions.Retention) -> Vec<seroni.partitions.Table> {
+    [weekly("fw_workflow_runs", "id", retention), weekly("fw_workflow_transitions", "run_id", retention), weekly("fw_workflow_resumes", "run_id", retention), weekly("fw_workflow_attributes", "run_id", retention)]
 }
-priv fn partition_name(table: str, monday_ms: i64) -> str {
-    let day = seroni.instant_text(std.time.Timestamp { ns: monday_ms * 1000000 })
-    "${table}_p${day[..4]}${day[5..7]}${day[8..10]}"
-}
-/// The smallest id of that millisecond.
-priv fn id_bound(prefix: str, ms: i64) -> str { "${prefix}_${seroni.tsid.encode(seroni.tsid.at(ms.to_u64(), 0))}" }
-
-/// FNV-1a, 64 bits, as PostgreSQL's signed bigint.
-@overflow(wrap)
-priv fn lock_key(schema: str, table: str) -> i64 {
-    let h: u64 = 14695981039346656037
-    let text = "fw-partitions:$schema.$table"
-    for i in 0..text.len() { h = (h ^ text.byte(i).to_u64()) * 1099511628211 }
-    if h <= 9223372036854775807 { h.to_i64() } else { (h - 9223372036854775808).to_i64() + (-9223372036854775807 - 1) }
-}
-
-priv const CHILDREN: str = r"SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = to_regclass($1)"
-
-/// Makes the partitions of this week and the next four, where they are missing, and gives their names. Call it after
-/// the migrations; `repair` calls it too. Without them no run can start.
-pub fn prepare(mut db: pg.Conn) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
-    let made: Vec<str> = []
-    let first = monday(now().ns / 1000000)
-    let schemas = read(mut db, sql("SELECT current_schema()"))?
-    let schema = schemas[0].text(0) catch { e => fail seroni.data.bad_column(e) }
-    for table in PARTITIONED {
-        let _ = db.simple_query("BEGIN; SET LOCAL lock_timeout = '5s'") catch { e => fail broken(e) }
-        let done = try make_missing(mut db, schema, table, first)
-        let _ = db.simple_query(if done is .Ok(_) { "COMMIT" } else { "ROLLBACK" }) catch { e => fail broken(e) }
-        match done { .Ok(names) => { for n in names { made.push(n.clone()) } }, .Err(e) => fail e.clone() }
-    }
-    made
-}
-
-priv fn make_missing(mut tx: pg.Conn, schema: str, table: str, first: i64) -> Vec<str> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
-    let _ = read(mut tx, sql(r"SELECT pg_advisory_xact_lock($1::bigint)").bind(lock_key(schema, table)))?
-    let have = [r.text(0) ?? "" for r in read(mut tx, sql(CHILDREN).bind("\"$schema\".\"$table\""))?]
-    let made: Vec<str> = []
-    for week in 0..(AHEAD + 1) {
-        let start = first + week * WEEK_MS
-        let name = partition_name(table, start)
-        if have.contains(name) { continue }
-        // A table of that name that is not a partition makes this fail, loudly.
-        let _ = write(mut tx, sql("CREATE TABLE \"$schema\".\"$name\" PARTITION OF \"$schema\".\"$table\" FOR VALUES FROM ('${id_bound("wfr", start)}') TO ('${id_bound("wfr", start + WEEK_MS)}')"))?
-        made.push(name)
-    }
-    made
+priv fn weekly(name: str, column: str, retention: seroni.partitions.Retention) -> seroni.partitions.Table {
+    seroni.partitions.Table { name: name.clone(), by: .Id { column: column.clone(), prefix: "wfr" }, interval: .Week, ahead: 4, retention }
 }
 
 /// Outside any run, so without spans.

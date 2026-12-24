@@ -1,0 +1,150 @@
+/// Which tables are cut, how, and for how long their rows are kept (partitions contract, sections 1 and 2). That is a fact of the
+/// application, so it is code and not a setting.
+namespace seroni.partitions
+
+@derive(Copy, Eq, Show)
+pub enum Interval { Day, Week, Month, Year }
+
+/// The one column that decides in which partition a row is.
+@derive(Eq, Show)
+pub enum By {
+    /// Ids like `rdg_…`, which begin with their time. The column must be `text COLLATE "C"`.
+    Id { column: str, prefix: str },
+    /// A `timestamptz`.
+    Column(str),
+    /// A `date`.
+    DateColumn(str),
+}
+pub fn by_id(prefix: str) -> By { .Id { column: "id", prefix: prefix.clone() } }
+
+@derive(Copy, Eq, Show)
+pub enum Retention {
+    /// A partition is dropped once all of it is older than this. **Its rows are gone then.**
+    DropAfterDays(i64),
+    KeepForever,
+}
+
+/// There is no default for any of this: nothing is deleted that nobody wrote down.
+@derive(Eq, Show)
+pub struct Table {
+    /// `readings` or `telemetry.readings`.
+    pub name: str,
+    pub by: By,
+    pub interval: Interval,
+    /// How many partitions there are beyond the current one: 1 to 24.
+    pub ahead: i64,
+    pub retention: Retention,
+}
+
+/// Everything wrong with the declarations. What the database says is checked by `prepare`.
+pub fn problems(tables: [Table]) -> Vec<str> {
+    let all: Vec<str> = []
+    let known: Vec<str> = []
+    for t in tables {
+        let at = "table ${t.name}"
+        let parts: Vec<str> = [p.clone() for p in t.name.split(".")]
+        let good = parts.len() <= 2
+        for p in parts { if !is_word(p) { good = false } }
+        if !good { all.push("$at: a table's name is [a-z_][a-z0-9_]*, with its schema before it or not") }
+        else if parts[parts.len() - 1].len() + 10 > 63 { all.push("$at: the names of its partitions would have more than 63 bytes") }
+        if known.contains(t.name) { all.push("$at: it is declared twice") }
+        known.push(t.name.clone())
+        let column = match t.by { .Id { column, prefix } => { if !seroni.tsid.is_prefix(prefix) { all.push("$at: '$prefix' is not the prefix of an id") }; column.clone() }, .Column(c) => c.clone(), .DateColumn(c) => c.clone() }
+        if !is_word(column) { all.push("$at: '$column' is not the name of a column") }
+        if t.ahead < 1 || t.ahead > 24 { all.push("$at: 1 to 24 partitions are made ahead, not ${t.ahead}") }
+        if t.retention is .DropAfterDays(d) { if d < span(t.interval) || d > 36500 { all.push("$at: rows are kept for ${span(t.interval)} days, one partition, to 36500; not $d") } }
+    }
+    all
+}
+priv fn is_word(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() == 0 || (b[0] >= '0' && b[0] <= '9') { return false }
+    for c in b { if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') { return false } }
+    true
+}
+
+/// A partition that a table should have. The end is not in it.
+@derive(Eq, Show)
+struct Piece { name: str, from: str, to: str }
+
+/// Days are counted from 1 January 1970, in UTC.
+priv const DAY_NS: i64 = 86400000000000
+fn day_of(t: std.time.Timestamp) -> i64 { (t.ns - ((t.ns % DAY_NS) + DAY_NS) % DAY_NS) / DAY_NS }
+fn instant_of(day: i64) -> std.time.Timestamp { std.time.Timestamp { ns: day * DAY_NS } }
+
+fn start_of(i: Interval, day: i64) -> i64 {
+    match i {
+        .Day => day
+        // 1 January 1970 was a Thursday, and a week starts on Monday.
+        .Week => day - (((day + 3) % 7) + 7) % 7
+        .Month => { let (y, m, _) = date_of(day); day_number(y, m, 1) }
+        .Year => { let (y, _, _) = date_of(day); day_number(y, 1, 1) }
+    }
+}
+fn next_of(i: Interval, start: i64) -> i64 {
+    match i {
+        .Day => start + 1
+        .Week => start + 7
+        .Month => { let (y, m, _) = date_of(start); if m == 12 { day_number(y + 1, 1, 1) } else { day_number(y, m + 1, 1) } }
+        .Year => { let (y, _, _) = date_of(start); day_number(y + 1, 1, 1) }
+    }
+}
+/// The most days that one has.
+fn span(i: Interval) -> i64 { match i { .Day => 1, .Week => 7, .Month => 31, .Year => 366 } }
+
+priv fn date_text(day: i64) -> str { std.time.format_rfc3339(instant_of(day))[..10].clone() }
+priv fn date_of(day: i64) -> (i64, i64, i64) {
+    let t = date_text(day)
+    (std.num.parse_i64(t[..4]) ?? 0, std.num.parse_i64(t[5..7]) ?? 0, std.num.parse_i64(t[8..10]) ?? 0)
+}
+/// The days from 1970 to a date of the Gregorian calendar, in a year from 1 on.
+priv fn day_number(year: i64, month: i64, day: i64) -> i64 {
+    // The year is counted from March, so that a leap day is its last.
+    let y = if month <= 2 { year - 1 } else { year }
+    let m = if month <= 2 { month + 9 } else { month - 3 }
+    365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + day - 1 - 719468
+}
+
+fn piece_of(table: str, by: By, i: Interval, start: i64) -> Piece {
+    Piece { name: name_of(table, start), from: bound_of(by, instant_of(start)), to: bound_of(by, instant_of(next_of(i, start))) }
+}
+/// `readings_p20261109`, the same for every interval, so that names sort by time.
+fn name_of(table: str, start: i64) -> str { let d = date_text(start); "${table}_p${d[..4]}${d[5..7]}${d[8..10]}" }
+/// The start in a name that `name_of` gives, and `.None` for any other.
+fn start_in(table: str, i: Interval, name: str) -> Option<i64> {
+    if name.len() != table.len() + 10 || !name.starts_with("${table}_p") { return .None }
+    let digits = name[table.len() + 2..]
+    let b: [u8] = digits
+    for c in b { if c < '0' || c > '9' { return .None } }
+    let at = std.time.parse_rfc3339("${digits[..4]}-${digits[4..6]}-${digits[6..8]}T00:00:00Z") catch { _ => return .None }
+    let day = day_of(at)
+    if start_of(i, day) == day { .Some(day) } else { .None }
+}
+
+priv fn bound_of(by: By, at: std.time.Timestamp) -> str {
+    match by {
+        .Id { prefix, .. } => id_bound(prefix, at)
+        .Column(_) => { let t = std.time.format_rfc3339(at); "${t[..10]} ${t[11..19]}+00" }
+        .DateColumn(_) => std.time.format_rfc3339(at)[..10].clone()
+    }
+}
+/// The smallest id of that millisecond.
+pub fn id_bound(prefix: str, at: std.time.Timestamp) -> str { "${prefix}_${seroni.tsid.encode(seroni.tsid.at(std.num.max(at.ns / 1000000, 0i64).to_u64(), 0))}" }
+/// For the rows of a time in a table that is cut by its id: `WHERE id >= lo AND id < hi`. Only that reads just the partitions of
+/// that time; a condition on another column, or on a function of the id, reads all of them.
+pub fn id_range(prefix: str, from: std.time.Timestamp, to: std.time.Timestamp) -> (str, str) { (id_bound(prefix, from), id_bound(prefix, to)) }
+
+/// FNV-1a, 64 bits, as PostgreSQL's signed bigint. All languages lock on it.
+@overflow(wrap)
+fn lock_key(schema: str, table: str) -> i64 {
+    let h: u64 = 14695981039346656037
+    let text = "fw-partitions:$schema.$table"
+    for i in 0..text.len() { h = (h ^ text.byte(i).to_u64()) * 1099511628211 }
+    if h <= 9223372036854775807 { h.to_i64() } else { (h - 9223372036854775808).to_i64() + (-9223372036854775807 - 1) }
+}
+
+/// Whether all of a partition is older than its rows are kept. Whatever is declared, the current one and those after it never are.
+fn due(t: Table, start: i64, now: std.time.Timestamp) -> bool {
+    let days = match t.retention { .DropAfterDays(d) => std.num.max(d, span(t.interval)), .KeepForever => return false }
+    next_of(t.interval, start) + days <= day_of(now)
+}

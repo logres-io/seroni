@@ -148,8 +148,8 @@ priv fn start(args: [str]) -> u8 needs {
 
     let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url.reveal()) catch { _ => fail not_started("database.instances.main.url is not a PostgreSQL URL") })
     let times = seroni.logres.JobTimes {}
-    // A request holds one connection at a time; a job may need a second one to keep its lock. The last is the repair's.
-    config.max_size = workers + 2 * times.workers + 1
+    // A request holds one connection at a time; a job may need a second one to keep its lock. One is for the repair and two for the partitions, whose lock takes one.
+    config.max_size = workers + 2 * times.workers + 3
     config.idle_ttl_ns = 60000000000
     config.test_on_checkout = true
     let pool = sql.pg.Pool.open(config) catch { e => fail not_started("$e") }
@@ -171,7 +171,7 @@ priv fn start(args: [str]) -> u8 needs {
                     provide { seroni.objectstore.Objects.Memory(photo_links), Around, OrdersApi(pool, issuer.clone(), site, webhooks, chasing), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
                         provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.flags.database.WithAdmin("orders", pool), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.kit.WithKit, seroni.kit.WithClientThemes, seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.objectstore.WithObjects(photo_links), seroni.mcp.WithTools(tools, endpoint), seroni.http.WithCompression } {
-                            provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.flags.FlagsCheck, seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)), seroni.trace.export.TracingCheck, seroni.background.LoopsCheck([seroni.objectstore.LOOP, seroni.logres.workflows.LOOP]) } {
+                            provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.flags.FlagsCheck, seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)), seroni.trace.export.TracingCheck, seroni.background.LoopsCheck([seroni.objectstore.LOOP, seroni.logres.workflows.LOOP, seroni.partitions.LOOP]), seroni.partitions.PartitionsCheck(pool, cut()) } {
                             let unfit = seroni.protect.problems([(Phone {}).label()], data_key)
                             if !unfit.is_empty() { fail not_started(std.text.join(unfit, "\n  ")) }
                             // The platform is not needed to serve: a sync that fails is only said.
@@ -188,11 +188,13 @@ priv fn start(args: [str]) -> u8 needs {
                                 let sending = fork { seroni.trace.export.keep_sending(tracing.target, stop) }
                                 let cleaner = fork { seroni.objectstore.keep_cleaning(cleaning, stop) }
                                 let flagging = fork { seroni.flags.keep_fresh(FLAGS_EVERY_MS, stop) }
+                                let cutting = fork { seroni.partitions.keep(pool, cut(), seroni.partitions.EVERY_MS, stop) }
                                 ended = try seroni.logres.workflows.serve(seroni.http.Listen { port, workers, public, health: seroni.http.settings.health_of(values) }, times, chasing, pool, repairs)
                                 stop.notify_all()
                                 std.tasks.Task.join_ok(move sending)
                                 std.tasks.Task.join_ok(move cleaner)
                                 std.tasks.Task.join_ok(move flagging)
+                                std.tasks.Task.join_ok(move cutting)
                             }
                             std.sync.WaitFlag.close(move stop)
                             if ended is .Err(e) { fail not_started(std.text.join(e.problems, "\n  ")) }
@@ -224,6 +226,7 @@ priv fn families() -> Vec<seroni.metrics.Family> {
     for f in seroni.background.metrics() { all.push(f.clone()) }
     for f in seroni.flags.metrics() { all.push(f.clone()) }
     for f in seroni.protect.metrics() { all.push(f.clone()) }
+    for f in seroni.partitions.metrics() { all.push(f.clone()) }
     for f in seroni.workflow.metrics() { all.push(f.clone()) }
     for f in seroni.mcp.metrics() { all.push(f.clone()) }
     all.push(seroni.metrics.counter("orders_pieces_total", "Pieces ordered.", []))
@@ -252,6 +255,9 @@ priv fn field_grants() -> Map<str, Vec<str>> {
     table
 }
 
+/// The tables that only grow. Chasing a parcel takes days, so half a year of runs is more than anybody asks for.
+priv fn cut() -> Vec<seroni.partitions.Table> { seroni.workflow.tables(.DropAfterDays(182)) }
+
 priv fn migrate_all(pool: sql.pg.Pool) needs {
     std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.http.RequestLog
 } fails { NotStarted } {
@@ -261,6 +267,7 @@ priv fn migrate_all(pool: sql.pg.Pool) needs {
     for m in seroni.auth.database.migrations() { all.push(m.clone()) }
     for m in seroni.auth.database.field_replay_migrations() { all.push(m.clone()) }
     for m in seroni.locks.database.migrations() { all.push(m.clone()) }
+    for m in seroni.partitions.migrations() { all.push(m.clone()) }
     for m in seroni.settings.migrations() { all.push(m.clone()) }
     for m in seroni.flags.database.migrations() { all.push(m.clone()) }
     for m in seroni.logres.migrations() { all.push(m.clone()) }
@@ -269,6 +276,6 @@ priv fn migrate_all(pool: sql.pg.Pool) needs {
     for m in migrations() { all.push(m.clone()) }
     let count = seroni.data.migrate(mut lease.conn, all) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
     seroni.http.RequestLog.line("migrations applied=$count")
-    // Without the partitions of this week no run can start. The repair makes those of later weeks.
-    let _ = seroni.workflow.prepare(mut lease.conn) catch { e => fail not_started("the workflow partitions: ${e.cause}") }
+    // Without the partitions of this week no run can start. The loop makes those of later weeks.
+    let _ = seroni.partitions.prepare(mut lease.conn, cut()) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
 }

@@ -32,7 +32,10 @@ pub fn {function}() -> Vec<{kind}> {{
 embed("go/usecase/migrations", "data/outbox_migrations.blood", "seroni.data",
       "The outbox table every service has, in the order the files are applied.", "outbox_migrations", "outbox", "Migration")
 embed("go/workflow/migrations", "workflow/migrations.blood", "seroni.workflow",
-      "The tables of the workflows. Their partitions are made by `prepare`.", "migrations", "workflow", "seroni.data.Migration")
+      "The tables of the workflows. `tables` says how they are cut.", "migrations", "workflow", "seroni.data.Migration")
+
+embed("go/partitions/migrations", "partitions/migrations.blood", "seroni.partitions",
+      "What the last pass did, and what was archived.", "migrations", "partitions", "seroni.data.Migration")
 
 embed("go/clientsettings/migrations", "settings/migrations.blood", "seroni.settings",
       "The table of the clients' settings.", "migrations", "client-settings", "seroni.data.Migration")

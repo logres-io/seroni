@@ -174,6 +174,12 @@ Use one for work that waits for people, for other services or for days. For one 
 - Never give a label an id, a path or anything a caller typed: each new value is a new series, and they are limited.
 - Requests, use cases, mails and the limiter are measured already. Record after the change is committed.
 
+## Tables that only grow
+
+- Cut one from its first migration: `PARTITION BY RANGE (id)`, `id text COLLATE "C" PRIMARY KEY`, and a `seroni.partitions.Table` in the list that
+  `prepare`, `keep` and `PartitionsCheck` get. It cannot be done later. Never write a loop with `DELETE`.
+- How long rows are kept is the user's decision: ask, and do not choose a number yourself. Use `.KeepForever` until you know.
+
 ## Data about people
 
 - Store names, addresses, phone and identity numbers sealed: a `seroni.protect.Field`, `seal` for the column, and `index` beside it when

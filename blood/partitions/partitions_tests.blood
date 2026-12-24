@@ -1,0 +1,180 @@
+/// The names and bounds that every language gives, and tables of each kind on a real PostgreSQL (`SERONI_TEST_DATABASE_URL`).
+namespace seroni.partitions
+
+@derive(std.Json)
+priv struct Bound { interval: str, by: str, table: str, instant: str, partition: str, lower: str, upper: str, prefix: Option<str> = .None, column: Option<str> = .None }
+@derive(std.Json)
+priv struct IdBound { prefix: str, instant: str, bound: str }
+@derive(std.Json)
+priv struct LockKey { schema: str, table: str, key: str }
+@derive(std.Json)
+priv struct Bounds { bounds: Vec<Bound>, idBounds: Vec<IdBound>, lockKeys: Vec<LockKey> }
+
+test "bounds.json" {
+    provide { std.sys.Host } {
+        let v = std.json.decode<Bounds>(std.sys.Fs.read_text("../conformance/partitions/bounds.json")?)?
+        for b in v.bounds {
+            let i: Interval = match b.interval { "day" => .Day, "week" => .Week, "month" => .Month, _ => .Year }
+            let by: By = match b.by { "id" => by_id(b.prefix ?? ""), "column" => .Column((b.column ?? "").clone()), _ => .DateColumn((b.column ?? "").clone()) }
+            let start = start_of(i, day_of(std.time.parse_rfc3339(b.instant)?))
+            assert piece_of(b.table, by, i, start) == Piece { name: b.partition.clone(), from: b.lower.clone(), to: b.upper.clone() }
+            assert start_in(b.table, i, b.partition) == .Some(start)
+        }
+        assert v.bounds.len() == 80 && v.idBounds.len() == 15 && v.lockKeys.len() == 3
+        for b in v.idBounds { assert id_bound(b.prefix, std.time.parse_rfc3339(b.instant)?) == b.bound }
+        for k in v.lockKeys { assert "${lock_key(k.schema, k.table)}" == k.key }
+        for wrong in ["t_p20261110", "t_p20261301", "t_p2026111", "t_p202611091", "x_p20261109", "t_p2026-1-9", "t"] { assert start_in("t", .Week, wrong) is .None }
+        // Every date until 2200 is itself again.
+        for d in 0..84006 { let (y, m, day) = date_of(d.to_i64()); assert day_number(y, m, day) == d.to_i64() }
+    }
+}
+
+priv fn table(name: str, move by: By, interval: Interval, retention: Retention) -> Table { Table { name: name.clone(), by, interval, ahead: 2, retention } }
+
+test "what is declared wrong, and what is due" {
+    assert problems([table("readings", by_id("rdg"), .Day, .DropAfterDays(1)), table("telemetry.readings", .Column("at"), .Year, .KeepForever)]) == []
+    let bad = [table("Readings", by_id("rdg"), .Day, .KeepForever), table("a.b.c", by_id("rdg"), .Day, .KeepForever), table("t", by_id("R"), .Day, .KeepForever), table("t", .Column("a b"), .Week, .DropAfterDays(6)),
+        table("x".repeat(54), by_id("rdg"), .Day, .KeepForever), Table { name: "u", by: by_id("rdg"), interval: .Day, ahead: 25, retention: .KeepForever }]
+    assert problems(bad).len() == 8
+    let t = table("t", by_id("rdg"), .Day, .DropAfterDays(3))
+    let gone = instant_of(100 + 1 + 3)
+    assert due(t, 100, gone) && !due(t, 100, std.time.Timestamp { ns: gone.ns - 1 }) && !due(table("t", by_id("rdg"), .Day, .KeepForever), 100, gone)
+    // The guard: whatever was declared, never the current one.
+    assert !due(table("t", by_id("rdg"), .Day, .DropAfterDays(-5)), 100, instant_of(101))
+}
+
+/// A clock that the test sets, and the log.
+priv shareable service Hand { fn at(day: i64); fn said() -> str; fn clear() }
+priv struct Told { day: i64 = 0, lines: Vec<str> = [] }
+priv layer Desk: Hand, std.sys.Clock, seroni.http.RequestLog {
+    let s: std.sync.Shared<std.sync.Mutex<Told>> = std.sync.Shared.new_mutex<Told>(Told {})
+    fn at(day: i64) { std.sync.Shared.with_mutex(s, { mut t => { t.day = day } }) }
+    fn said() -> str { std.sync.Shared.with_mutex(s, { mut t => std.text.join(t.lines, "\n") }) }
+    fn clear() { std.sync.Shared.with_mutex(s, { mut t => { t.lines = [] } }) }
+    fn line(text: str) { std.sync.Shared.with_mutex(s, { mut t => { t.lines.push(text.clone()) } }) }
+    fn now() -> u64 { std.sync.Shared.with_mutex(s, { mut t => 1000000000 * t.day.to_u64() }) }
+    fn wall() -> std.time.Timestamp { std.sync.Shared.with_mutex(s, { mut t => instant_of(t.day) }) }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+priv const NOVEMBER_14: i64 = 20771
+priv const TABLES: str = r#"DROP SCHEMA IF EXISTS partitions_test CASCADE; CREATE SCHEMA partitions_test; SET search_path = partitions_test;
+CREATE TABLE readings (id text COLLATE "C" PRIMARY KEY, v int) PARTITION BY RANGE (id);
+CREATE TABLE visits (at timestamptz NOT NULL, v int) PARTITION BY RANGE (at);
+CREATE TABLE days (day date NOT NULL, v int) PARTITION BY RANGE (day);
+CREATE TABLE plain (id text);
+CREATE TABLE loose (id text PRIMARY KEY) PARTITION BY RANGE (id);
+CREATE TABLE mixed (id text) PARTITION BY RANGE (id COLLATE "C");
+CREATE TABLE listed (id text COLLATE "C") PARTITION BY LIST (id);
+CREATE TABLE spare (id text COLLATE "C") PARTITION BY RANGE (id);
+CREATE TABLE spare_rest PARTITION OF spare DEFAULT;"#
+
+priv fn count(mut db: pg.Conn, sql: str) -> i64 needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } { rows(mut db, seroni.data.Statement.new(sql))?[0].i64(0) ?? -1 }
+priv fn names(mut db: pg.Conn, table: str) -> str needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    rows(mut db, seroni.data.Statement.new(r"SELECT coalesce(string_agg(c.relname, ' ' ORDER BY c.relname), '') FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = to_regclass($1)").bind(table))?[0].text(0) ?? ""
+}
+
+test "tables of each kind on PostgreSQL" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+        let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url("$url${if url.contains("?") { "&" } else { "?" }}options=-csearch_path%3Dpartitions_test")?)
+        config.max_size = 4
+        let pool = sql.pg.Pool.open(config)?
+        defer sql.pg.Pool.close(move pool)
+        let lease = pool.acquire()?
+        defer sql.pg.Pool.release(pool, move lease)
+        let _ = lease.conn.simple_query(TABLES)?
+        let _ = seroni.data.migrate(mut lease.conn, migrations())?
+        let all: Vec<Table> = [table("readings", by_id("rdg"), .Day, .DropAfterDays(2)), table("partitions_test.visits", .Column("at"), .Month, .KeepForever), table("days", .DateColumn("day"), .Year, .DropAfterDays(366))]
+        provide { Desk, seroni.metrics.Metrics.Memory(metrics(), 100), seroni.locks.Locks.Memory, seroni.background.Loops.Watched, seroni.Health.Unchecked } {
+            Hand.at(NOVEMBER_14)
+            // Everything wrong with every table is said at once, and nothing is made for a wrong one.
+            let bad = try prepare(mut lease.conn, [table("missing", by_id("rdg"), .Day, .KeepForever), table("plain", by_id("rdg"), .Day, .KeepForever), table("loose", by_id("rdg"), .Day, .KeepForever), table("listed", by_id("rdg"), .Day, .KeepForever),
+                table("spare", by_id("rdg"), .Day, .KeepForever), table("visits", .DateColumn("at"), .Day, .KeepForever), table("days", .Column("day"), .Day, .KeepForever), table("readings", .Column("id"), .Day, .KeepForever), table("mixed", by_id("rdg"), .Day, .KeepForever)])
+            let why = match bad { .Err(e) => e.problems.clone(), .Ok(_) => [] }
+            for (i, part) in [(0u64, "does not exist"), (1u64, "not cut into partitions"), (2u64, "sorted by its bytes"), (3u64, "something else than a range"), (4u64, "DEFAULT"), (5u64, "By.Column"), (6u64, "By.DateColumn"), (7u64, "timestamptz"), (8u64, "sorted by its bytes")] { assert why[i].contains(part) }
+            assert why.len() == 9 && names(mut lease.conn, "readings")? == ""
+
+            assert prepare(mut lease.conn, all)?.len() == 9 && prepare(mut lease.conn, all)? == []
+            assert names(mut lease.conn, "readings")? == "readings_p20261114 readings_p20261115 readings_p20261116"
+            assert names(mut lease.conn, "visits")? == "visits_p20261101 visits_p20261201 visits_p20270101" && names(mut lease.conn, "days")? == "days_p20260101 days_p20270101 days_p20280101"
+            assert (try prepare(mut lease.conn, [all[0].clone(), table("partitions_test.readings", by_id("rdg"), .Day, .KeepForever)])) is .Err(_)
+            // One id is looked for in one partition, and so is the time of one day.
+            let id = id_bound("rdg", instant_of(NOVEMBER_14 + 1))
+            let _ = seroni.data.exec(mut lease.conn, seroni.data.Statement.new("INSERT INTO readings VALUES ($$1, 1)").bind(id))?
+            let (lo, hi) = id_range("rdg", instant_of(NOVEMBER_14 + 1), instant_of(NOVEMBER_14 + 2))
+            for plan in ["id = '$id'", "id >= '$lo' AND id < '$hi'"] {
+                let text = std.text.join([r.text(0) ?? "" for r in rows(mut lease.conn, seroni.data.Statement.new("EXPLAIN SELECT * FROM readings WHERE $plan"))?], "\n")
+                assert text.contains("readings_p20261115") && !text.contains("readings_p20261114") && !text.contains("readings_p20261116")
+            }
+
+            // Four days later the first two are older than two days, and one is not.
+            let cx = seroni.Context { client: "acme", correlation: "c", principal: .Some("prn_ops"), kind: "USER", tier: .Some("ANCHOR") }
+            let _ = seroni.data.exec(mut lease.conn, seroni.data.Statement.new("CREATE TABLE odd PARTITION OF readings FOR VALUES FROM ('a') TO ('b')"))?
+            Hand.at(NOVEMBER_14 + 4)
+            let done = run_pass(pool, cx, all, .Some("readings"))?
+            assert done == [Passed { table: "partitions_test.readings", made: 3, dropped: 2, failed: [] }]
+            assert names(mut lease.conn, "readings")? == "odd readings_p20261116 readings_p20261118 readings_p20261119 readings_p20261120" && count(mut lease.conn, "SELECT count(*) FROM readings")? == 0
+            assert Hand.said().contains("odd is a partition") && Hand.said().contains("manual pass principal=prn_ops kind=USER tier=ANCHOR correlation=c table=readings outcome=ok")
+            assert count(mut lease.conn, "SELECT count(*) FROM fw_partition_passes WHERE table_name = 'partitions_test.readings' AND pass_trigger = 'MANUAL' AND actor = 'prn_ops' AND dropped = 2 AND retention_status = 'OK' AND archive_status = 'SKIPPED'")? == 1
+
+            // An import of old days.
+            let old = ensure(mut lease.conn, cx, all, "partitions_test.readings", instant_of(NOVEMBER_14 - 2), instant_of(NOVEMBER_14))?
+            assert old.made.len() == 3 && old.already_due == 3
+            for (from, to, code) in [(5i64, 4i64, "PARTITION_RANGE_INVALID"), (-1i64, 4i64, "PARTITION_RANGE_INVALID"), (84000i64, 84007i64, "PARTITION_RANGE_INVALID"), (0i64, 400i64, "PARTITION_RANGE_TOO_LARGE")] {
+                assert match (try ensure(mut lease.conn, cx, all, "readings", instant_of(from), instant_of(to))) { .Err(e) => e.code == code, .Ok(_) => false }
+            }
+            for unknown in ["plain", "other.readings"] { assert match (try ensure(mut lease.conn, cx, all, unknown, instant_of(1), instant_of(2))) { .Err(e) => e.kind.status() == 404, .Ok(_) => false } }
+
+            // While another pass has the lock nothing happens.
+            let other = seroni.locks.Locks.take("svc:fw-partitions", 60000)?
+            assert pass(pool, all, .None)? is .None && match (try run_pass(pool, cx, all, .None)) { .Err(e) => e.kind.status() == 409, .Ok(_) => false }
+            if other is .Some(l) { let _ = seroni.locks.Locks.release(l)? }
+
+            // A partition that cannot be dropped stays attached until it can. A table that was made by hand keeps new ones from
+            // being made. Neither stops the other tables.
+            let _ = seroni.data.exec(mut lease.conn, seroni.data.Statement.new("CREATE VIEW used AS SELECT * FROM readings_p20261116"))?
+            let _ = seroni.data.exec(mut lease.conn, seroni.data.Statement.new("CREATE TABLE readings_p20261121 (v int)"))?
+            Hand.at(NOVEMBER_14 + 5)
+            let some = pass(pool, all, .None)? ?? []
+            assert some[0].failed == ["ensure", "retention"] && some[0].dropped == 3 && some[1].failed == [] && some[2].failed == []
+            assert names(mut lease.conn, "readings")? == "odd readings_p20261116 readings_p20261118 readings_p20261119 readings_p20261120"
+            assert count(mut lease.conn, "SELECT count(*) FROM fw_partition_passes WHERE ensure_status = 'FAILED' AND pass_trigger = 'LOOP' AND actor IS NULL")? == 1
+            let _ = seroni.data.exec(mut lease.conn, seroni.data.Statement.new("DROP VIEW used"))?
+            let again = pass(pool, all, .None)? ?? []
+            assert again[0].dropped == 1 && names(mut lease.conn, "readings")? == "odd readings_p20261118 readings_p20261119 readings_p20261120"
+
+            // Without the next partition the service is not well: tomorrow nothing could be written.
+            provide { PartitionsCheck(pool, all) } {
+                let checks = seroni.Health.checks()
+                assert checks.len() == 3 && !checks[0].informational && checks[0].name == "partitions:readings"
+                assert (try seroni.Health.look("partitions:readings")) is .Ok(_)
+                Hand.at(NOVEMBER_14 + 6)
+                assert match (try seroni.Health.look("partitions:readings")) { .Err(e) => e.why == "the next partition is missing", .Ok(_) => false }
+                assert (try seroni.Health.look("partitions:partitions_test.visits")) is .Ok(_)
+            }
+            let shown = seroni.metrics.Metrics.text() ?? ""
+            for line in ["fw_partitions_dropped_total{table=\"partitions_test.readings\"} 6", "fw_partition_failures_total{table=\"partitions_test.readings\",step=\"ensure\"} 2", "fw_partitions_ahead{table=\"partitions_test.visits\"} 2"] { assert shown.contains(line) }
+
+            // The loop does the same, until it is told to stop.
+            let _ = seroni.data.exec(mut lease.conn, seroni.data.Statement.new("DROP TABLE readings_p20261121"))?
+            let stop = std.sync.WaitFlag.new()
+            let made = false
+            let pause = std.sync.WaitFlag.new()
+            scope {
+                let keeping = fork { keep(pool, all, 10, stop) }
+                for _ in 0..500 {
+                    if (names(mut lease.conn, "readings") ?? "") == "odd readings_p20261118 readings_p20261119 readings_p20261120 readings_p20261121 readings_p20261122" { made = true; break }
+                    let _ = pause.wait_timeout(10000000)
+                }
+                stop.notify_all()
+                std.tasks.Task.join_ok(move keeping)
+            }
+            std.sync.WaitFlag.close(move stop)
+            std.sync.WaitFlag.close(move pause)
+            assert made
+        }
+        let _ = lease.conn.simple_query("DROP SCHEMA partitions_test CASCADE")?
+    }
+}

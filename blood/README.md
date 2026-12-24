@@ -17,6 +17,7 @@ writes, because the port is not released.
 | `auth-database` (`seroni.auth.database`) | sessions, and the used proofs of field workers, in PostgreSQL |
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
+| `partitions` (`seroni.partitions`) | tables that only grow, cut into days, weeks, months or years, and dropped whole when they are old |
 | `protect` (`seroni.protect`) | fields about people that only their client's key opens, and erasure by destroying that key |
 | `settings` (`seroni.settings`) | settings that differ from client to client |
 | `flags` (`seroni.flags`), `flags-database` | feature flags: what the code declares, the rules by which an operator changes it, the PostgreSQL tables every language shares, and the API to change them |
@@ -497,7 +498,7 @@ plan.step(seroni.workflow.resume("parcel:${cmd.id}", news))
   `step.key()` along, so that the other service can tell a repeated call.
 - `once_for(key)` allows one active run for that key; `max_active` (100) limits the runs of a client.
 
-To set it up: `seroni.workflow.migrations()`, then `prepare` for the partitions; provide `seroni.workflow.Steps`, your
+To set it up: `seroni.workflow.migrations()`, and `seroni.workflow.tables(…)` among the tables of `seroni.partitions`; provide `seroni.workflow.Steps`, your
 `States` and `seroni.logres.workflows.Logged`; add `WithWorkflows`; and serve with `seroni.logres.workflows.serve`, which
 looks every 5 minutes for runs whose wake-up was lost. The settings are the `workflow.*` ones of the other languages.
 
@@ -569,6 +570,29 @@ can read its reason.
 The checks run beside the server, every 5 seconds, and `ready` gives the latest results. So it answers at once when something
 hangs, and a change shows up to 5 seconds later than in the other languages. A check that never returns keeps the process from
 stopping by itself.
+
+## Tables that only grow
+
+Readings, logs and histories cannot be cleaned with `DELETE`: that costs as much as writing them did. Cut such a table into partitions
+from the start, and an old one is dropped at once (`docs/contracts/partitions.md`):
+
+```blood
+priv fn cut() -> Vec<seroni.partitions.Table> {
+    let all = seroni.workflow.tables(.DropAfterDays(182))
+    all.push(seroni.partitions.Table { name: "readings", by: seroni.partitions.by_id("rdg"), interval: .Week, ahead: 4, retention: .DropAfterDays(400) })
+    all
+}
+```
+
+- The table is `PARTITION BY RANGE (id)` with `id text COLLATE "C" PRIMARY KEY`, because ids begin with their time. So the id stays unique and
+  finding one reads one partition. `By.Column` cuts by a `timestamptz` and `By.DateColumn` by a `date`.
+- After the migrations (yours and `seroni.partitions.migrations()`) call `prepare(conn, cut())`. It says everything that is wrong with the tables and makes the
+  partitions of now and the time ahead. Fork `keep(pool, cut(), EVERY_MS, stop)` beside the server, which makes the later ones and
+  drops the old ones, on one instance at a time. It takes two connections. Provide `PartitionsCheck(pool, cut())` and add `metrics()`.
+- **`DropAfterDays` deletes rows for good.** A run of a workflow goes with its week, also when it still runs: keep those for longer than your
+  longest run.
+- Ask for a time with `id >= lo AND id < hi` from `id_range("rdg", from, to)`. A condition on another column reads every partition.
+- What is right only because of a unique key without a time in it, such as idempotency keys, cannot be cut like this.
 
 ## Data protection
 
@@ -769,7 +793,7 @@ A test provides `seroni.trace.Spans.None`.
 | `flowcatalyst/sync-bodies.json`, `job-targets.json` | every case | |
 | `workflows/ledger.json`, `workflows/tokens.json`, `workflows/mermaid.json` | every run and case | |
 | `workflows/failures.json` | all 11 runs | where another language's handler panics, this one fails |
-| `partitions/bounds.json` | the weeks by id, the id bounds and the lock keys | the port makes no others |
+| `partitions/bounds.json` | every case | |
 | `openapi/fixture.json`, `openapi/auth.json` | byte for byte, the fixture also with groups | |
 | `auth/mldsa-token.json` | RS256 as written | ML-DSA-65 tokens are refused with `alg` |
 
@@ -795,8 +819,8 @@ A test provides `seroni.trace.Spans.None`.
   wake-up again, so a state that always traps does so at every delivery. An external state that goes on after its
   `timeout_ms` is recorded as failed only when it returns, and a delivery's worker waits for it: ask
   `std.tasks.scope_cancelled()`.
-- **Old partitions of the workflows are not dropped.** `prepare` and the repair make those of this week and the next four.
-  Detach and drop old ones yourself, once no run in them is active.
+- **Old partitions are dropped, not archived.** The other languages can write one to an object store first. Nor is there a page or an
+  API for operators yet: `seroni.partitions.run_pass` and `ensure` are for a route or a command of your own.
 - **The pages for workflows** open a run as a page of its own, not in a drawer, show the
   diagram as its Mermaid text, and have a few texts only in English, because the shared catalogs do not have them.
   Pages can listen to `seroni.workflow.topic_pattern`, which gets a push at every change.

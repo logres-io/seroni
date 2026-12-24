@@ -2,7 +2,7 @@
 /// recorded checksum is that of the shared file, byte for byte.
 namespace seroni.workflow
 
-/// The tables of the workflows. Their partitions are made by `prepare`.
+/// The tables of the workflows. `tables` says how they are cut.
 pub fn migrations() -> Vec<seroni.data.Migration> {
     [
         seroni.data.Migration { module: "workflow", file: "V0001__create_workflows.sql", sql: r#"-- Durable workflows (docs/contracts/workflows.md section 3): explicit finite state machine runs.

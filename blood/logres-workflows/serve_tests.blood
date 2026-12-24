@@ -37,7 +37,7 @@ test "the repair runs until it is told to stop, and leaves a run alone while ano
             let all = seroni.data.outbox_migrations()
             for m in seroni.workflow.migrations() { all.push(m.clone()) }
             let _ = seroni.data.migrate(mut lease.conn, all)?
-            let _ = seroni.workflow.prepare(mut lease.conn)?
+            provide { seroni.http.RequestLog.Quiet } { let _ = seroni.partitions.prepare(mut lease.conn, seroni.workflow.tables(.KeepForever))? }
             let _ = lease.conn.simple_query("BEGIN")?
             let step = seroni.workflow.start("f", seroni.workflow.new_run(), 1i64, 1i64).step()
             provide { seroni.workflow.Steps(w) } { seroni.data.Modules.apply(mut lease.conn, seroni.Context { client: "acme", correlation: "c" }, step)? }

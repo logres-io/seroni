@@ -1,0 +1,319 @@
+/// Making partitions ahead of time and dropping the old ones (partitions contract, sections 3 to 5, 11 and 12).
+namespace seroni.partitions
+
+priv const TIMEOUT: str = "SET LOCAL lock_timeout = '10s'"
+/// The most partitions that one call of `ensure` makes.
+pub const MAX_ENSURE: u64 = 400
+/// A moment is counted in nanoseconds here, and those end in 2262.
+priv const YEAR_2200: i64 = 84006
+
+/// A table as the database knows it.
+@derive(Eq, Show)
+priv struct Place { schema: str, table: str }
+priv fn Place.text(p: Place) -> str { "${p.schema}.${p.table}" }
+priv fn Place.sql(p: Place) -> str { "\"${p.schema}\".\"${p.table}\"" }
+priv fn Place.piece(p: Place, name: str) -> str { "\"${p.schema}\".\"$name\"" }
+
+/// Why the service cannot start with these tables: every reason.
+@derive(Eq, Show)
+pub struct NotReady { pub problems: Vec<str> }
+
+/// Checks each table and makes the partitions of now and of the time ahead. Call it after the migrations and before the service
+/// takes work, because a row without a partition cannot be written. It gives the names of what it made.
+pub fn prepare(mut db: pg.Conn, tables: [Table]) -> Vec<str> needs { seroni.http.RequestLog, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { NotReady } {
+    let wrong = problems(tables)
+    if !wrong.is_empty() { fail NotReady { problems: wrong } }
+    let known: Vec<str> = []
+    let made: Vec<str> = []
+    for t in tables {
+        let place = match (try checked(mut db, t)) {
+            .Ok(p) => p
+            .Err(e) => { for p in e.problems { wrong.push("table ${t.name}: $p") }; continue }
+        }
+        if known.contains(place.text()) { wrong.push("table ${t.name}: it is declared twice, with its schema and without"); continue }
+        known.push(place.text())
+        match (try make(mut db, t, place, coming(t))) {
+            .Ok(names) => { for n in names { made.push(n.clone()) } }
+            .Err(e) => wrong.push("table ${t.name}: ${reason(e)}")
+        }
+    }
+    if !wrong.is_empty() { fail NotReady { problems: wrong } }
+    made
+}
+priv fn reason(e: seroni.Error) -> str { if e.cause.is_empty() { e.message.clone() } else { e.cause.clone() } }
+
+/// The starts of the current partition and of those ahead.
+priv fn coming(t: Table) -> Vec<i64> needs { std.sys.Clock } {
+    let all = [start_of(t.interval, day_of(std.sys.Clock.wall()))]
+    for _ in 0..t.ahead { all.push(next_of(t.interval, all[all.len() - 1])) }
+    all
+}
+
+priv const FIND: str = r"SELECT n.nspname, c.relname, c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = to_regclass($1)"
+priv const KEY: str = r"SELECT pt.partstrat::text = 'r' AND pt.partnatts = 1, coalesce(a.attname::text, ''), coalesce(format_type(a.atttypid, NULL), ''),
+       coalesce(co.collname::text, ''), coalesce(cc.collname::text, ''),
+       EXISTS (SELECT 1 FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = pt.partrelid AND pg_get_expr(c.relpartbound, c.oid) = 'DEFAULT')
+FROM pg_partitioned_table pt
+LEFT JOIN pg_attribute a ON a.attrelid = pt.partrelid AND a.attnum = pt.partattrs[0]
+LEFT JOIN pg_collation co ON co.oid = pt.partcollation[0]
+LEFT JOIN pg_collation cc ON cc.oid = a.attcollation
+WHERE pt.partrelid = to_regclass($1)"
+
+priv fn quoted(name: str) -> str { std.text.join(["\"$p\"" for p in name.split(".")], ".") }
+priv fn wrong_with(why: str) -> NotReady { NotReady { problems: [why.clone()] } }
+
+priv fn checked(mut db: pg.Conn, t: Table) -> Place needs { std.sys.Net, std.sys.Poll } fails { NotReady } {
+    let (column, kind) = match t.by { .Id { column, .. } => (column.clone(), "text COLLATE \"C\""), .Column(c) => (c.clone(), "timestamptz"), .DateColumn(c) => (c.clone(), "date") }
+    let want = "CREATE TABLE ${t.name} ($column $kind NOT NULL, …) PARTITION BY RANGE ($column)"
+    let found = rows(mut db, seroni.data.Statement.new(FIND).bind(quoted(t.name))) catch { e => fail wrong_with(reason(e)) }
+    if found.is_empty() { fail wrong_with("it does not exist; make it in a migration: $want") }
+    let place = Place { schema: found[0].text(0) ?? "", table: found[0].text(1) ?? "" }
+    if (found[0].text(2) ?? "") != "p" { fail wrong_with("it is not cut into partitions, and a table cannot be changed into one that is: $want") }
+    let keys = rows(mut db, seroni.data.Statement.new(KEY).bind(place.sql())) catch { e => fail wrong_with(reason(e)) }
+    let key = keys[0].clone()
+    let (its, holds) = (key.text(1) ?? "", key.text(2) ?? "")
+    if !(key.bool(0) ?? false) || its != column { fail wrong_with("it is cut by something else than a range of '$column': $want") }
+    let all: Vec<str> = []
+    match t.by {
+        .Id { .. } => {
+            if holds != "text" && holds != "character varying" { all.push("'$column' is $holds, and ids are text: $want") }
+            // With the column in another order than the key PostgreSQL reads every partition to find one id.
+            else if !in_bytes(key.text(3) ?? "") || !in_bytes(key.text(4) ?? "") { all.push("'$column' must be sorted by its bytes: $want") }
+        }
+        .Column(_) => if holds == "date" { all.push("'$column' is a date: declare it with By.DateColumn") } else if holds != "timestamp with time zone" { all.push("'$column' is $holds: $want") }
+        .DateColumn(_) => if holds == "timestamp with time zone" { all.push("'$column' is a timestamptz: declare it with By.Column") } else if holds != "date" { all.push("'$column' is $holds: $want") }
+    }
+    if key.bool(5) ?? false { all.push("it has a DEFAULT partition. The rows in it keep later partitions from being made: detach it") }
+    if !all.is_empty() { fail NotReady { problems: all } }
+    place
+}
+priv fn in_bytes(collation: str) -> bool { collation == "C" || collation == "POSIX" }
+
+/// The partitions with a name that this package gives, by their start; and all others.
+priv struct Attached { ours: Vec<(i64, str)>, others: Vec<str> }
+priv const CHILDREN: str = r"SELECT n.nspname, c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE i.inhparent = to_regclass($1) ORDER BY c.relname"
+priv fn attached(mut db: pg.Conn, t: Table, place: Place) -> Attached needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    let ours: Vec<(i64, str)> = []
+    let others: Vec<str> = []
+    for r in rows(mut db, seroni.data.Statement.new(CHILDREN).bind(place.sql()))? {
+        let (schema, name) = (r.text(0) ?? "", r.text(1) ?? "")
+        if schema == place.schema && start_in(place.table, t.interval, name) is .Some(start) { ours.push((start, name)) } else { others.push("$schema.$name") }
+    }
+    Attached { ours, others }
+}
+
+/// Makes those that are missing, all or none.
+priv fn make(mut db: pg.Conn, t: Table, place: Place, starts: Vec<i64>) -> Vec<str> needs { seroni.http.RequestLog, std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    run(mut db, "BEGIN; $TIMEOUT")?
+    let done = try make_in(mut db, t, place, starts)
+    run(mut db, if done is .Ok(_) { "COMMIT" } else { "ROLLBACK" })?
+    let names = done?
+    for n in names { seroni.http.RequestLog.line("info partition $n of ${place.text()} was made") }
+    names
+}
+priv fn make_in(mut tx: pg.Conn, t: Table, place: Place, starts: Vec<i64>) -> Vec<str> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    // Instances start together, and take turns here.
+    let _ = rows(mut tx, seroni.data.Statement.new(r"SELECT pg_advisory_xact_lock($1::bigint)").bind(lock_key(place.schema, place.table)))?
+    let have = [n.clone() for (_, n) in attached(mut tx, t, place)?.ours]
+    let made: Vec<str> = []
+    for start in starts {
+        let p = piece_of(place.table, t.by, t.interval, start)
+        if have.contains(p.name) { continue }
+        let there = rows(mut tx, seroni.data.Statement.new(r"SELECT to_regclass($1) IS NOT NULL").bind(place.piece(p.name)))?
+        if there[0].bool(0) ?? false {
+            fail seroni.conflict("PARTITION_DETACHED_LEFTOVER", "The table ${place.schema}.${p.name} exists and is not a partition of ${place.text()}. Attach it, or move it away.")
+        }
+        run(mut tx, "CREATE TABLE ${place.piece(p.name)} PARTITION OF ${place.sql()} FOR VALUES FROM ('${p.from}') TO ('${p.to}')")?
+        made.push(p.name.clone())
+    }
+    made
+}
+
+@derive(Eq, Show)
+pub struct Ensured {
+    pub made: Vec<str>,
+    /// How many partitions of that time are already so old that the next pass drops them. Warn whoever imports into them.
+    pub already_due: u64,
+}
+/// Makes the partitions of a time, for an import of old rows. `cx` is who asks: check first that they may, because partitions
+/// hold the rows of every client.
+pub fn ensure(mut db: pg.Conn, cx: seroni.Context, tables: Vec<Table>, name: str, from: std.time.Timestamp, to: std.time.Timestamp) -> Ensured
+    needs { seroni.http.RequestLog, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let done = try ensure_in(mut db, tables, name, from, to)
+    asked(cx, "ensure", "table=$name from=${std.time.format_rfc3339(from)} to=${std.time.format_rfc3339(to)} outcome=${match done { .Ok(e) => "ok made=${e.made.len()}", .Err(e) => e.code.clone() }}")
+    done?
+}
+priv fn ensure_in(mut db: pg.Conn, tables: Vec<Table>, name: str, from: std.time.Timestamp, to: std.time.Timestamp) -> Ensured
+    needs { seroni.http.RequestLog, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let (t, place) = declared(mut db, tables, name)?
+    if to.ns < from.ns || from.ns < 0 || day_of(to) > YEAR_2200 { fail seroni.validation("PARTITION_RANGE_INVALID", "The time must begin before it ends, and lie between 1970 and 2200.") }
+    let starts: Vec<i64> = []
+    let old: u64 = 0
+    let now = std.sys.Clock.wall()
+    let s = start_of(t.interval, day_of(from))
+    while s <= day_of(to) {
+        if starts.len() == MAX_ENSURE { fail seroni.validation("PARTITION_RANGE_TOO_LARGE", "That takes more than $MAX_ENSURE partitions. Ask for a part of the time.") }
+        starts.push(s)
+        if due(t, s, now) { old += 1 }
+        s = next_of(t.interval, s)
+    }
+    Ensured { made: make(mut db, t, place, starts)?, already_due: old }
+}
+/// By the name as declared, or with the schema.
+priv fn declared(mut db: pg.Conn, tables: Vec<Table>, name: str) -> (Table, Place) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    for t in tables {
+        if t.name != name && !name.ends_with(".${t.name}") { continue }
+        let place = placed(mut db, t)?
+        if t.name == name || place.text() == name { return (t.clone(), place) }
+    }
+    fail seroni.not_found("PARTITION_TABLE_NOT_FOUND", "There is no such table with partitions.")
+}
+priv fn placed(mut db: pg.Conn, t: Table) -> Place needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    let found = rows(mut db, seroni.data.Statement.new(FIND).bind(quoted(t.name)))?
+    if found.is_empty() { fail broken("the table ${t.name} is gone") }
+    Place { schema: found[0].text(0) ?? "", table: found[0].text(1) ?? "" }
+}
+priv fn asked(cx: seroni.Context, what: str, text: str) needs { seroni.http.RequestLog } {
+    seroni.http.RequestLog.line("info partitions: manual $what principal=${cx.principal ?? ""} kind=${cx.kind} tier=${cx.tier ?? ""} correlation=${cx.correlation} $text")
+}
+
+/// What one pass did to a table. `failed` has `ensure`, `retention` or both.
+@derive(Eq, Show)
+pub struct Passed { pub table: str, pub made: u64, pub dropped: u64, pub failed: Vec<str> }
+
+/// Makes what is missing and drops what is too old, in one table or in all (`.None`), now. Refused with a conflict while another
+/// pass runs. Check first that `cx` may: partitions hold the rows of every client.
+pub fn run_pass(pool: sql.pg.Pool, cx: seroni.Context, tables: Vec<Table>, name: Option<str>) -> Vec<Passed> needs {
+    seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let done = try run_in(pool, cx, tables, name)
+    let how = match done { .Err(e) => e.code.clone(), .Ok(all) => { let bad = [p.table.clone() for p in all if !p.failed.is_empty()]; if bad.is_empty() { "ok" } else { "steps failed: ${std.text.join(bad, ",")}" } } }
+    asked(cx, "pass", "table=${name ?? "all"} outcome=$how")
+    done?
+}
+priv fn run_in(pool: sql.pg.Pool, cx: seroni.Context, tables: Vec<Table>, name: Option<str>) -> Vec<Passed> needs {
+    seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let which = tables.clone()
+    if name is .Some(n) {
+        let lease = seroni.data.take(pool) catch { e => fail broken("$e") }
+        defer seroni.data.give(pool, move lease)
+        let (t, _) = declared(mut lease.conn, tables, n)?
+        which = [t]
+    }
+    pass(pool, which, .Some(cx.principal.clone()))? ?? fail seroni.conflict("PARTITION_PASS_RUNNING", "Another pass is running. Try again when it is done.")
+}
+
+priv const LOCK: str = "fw-partitions"
+priv const LEASE_MS: i64 = 300000
+
+/// `.None` when another pass runs. `by` is who asked for it, or `.None` for the loop.
+fn pass(pool: sql.pg.Pool, tables: Vec<Table>, by: Option<Option<str>>) -> Option<Vec<Passed>> needs {
+    seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let held = seroni.locks.Locks.take(seroni.locks.service_key(LOCK), LEASE_MS) catch { e => fail broken("the lock of the partitions: ${e.why}") }
+    let lease = held?
+    defer { let _ = try seroni.locks.Locks.release(lease) }
+    let out: Vec<Passed> = []
+    for t in tables {
+        // Each table takes a connection for itself, so that a broken one costs one table.
+        let p = pass_one(pool, t, lease, by) catch { e => { failed_step(t.name, "ensure", reason(e)); Passed { table: t.name.clone(), made: 0, dropped: 0, failed: ["ensure"] } } }
+        out.push(p)
+    }
+    .Some(out)
+}
+priv fn failed_step(table: str, step: str, why: str) needs { seroni.metrics.Metrics, seroni.http.RequestLog } {
+    seroni.metrics.Metrics.count("fw_partition_failures_total", [table.clone(), step.clone()], 1)
+    seroni.http.RequestLog.line("error partitions of $table: $step failed: $why")
+}
+
+priv fn pass_one(pool: sql.pg.Pool, t: Table, lease: seroni.locks.Lease, by: Option<Option<str>>) -> Passed needs {
+    seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let conn = seroni.data.take(pool) catch { e => fail broken("$e") }
+    defer seroni.data.give(pool, move conn)
+    let place = placed(mut conn.conn, t)?
+    let out = Passed { table: place.text(), made: 0, dropped: 0, failed: [] }
+    match (try make(mut conn.conn, t, place, coming(t))) {
+        .Ok(names) => { out.made = names.len() }
+        .Err(e) => { failed_step(out.table, "ensure", reason(e)); out.failed.push("ensure") }
+    }
+    if t.retention != .KeepForever {
+        match (try drop_old(mut conn.conn, t, place, lease)) {
+            .Ok((dropped, good)) => { out.dropped = dropped; if !good { out.failed.push("retention") } }
+            .Err(e) => { failed_step(out.table, "retention", reason(e)); out.failed.push("retention") }
+        }
+    }
+    let now = start_of(t.interval, day_of(std.sys.Clock.wall()))
+    if (try attached(mut conn.conn, t, place)) is .Ok(a) {
+        let ahead: u64 = 0
+        for (start, _) in a.ours { if start > now { ahead += 1 } }
+        seroni.metrics.Metrics.set("fw_partitions_ahead", [out.table.clone()], ahead.to_f64())
+    }
+    if (try record(mut conn.conn, t, out, by)) is .Err(e) { failed_step(out.table, "record", reason(e)) }
+    out
+}
+
+/// How many are gone, and whether that is all of them.
+priv fn drop_old(mut db: pg.Conn, t: Table, place: Place, lease: seroni.locks.Lease) -> (u64, bool) needs {
+    seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Poll, std.sys.Clock
+} fails { seroni.Error } {
+    let have = attached(mut db, t, place)?
+    for o in have.others { seroni.http.RequestLog.line("warning $o is a partition of ${place.text()} with a name that is not ours; it is left alone") }
+    let dropped: u64 = 0
+    let good = true
+    for (start, name) in have.ours {
+        if !due(t, start, std.sys.Clock.wall()) { continue }
+        // Many large partitions take a while.
+        let still = seroni.locks.Locks.refresh(lease, LEASE_MS) catch { e => fail broken("the lock of the partitions: ${e.why}") }
+        if still is .None { fail broken("the lock of the partitions was lost") }
+        match (try drop_one(mut db, place, name)) {
+            .Ok(_) => {
+                dropped += 1
+                seroni.metrics.Metrics.count("fw_partitions_dropped_total", [place.text()], 1)
+                seroni.http.RequestLog.line("info partition $name of ${place.text()} was dropped")
+            }
+            .Err(e) => { good = false; failed_step(place.text(), "retention", "$name: ${reason(e)}") }
+        }
+    }
+    (dropped, good)
+}
+/// Both or nothing: when it fails the partition is still attached, and the next pass tries again.
+priv fn drop_one(mut db: pg.Conn, place: Place, name: str) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    run(mut db, "BEGIN; $TIMEOUT")?
+    let done = try run(mut db, "ALTER TABLE ${place.sql()} DETACH PARTITION ${place.piece(name)}; DROP TABLE ${place.piece(name)}")
+    run(mut db, if done is .Ok(_) { "COMMIT" } else { "ROLLBACK" })?
+    done?
+}
+
+/// The last pass of each table, for whoever looks on another instance.
+priv const RECORD: str = r"INSERT INTO fw_partition_passes
+(table_name, ended_at, ensure_status, retention_status, archive_status, created, dropped, archived, pass_trigger, actor)
+VALUES ($1, $2::timestamptz, $3, $4, 'SKIPPED', $5, $6, 0, $7, $8)
+ON CONFLICT (table_name) DO UPDATE SET ended_at = EXCLUDED.ended_at, ensure_status = EXCLUDED.ensure_status, retention_status = EXCLUDED.retention_status,
+  archive_status = EXCLUDED.archive_status, created = EXCLUDED.created, dropped = EXCLUDED.dropped, archived = EXCLUDED.archived,
+  pass_trigger = EXCLUDED.pass_trigger, actor = EXCLUDED.actor"
+priv fn record(mut db: pg.Conn, t: Table, p: Passed, by: Option<Option<str>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let actor: Option<str> = match by { .Some(a) => a.clone(), .None => .None }
+    let retention = if t.retention == .KeepForever { "SKIPPED" } else if p.failed.contains("retention") { "FAILED" } else { "OK" }
+    let s = seroni.data.Statement.new(RECORD).bind(p.table).bind(seroni.instant_text(std.sys.Clock.wall())).bind(if p.failed.contains("ensure") { "FAILED" } else { "OK" }).bind(retention)
+        .bind(p.made).bind(p.dropped).bind(if by is .Some(_) { "MANUAL" } else { "LOOP" }).bind_opt(actor)
+    let _ = seroni.data.exec(mut db, s) catch { e => fail broken("$e") }
+}
+
+priv fn broken(why: str) -> seroni.Error { seroni.internal("PARTITIONS", why) }
+/// Outside every trace.
+fn rows(mut db: pg.Conn, s: seroni.data.Statement) -> Vec<seroni.data.Row> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    seroni.data.query(mut db, s) catch { e => fail broken("$e") }
+}
+priv fn run(mut db: pg.Conn, sql: str) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } { let _ = db.simple_query(sql) catch { e => fail broken("$e") } }
+
+/// Whether the table has the partition that comes after the current one.
+fn has_next(pool: sql.pg.Pool, t: Table) -> bool needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let conn = seroni.data.take(pool) catch { e => fail broken("$e") }
+    defer seroni.data.give(pool, move conn)
+    let next = next_of(t.interval, start_of(t.interval, day_of(std.sys.Clock.wall())))
+    for (start, _) in attached(mut conn.conn, t, placed(mut conn.conn, t)?)?.ours { if start == next { return true } }
+    false
+}

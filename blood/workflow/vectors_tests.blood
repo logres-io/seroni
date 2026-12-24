@@ -342,9 +342,12 @@ priv fn fresh(name: str) -> sql.pg.Pool
 }
 /// The four tables get five partitions each, and a second call has nothing to do.
 priv fn assert_prepared(mut db: pg.Conn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
-    let first = seroni.workflow.prepare(mut db)?
-    let second = seroni.workflow.prepare(mut db)?
-    if first.len() != 20 || !second.is_empty() { fail seroni.internal("PARTITIONS", "$first $second") }
+    let all = seroni.workflow.tables(.KeepForever)
+    provide { seroni.http.RequestLog.Quiet } {
+        let first = seroni.partitions.prepare(mut db, all) catch { e => fail seroni.internal("PARTITIONS", "$e") }
+        let second = seroni.partitions.prepare(mut db, all) catch { e => fail seroni.internal("PARTITIONS", "$e") }
+        if first.len() != 20 || !second.is_empty() { fail seroni.internal("PARTITIONS", "$first $second") }
+    }
 }
 priv const EMPTY: str = "TRUNCATE outbox_messages, fw_workflow_runs, fw_workflow_transitions, fw_workflow_resumes, fw_workflow_attributes, fw_workflow_unique_keys, fw_workflow_waits, wf_effects"
 
