@@ -10,6 +10,8 @@ pub struct Refused {
     pub details: Vec<seroni.Detail> = [],
     /// Extra headers of the answer.
     pub headers: Vec<(str, str)> = [],
+    /// Why, for the log. The caller never sees it.
+    pub cause: str = "",
 }
 
 pub fn Refused.new(status: u16, code: str, message: str) -> Refused {
@@ -20,6 +22,9 @@ pub fn Refused.with_header(move r: Refused, name: str, value: str) -> Refused {
     r.headers.push((name.clone(), value.clone()))
     r
 }
+
+/// Says in the log why it was refused.
+pub fn Refused.because(move r: Refused, cause: str) -> Refused { r.cause = cause.clone(); r }
 
 pub fn unauthenticated(message: str) -> Refused { Refused.new(401, "UNAUTHENTICATED", message) }
 pub fn forbidden(message: str) -> Refused { Refused.new(403, "FORBIDDEN", message) }

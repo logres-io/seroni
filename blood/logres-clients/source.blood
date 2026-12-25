@@ -4,7 +4,7 @@ namespace seroni.logres.clients
 priv const STATES: str = "/api/applications/{application}/client-states"
 
 /// The clients of `application`, as the platform at `platform` has them. It asks as the service account.
-pub layer Clients(platform: str, application: str): seroni.clients.Source needs { seroni.logres.ServiceAccount, http.Client, seroni.trace.Spans, seroni.http.Circuits } {
+pub layer Clients(platform: str, application: str): seroni.clients.Source needs { seroni.logres.ServiceAccount, http.Client, seroni.trace.Spans, seroni.http.Circuits, seroni.metrics.Metrics, std.sys.Clock } {
     fn list(cx: seroni.Context, wait_ms: i64) -> Vec<seroni.clients.Listed> fails { seroni.clients.Unanswered } {
         let (status, text) = ask(cx, "$platform/api/applications/$application/client-states", STATES, wait_ms)?
         if status != 200 { fail unanswered("it answered $status") }
@@ -55,10 +55,10 @@ priv fn is_platform_id(id: str) -> bool { id.starts_with("clt_") && id.len() > 4
 priv fn unanswered(why: str) -> seroni.clients.Unanswered { seroni.clients.Unanswered { why: "the platform: $why" } }
 
 priv fn ask(cx: seroni.Context, url: str, path: str, wait_ms: i64) -> (u64, str)
-    needs { seroni.logres.ServiceAccount, http.Client, seroni.trace.Spans, seroni.http.Circuits } fails { seroni.clients.Unanswered } { call(cx, .None, url, path, wait_ms)? }
+    needs { seroni.logres.ServiceAccount, http.Client, seroni.trace.Spans, seroni.http.Circuits, seroni.metrics.Metrics, std.sys.Clock } fails { seroni.clients.Unanswered } { call(cx, .None, url, path, wait_ms)? }
 /// A `POST` when there is a body.
 priv fn call(cx: seroni.Context, body: Option<str>, url: str, path: str, wait_ms: i64) -> (u64, str)
-    needs { seroni.logres.ServiceAccount, http.Client, seroni.trace.Spans, seroni.http.Circuits } fails { seroni.clients.Unanswered } {
+    needs { seroni.logres.ServiceAccount, http.Client, seroni.trace.Spans, seroni.http.Circuits, seroni.metrics.Metrics, std.sys.Clock } fails { seroni.clients.Unanswered } {
     let token = seroni.logres.ServiceAccount.token() catch { e => fail unanswered(e.why) }
     let ms = wait_ms.to_u64()
     let request = try {

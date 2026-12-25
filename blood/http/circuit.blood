@@ -84,8 +84,8 @@ impl std.Show for CallError {
 /// For a route that cannot do without the service: `503` with `Retry-After` when the breaker is open, else a plain `500`.
 pub fn CallError.refused(e: CallError) -> Refused {
     match e {
-        .CircuitOpen { wait_ns, .. } => unavailable("a service this request needs is unavailable").with_header("Retry-After", "${std.num.max(seconds(wait_ns ?? 0), 1)}")
-        .Failed(_) => Refused.new(500, "INTERNAL", "internal error")
+        .CircuitOpen { wait_ns, .. } => unavailable("a service this request needs is unavailable").with_header("Retry-After", "${std.num.max(seconds(wait_ns ?? 0), 1)}").because("$e")
+        .Failed(why) => Refused.new(500, "INTERNAL", "internal error").because("a call to another service failed: ${outcome_of(why)}")
     }
 }
 

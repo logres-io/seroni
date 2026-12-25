@@ -80,6 +80,8 @@ pub fn routes() -> Vec<seroni.http.Route> {
         seroni.http.get("photo", "/orders/{id}/photo", .Permission(READ)),
         order.post("courierLink", "/courier-link", .Permission(PLACE)).describe("Get the address where the courier reports the parcel")
             .answers(201, seroni.http.model<CourierView>()),
+        order.get("trackParcel", "/parcel").describe("Ask the courier where the parcel is").answers(200, seroni.http.model<ParcelView>())
+            .error(404, "PARCEL_UNKNOWN", "the courier does not have this parcel yet"),
         order.post("cancelOrder", "/cancel", .Permission(CANCEL)).describe("Cancel an order")
             .takes(seroni.http.model<Cancel>()).answers(200, seroni.http.model<OrderView>())
             .error(409, "ORDER_SHIPPED", "a shipped order cannot be cancelled").once(),
@@ -91,7 +93,7 @@ priv fn view_of(o: Order) -> OrderView {
 }
 
 pub layer OrdersApi(pool: sql.pg.Pool, platform: str, base: str, site: seroni.pages.Site, webhooks: seroni.workflow.Webhooks, chasing: seroni.workflow.Workflows, receipts: seroni.doclinks.Links, runs: seroni.longrun.LongRuns, views: seroni.logres.longruns.Views): seroni.http.Api needs {
-    seroni.metering.Checks, seroni.protect.Protection, seroni.filesign.Signer, seroni.flags.Flags, seroni.pages.Frame, seroni.i18n.Words, seroni.objectstore.Objects, seroni.objectstore.Stores, seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog,
+    seroni.metering.Checks, seroni.protect.Protection, seroni.filesign.Signer, seroni.flags.Flags, seroni.pages.Frame, seroni.i18n.Words, seroni.objectstore.Objects, seroni.objectstore.Stores, seroni.logres.ServiceAccount, http.Client, seroni.httpclient.Services, seroni.http.Circuits, seroni.http.RequestLog,
     seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> { routes() }
@@ -99,6 +101,7 @@ pub layer OrdersApi(pool: sql.pg.Pool, platform: str, base: str, site: seroni.pa
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
         if call.route == "welcome" { return welcome() }
         if call.route.contains("Phone") { return phones(call, pool)? }
+        if call.route == "trackParcel" { return track(call, pool)? }
         if call.route == "mailReceipt" { return mail_receipt(call, pool, receipts)? }
         let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
         defer seroni.data.give(pool, move lease)

@@ -2,19 +2,28 @@
 namespace seroni.http
 
 /// Sends `request` to `service` (a name of your own for it, as `billing`), with the trace of `cx`. `path` is the path
-/// with its placeholders, `/invoices/{id}`: the real one may hold what must not be in a trace. One call is one attempt.
+/// with its placeholders, `/invoices/{id}`: the real one may hold what must not be in a trace. It is sent once: see
+/// `seroni.httpclient.send` for services with a name, a login and more attempts.
 /// With `Circuits.Memory` it fails with `CallError.CircuitOpen`, and is not made, while the service keeps failing.
 pub fn send_out(cx: seroni.Context, service: str, path: str, move request: http.ClientRequest) -> http.ClientResponse
-    needs { http.Client, seroni.trace.Spans, Circuits } fails { CallError } {
+    needs { http.Client, seroni.trace.Spans, Circuits, seroni.metrics.Metrics, std.sys.Clock } fails { CallError } { send_attempt(cx, service, path, 1, move request)? }
+
+/// `send_out` for a caller that sends a request more than once: `attempt` counts from 1.
+pub fn send_attempt(cx: seroni.Context, service: str, path: str, attempt: i64, move request: http.ClientRequest) -> http.ClientResponse
+    needs { http.Client, seroni.trace.Spans, Circuits, seroni.metrics.Metrics, std.sys.Clock } fails { CallError } {
     let leave = Circuits.ask(service)
     if leave is .Refused(wait_ns) { fail CallError.CircuitOpen { service: service.clone(), wait_ns } }
     let method = http.method_name(request.method)
     let inner = seroni.trace.inside(cx, .Client, "$method $service")
-    seroni.trace.Spans.set(inner.trace, [seroni.trace.text("http.request.method", method), seroni.trace.text("fw.http.service", service), seroni.trace.text("fw.http.path", path)])
+    seroni.trace.Spans.set(inner.trace, [seroni.trace.text("http.request.method", method), seroni.trace.text("fw.http.service", service), seroni.trace.text("fw.http.path", path), seroni.trace.int("fw.http.attempt", attempt)])
+    if attempt > 1 { seroni.trace.Spans.set(inner.trace, [seroni.trace.int("http.request.resend_count", attempt - 1)]) }
     if inner.trace is .Some(t) {
         for (name, value) in t.headers() { request.headers.set(name, value) catch { _ => {} } }
     }
+    let began = std.sys.Clock.now()
     let result = try http.Client.execute(request)
+    seroni.metrics.Metrics.time("fw_http_client_request_duration_seconds", [service.clone(), method.clone()], std.sys.Clock.now() - began)
+    seroni.metrics.Metrics.count("fw_http_client_requests_total", [service.clone(), method.clone(), match result { .Ok(answer) => "${answer.status}", .Err(e) => outcome_of(e) }], 1)
     Circuits.told(service, leave, match result { .Ok(answer) => Circuits.meaning(service, answer.status.to_i64()), .Err(e) => end_of(service, e) })
     match result {
         .Ok(answer) => {
@@ -26,4 +35,17 @@ pub fn send_out(cx: seroni.Context, service: str, path: str, move request: http.
     }
     seroni.trace.end_step(inner)
     match move result { .Ok(answer) => answer, .Err(e) => fail CallError.Failed(e) }
+}
+
+/// How the metrics name a call without an answer, as in every language.
+priv fn outcome_of(e: http.ClientError) -> str {
+    match e {
+        .Request { kind, .. } => match kind {
+            .Connect { .. } | .Dns { .. } | .Tls { .. } => "connect"
+            .Timeout { .. } => "timeout"
+            .Cancelled => "canceled"
+            _ => "io"
+        }
+        .Response { kind, .. } => match kind { .BodyTooLarge { .. } => "response_too_large", _ => "io" }
+    }
 }

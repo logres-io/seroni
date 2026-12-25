@@ -75,7 +75,7 @@ test "conformance httpclient/circuit-breaker.json" {
     }
 }
 
-priv fn call_billing(path: str) -> str needs { http.Client, seroni.trace.Spans, Circuits } {
+priv fn call_billing(path: str) -> str needs { http.Client, seroni.trace.Spans, Circuits, seroni.metrics.Metrics, std.sys.Clock } {
     let r: Result<http.ClientResponse, CallError> = try send_out(seroni.Context { client: "acme", correlation: "c" }, "billing", "/x", http.ClientRequest.get("https://billing.test$path"))
     match r { .Ok(a) => "${a.status}", .Err(e) => "$e, ${e.refused().status} ${e.refused().code} ${[v.clone() for (k, v) in e.refused().headers if k == "Retry-After"]}" }
 }

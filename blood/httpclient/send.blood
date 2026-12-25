@@ -1,0 +1,185 @@
+/// Sends a request to a service, again when that can help, and signed in (HTTP client contract, sections 2 to 4).
+namespace seroni.httpclient
+
+priv const USER_AGENT: str = "flowcatalyst-framework-httpclient"
+
+/// Why there is no answer that could be used.
+@derive(Eq)
+pub enum Why {
+    /// No service has that name.
+    Unknown,
+    /// The request was built wrongly, and was not sent.
+    Invalid { why: str },
+    /// No connection, TLS included.
+    Connect,
+    Timeout,
+    TooLarge,
+    /// The exchange broke.
+    Broken,
+    /// The body is not the JSON that was asked for.
+    Decode,
+    Login { why: str },
+    /// The work that asked was stopped.
+    Cancelled,
+    /// `receive` got another status than 2xx, with the code of a platform's error envelope when there is one.
+    Status { status: i64, code: str },
+    /// It was not sent, because the service has been failing. How long until it is tried again, when that is known.
+    CircuitOpen { wait_ns: Option<i64> },
+}
+
+/// What failed. It never has a value, a header or any of the answer.
+@derive(Eq)
+pub struct Failure { pub service: str, pub method: str, pub path: str, pub why: Why }
+
+impl std.Show for Failure {
+    fn show(x: Self, mut s: str) {
+        s.push("${x.service} ${x.method} ${x.path}: ${said(x.why)}")
+    }
+}
+priv fn said(why: Why) -> str {
+    match why {
+        .Unknown => "no service has this name"
+        .Invalid { why } => why.clone()
+        .Connect => "no connection"
+        .Timeout => "no answer in time"
+        .TooLarge => "the answer is too large"
+        .Broken => "the exchange broke"
+        .Decode => "the answer is not the JSON that was asked for"
+        .Login { why } => "no login: $why"
+        .Cancelled => "stopped"
+        .Status { status, code } => if code.is_empty() { "answered $status" } else { "answered $status $code" }
+        .CircuitOpen { .. } => "circuit open"
+    }
+}
+/// For a route that cannot do without the service: `503` with `Retry-After` when it is not called for a while, else a plain `500`. The reason is in the log.
+pub fn Failure.refused(f: Failure) -> seroni.http.Refused {
+    match f.why {
+        .CircuitOpen { wait_ns } => seroni.http.CallError.CircuitOpen { service: f.service.clone(), wait_ns }.refused()
+        _ => seroni.http.Refused.new(500, "INTERNAL", "internal error").because("$f")
+    }
+}
+
+/// The answer of `service`, whatever its status is. A request that may be sent again is, after no answer and after a status
+/// of `Retry.on`; when nothing helped, this gives the last answer or failure. The path is in the trace without its values.
+pub fn send(cx: seroni.Context, service: str, request: Request) -> http.ClientResponse
+    needs { Services, http.Client, seroni.trace.Spans, seroni.http.Circuits, seroni.metrics.Metrics, std.sys.Clock, std.sys.Random } fails { Failure } {
+    let method = http.method_name(request.method)
+    let name = service.clone()
+    let path = request.path.clone()
+    let .Some(s) = Services.known(service) else { fail Failure { service: name, method, path, why: .Unknown } }
+    if !request.wrong.is_empty() { fail Failure { service: name, method, path, why: .Invalid { why: request.wrong.clone() } } }
+    let url = url_of(s.at, request) catch { e => fail Failure { service: name, method, path, why: .Invalid { why: e.why.clone() } } }
+    let most = if may_repeat(request) { s.retry.attempts } else { 1i64 }
+    let refused = ""
+    let attempt: i64 = 1
+    let last: Option<Result<http.ClientResponse, Why>> = .None
+    loop {
+        let login = Services.login(service, refused) catch { e => fail Failure { service: name, method, path, why: .Login { why: e.why.clone() } } }
+        let wire = written(s, request, cx, url, login) catch { e => fail Failure { service: name, method, path, why: .Invalid { why: e.why.clone() } } }
+        let result: Result<http.ClientResponse, Why> = match (try seroni.http.send_attempt(cx, service, path, attempt, move wire)) {
+            .Ok(answer) => .Ok(answer)
+            .Err(.CircuitOpen { wait_ns, .. }) => {
+                // It opened while this request waited: that ends the attempts.
+                if move last is .Some(l) { return match move l { .Ok(answer) => answer, .Err(why) => fail Failure { service: name, method, path, why: move why } } }
+                fail Failure { service: name, method, path, why: .CircuitOpen { wait_ns } }
+            }
+            .Err(.Failed(e)) => .Err(why_of(e))
+        }
+        // The service did nothing with a request that it did not let in, so a new token is no other attempt.
+        if s.renews && refused.is_empty() && status_of(result) == 401 && login is .Some((_, given)) { refused = given.clone(); last = .Some(move result); continue }
+        let pause: Option<Pause> = if attempt >= most { .None } else { pause_after(s.retry, attempt, result, std.sys.Clock.wall()) }
+        let .Some(ms) = pause else { return match move result { .Ok(answer) => answer, .Err(why) => fail Failure { service: name, method, path, why: move why } } }
+        last = .Some(move result)
+        let wait = match ms { .Asked(n) => n, .UpTo(n) => some_of(n) }
+        if wait > 0 { std.sys.Clock.sleep(std.time.millis(wait)) }
+        if std.tasks.scope_cancelled() { fail Failure { service: name, method, path, why: .Cancelled } }
+        attempt += 1
+    }
+}
+
+/// The JSON of a 2xx answer. What `T` does not have is ignored: a service may add to its answers.
+pub fn receive<T: std.Json>(cx: seroni.Context, service: str, request: Request) -> T
+    needs { Services, http.Client, seroni.trace.Spans, seroni.http.Circuits, seroni.metrics.Metrics, std.sys.Clock, std.sys.Random } fails { Failure } {
+    let (method, path) = (http.method_name(request.method), request.path.clone())
+    let answer = send(cx, service, request)?
+    let text = std.text.from_utf8_lossy(answer.body.view_of())
+    if answer.status < 200 || answer.status > 299 { fail Failure { service: service.clone(), method, path, why: .Status { status: answer.status.to_i64(), code: code_of(text) } } }
+    std.json.decode<T>(text) catch { _ => fail Failure { service: service.clone(), method, path, why: .Decode } }
+}
+/// The code of a platform's error envelope, when the body is one.
+priv fn code_of(text: str) -> str {
+    let c = std.json.Cursor.new(text)
+    let code = (c.opt_str("error") ?? .None) ?? ""
+    if is("[A-Za-z][A-Za-z0-9_.-]{0,99}", code) { code } else { "" }
+}
+
+priv fn times(connect_ms: i64, within_ms: i64) -> http.ClientTimeout {
+    let all = within_ms.to_u64()
+    http.ClientTimeout { connect_ms: connect_ms.to_u64(), headers_ms: all, total_ms: all, idle_ms: all }
+}
+/// The request as it goes out. What it says itself goes before what the service has, and the login before both.
+priv fn written(s: Known, r: Request, cx: seroni.Context, url: str, login: Option<(str, str)>) -> http.ClientRequest fails { Wrong } {
+    let wire = http.ClientRequest { method: r.method, url: url.clone(), timeout: times(s.connect_ms, r.wait_ms ?? s.within_ms), max_response_bytes: s.most_bytes.to_u64() }
+    try {
+        wire.headers.set("User-Agent", USER_AGENT)?
+        if !cx.correlation.is_empty() { wire.headers.set("X-Correlation-Id", cx.correlation)? }
+        for (n, v) in s.headers { wire.headers.set(n, v)? }
+        if !r.kind.is_empty() { wire.headers.set("Content-Type", r.kind)? }
+        for (n, _) in r.headers { wire.headers.remove(n) }
+        for (n, v) in r.headers { wire.headers.append(n, v)? }
+        if login is .Some((n, v)) { wire.headers.set(n, v)? }
+    } catch { _ => fail Wrong { why: "a header cannot be sent" } }
+    if !r.kind.is_empty() { wire.body = .Bytes { data: r.content.clone() } }
+    wire
+}
+
+priv fn status_of(r: Result<http.ClientResponse, Why>) -> i64 { match r { .Ok(a) => a.status.to_i64(), .Err(_) => 0 } }
+priv fn why_of(e: http.ClientError) -> Why {
+    match e {
+        .Request { kind, .. } => match kind {
+            .Connect { .. } | .Dns { .. } | .Tls { .. } => .Connect
+            .Timeout { .. } => .Timeout
+            .Cancelled => .Cancelled
+            .InvalidUrl { .. } | .InvalidHeader { .. } | .Insecure | .Downgrade { .. } => .Invalid { why: "the client does not send this" }
+            _ => .Broken
+        }
+        .Response { kind, .. } => match kind { .BodyTooLarge { .. } => .TooLarge, _ => .Broken }
+    }
+}
+
+priv enum Pause { Asked(i64), UpTo(i64) }
+/// How long to wait before the next attempt, or `.None` when another one is no use.
+priv fn pause_after(retry: Retry, attempt: i64, result: Result<http.ClientResponse, Why>, now: std.time.Timestamp) -> Option<Pause> {
+    match result {
+        .Ok(answer) => {
+            if !retry.on.contains(answer.status.to_i64()) { return .None }
+            if asked_wait(answer.headers.get("Retry-After") ?? "", now) is .Some(ms) { return if ms > retry.longest_asked_ms { .None } else { .Some(.Asked(ms)) } }
+        }
+        .Err(why) => { match why { .Connect | .Timeout | .Broken => {}, _ => return .None } }
+    }
+    let ms = retry.first_ms
+    for _ in 1..attempt { ms = std.num.min(ms * 2, retry.longest_ms) }
+    .Some(.UpTo(std.num.min(ms, retry.longest_ms)))
+}
+/// A random part of `ms`, so that many do not come back at once.
+priv fn some_of(ms: i64) -> i64 needs { std.sys.Random } {
+    let dice: Vec<u8> = std.sys.Random.bytes(4) catch { _ => return ms }
+    let n: i64 = 0
+    for b in dice { n = n * 256 + b.to_i64() }
+    n % (ms + 1)
+}
+
+/// The milliseconds of a `Retry-After`: seconds, or a date.
+priv fn asked_wait(value: str, now: std.time.Timestamp) -> Option<i64> {
+    let v = value.trim()
+    if is("[0-9]{1,9}", v) { return .Some((std.text.parse_i64(v) catch { _ => return .None }) * 1000) }
+    if !is("(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{1,2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} (?:GMT|UTC|[+-][0-9]{4})", v) { return .None }
+    let parts = v.split(" ")
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let month: u64 = 0
+    for i in 0..12u64 { if months[i] == parts[2] { month = i + 1 } }
+    let zone = if parts[5] == "GMT" || parts[5] == "UTC" { "Z" } else { "${parts[5][..3]}:${parts[5][3..]}" }
+    let at = std.time.parse_rfc3339("${parts[3]}-${two(month)}-${if parts[1].len() == 1 { "0${parts[1]}" } else { parts[1].clone() }}T${parts[4]}$zone") catch { _ => return .None }
+    .Some(std.num.max(at.ns - now.ns, 0) / 1000000)
+}
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }

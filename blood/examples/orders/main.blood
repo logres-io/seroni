@@ -14,6 +14,7 @@ priv fn settings() -> Vec<seroni.config.Declared> {
         seroni.config.Declared { module: "auth", setting: seroni.config.secret("auth.cookie-keys", "Keys for the nonces of field workers: {kid}:{base64url of 32 bytes}, separated by commas.").must() },
         seroni.config.Declared { module: "auth", setting: seroni.config.int("auth.proxies", "How many proxies add to X-Forwarded-For.").or(.Int(0)) },
     ]
+    for d in courier_settings() { all.push(d.clone()) }
     for d in seroni.http.settings.cors() { all.push(d.clone()) }
     for d in seroni.http.settings.metrics() { all.push(d.clone()) }
     for d in seroni.http.settings.health() { all.push(d.clone()) }
@@ -103,6 +104,7 @@ priv fn start(args: [str]) -> u8 needs {
     clients.export_permission = .Some(EXPORT)
     clients.target_url = seroni.logres.clients.target(base, receivers)
     for p in clients.problems(local) { problems.push(p.clone()) }
+    let called = services(values) catch { e => fail not_started("$e") }
     let meters = seroni.logres.settings.metering_of(values, "orders", definitions(receivers).meters) catch { e => fail not_started("$e") }
     for p in meters.problems(local) { problems.push(p.clone()) }
     let webhooks = seroni.logres.settings.webhooks_of(values, sign_in.base_url)
@@ -193,7 +195,7 @@ priv fn start(args: [str]) -> u8 needs {
                     // Each client's key is its secret `data-key` at the platform.
                     provide { seroni.logres.secrets.Platform(seroni.logres.secrets.SecretSection { platform: issuer.clone(), application: "orders" }), seroni.secrets.Secrets.Of("platform", seroni.secrets.Policy {}), seroni.protect.Protection.Of([(Phone {}).label()], data_key) } {
                     // Photos are forgotten with the process here. A real service keeps them in S3: seroni.objectstore.s3.Objects(bucket).
-                    provide { seroni.objectstore.Objects.Memory(photo_links), seroni.objectstore.Stores.With("photos"), Archiving, ClientWork, seroni.http.Circuits.Memory(seroni.http.CircuitRules.default()), seroni.logres.Quotas(issuer.clone()), seroni.metering.Checks.Live(meters), Deliveries, Around, seroni.filesign.Signer.With(move file_keys, older_keys), OrdersApi(pool, issuer.clone(), sign_in.base_url.clone(), site, webhooks, chasing, receipts, runs, views), seroni.auth.Browser(sign_in, "orders") } {
+                    provide { seroni.objectstore.Objects.Memory(photo_links), seroni.objectstore.Stores.With("photos"), Archiving, ClientWork, seroni.http.Circuits.Memory(seroni.http.CircuitRules.default()), seroni.httpclient.Services.Of(called), seroni.logres.Quotas(issuer.clone()), seroni.metering.Checks.Live(meters), Deliveries, Around, seroni.filesign.Signer.With(move file_keys, older_keys), OrdersApi(pool, issuer.clone(), sign_in.base_url.clone(), site, webhooks, chasing, receipts, runs, views), seroni.auth.Browser(sign_in, "orders") } {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
                         // Who is served is the platform's to say. Everything that comes in for another client stops here.
                         provide { seroni.logres.clients.Clients(issuer.clone(), "orders"), seroni.clients.Registry.Live(clients, pool), seroni.logres.clients.Served(pool), seroni.clients.Transitions } {

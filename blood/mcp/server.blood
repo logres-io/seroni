@@ -121,9 +121,9 @@ priv fn serve(tools: Toolset, e: Endpoint, call: seroni.http.Call) -> http.Respo
             if !data.is_empty() { error.push(member("data", data)) }
             json(status, object([member("jsonrpc", "\"2.0\""), member("id", if ask.id.is_empty() { "null" } else { ask.id }), member("error", object(error))]))
         }
-        seroni.http.Refused { status, code, message, details, headers } => {
+        seroni.http.Refused { status, code, message, details, headers, cause } => {
             count(ask.method, "refused")
-            fail seroni.http.Refused { status, code, message, details, headers }
+            fail seroni.http.Refused { status, code, message, details, headers, cause }
         }
     }
     count(ask.method, outcome)

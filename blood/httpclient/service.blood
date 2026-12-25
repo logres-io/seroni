@@ -1,0 +1,223 @@
+/// The services that this one calls, and what is known about each (HTTP client contract, sections 2 to 5).
+namespace seroni.httpclient
+
+/// How often a request is sent again, and after how long. Times are in milliseconds.
+@derive(Eq, Show)
+pub struct Retry {
+    /// With the first one: 1 to 10, and 1 never sends again.
+    pub attempts: i64 = 3,
+    /// The longest first wait. It doubles, and each wait is a random part of it.
+    pub first_ms: i64 = 200,
+    pub longest_ms: i64 = 5000,
+    /// A service that asks for a longer wait than this gets no other attempt: its answer is given back.
+    pub longest_asked_ms: i64 = 30000,
+    pub on: Vec<i64> = [429, 502, 503, 504],
+}
+pub fn Retry.never() -> Retry { Retry { attempts: 1 } }
+
+/// How this service signs in at the other.
+pub enum Login {
+    Nobody,
+    Bearer(seroni.config.Secret),
+    Basic { user: str, password: seroni.config.Secret },
+    /// A key in a header of its own.
+    Key { header: str, value: seroni.config.Secret },
+    /// A token from an OAuth server, kept until shortly before it ends.
+    Credentials(Grant),
+}
+
+/// Client credentials (OAuth 2). The address must be `https`, or this machine.
+pub struct Grant {
+    pub token_url: str,
+    pub client_id: str,
+    pub secret: seroni.config.Secret,
+    pub scope: str = "",
+    pub audience: str = "",
+    /// Sends the credentials as `Authorization: Basic`, not in the form.
+    pub basic: bool = false,
+}
+
+/// One service. `at` is its address, and everything asked of it is below that path.
+pub struct Service {
+    /// A name of your own for it: `a-z`, digits and `-`. The metrics and the traces have it.
+    pub name: str,
+    pub at: str,
+    pub connect_ms: i64 = 5000,
+    /// How long one attempt may take, with its answer's body.
+    pub within_ms: i64 = 30000,
+    /// The largest body of an answer.
+    pub most_bytes: i64 = 10485760,
+    pub retry: Retry = Retry {},
+    pub login: Login = .Nobody,
+    /// Sent with every request.
+    pub headers: Vec<(str, str)> = [],
+}
+
+priv const MOST_MS: i64 = 3600000
+
+/// Everything that is wrong with it.
+pub fn Service.problems(s: Service) -> Vec<str> {
+    let all: Vec<str> = []
+    if s.name.len() > 100 || !is("[a-z][a-z0-9-]*", s.name) { all.push("the name of a service has a-z, digits and -, and begins with a letter") }
+    if !is_address(s.at) { all.push("${s.name}: its address must be http or https with a host, and without a user, a query or a fragment") }
+    for (what, value, low, high) in [
+        ("connect_ms", s.connect_ms, 1i64, MOST_MS), ("within_ms", s.within_ms, 1, MOST_MS), ("most_bytes", s.most_bytes, 1, 1073741824), ("retry.attempts", s.retry.attempts, 1, 10),
+        ("retry.first_ms", s.retry.first_ms, 0, MOST_MS), ("retry.longest_ms", s.retry.longest_ms, s.retry.first_ms, MOST_MS), ("retry.longest_asked_ms", s.retry.longest_asked_ms, 0, MOST_MS),
+    ] { if value < low || value > high { all.push("${s.name}: $what must be from $low to $high, not $value") } }
+    for (n, v) in s.headers { let why = header_problem(n, v); if !why.is_empty() { all.push("${s.name}: $why") } }
+    match s.login {
+        .Nobody => {}
+        .Bearer(t) => { if !header_problem("Authorization", t.reveal()).is_empty() || t.reveal().is_empty() { all.push("${s.name}: the token is empty or cannot be in a header") } }
+        .Basic { user, .. } => { if user.contains(":") { all.push("${s.name}: the user of a basic login has no colon") } }
+        .Key { header, value } => { let why = header_problem(header, value.reveal()); if !why.is_empty() { all.push("${s.name}: $why") } }
+        .Credentials(g) => {
+            if !is_address(g.token_url) || !(g.token_url.starts_with("https://") || is("http://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?:[:/].*)?", g.token_url)) { all.push("${s.name}: the token's address must be https, or http on this machine") }
+            if g.client_id.trim().is_empty() { all.push("${s.name}: the client id is empty") }
+        }
+    }
+    all
+}
+priv fn is_address(at: str) -> bool { is("https?://(?:[A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])(?::[0-9]{1,5})?(?:/[^?#\\s\\\\]*)?", at) }
+
+/// The settings of a service without its login, which stays with `Services`.
+@derive(Eq)
+pub struct Known { name: str, at: str, connect_ms: i64, within_ms: i64, most_bytes: i64, retry: Retry, headers: Vec<(str, str)>, renews: bool }
+
+/// The services by their names. `send` and `receive` ask it.
+pub shareable service Services {
+    fn known(name: str) -> Option<Known>
+    /// The header that signs in at the service, if it has one. `refused` is the one that it answered with `401`, or empty.
+    fn login(name: str, refused: str) -> Option<(str, str)> fails { NoLogin }
+    fn names() -> Vec<str>
+}
+/// It never repeats what a token endpoint said.
+@derive(Eq, Show)
+pub struct NoLogin { pub why: str }
+
+/// For tests of a service that calls nobody.
+pub layer Services.None: Services {
+    fn known(_name: str) -> Option<Known> { .None }
+    fn login(_name: str, _refused: str) -> Option<(str, str)> fails { NoLogin } { .None }
+    fn names() -> Vec<str> { [] }
+}
+
+/// All services with what is wrong with any of them, for `Services.Of`.
+pub fn checked(move all: Vec<Service>) -> Vec<Service> fails { seroni.Error } {
+    let wrong: Vec<str> = []
+    let names: Vec<str> = []
+    for s in all {
+        for p in s.problems() { wrong.push(p.clone()) }
+        if names.contains(s.name) { wrong.push("two services have the name ${s.name}") }
+        names.push(s.name.clone())
+    }
+    if !wrong.is_empty() { fail seroni.validation("HTTP_CLIENT", std.text.join(wrong, "; ")) }
+    all
+}
+
+/// The token of a service. Only one task at a time asks for a new one.
+priv struct Held { header: str = "", until: u64 = 0, asking_until: u64 = 0 }
+
+pub layer Services.Of(move all: Vec<Service>): Services needs { http.Client, std.sys.Clock } {
+    let held: std.sync.Shared<std.sync.Mutex<Map<str, Held>>> = std.sync.Shared.new_mutex<Map<str, Held>>(Map.new())
+
+    fn known(name: str) -> Option<Known> {
+        for s in all {
+            if s.name != name { continue }
+            return .Some(Known { name: s.name.clone(), at: s.at.clone(), connect_ms: s.connect_ms, within_ms: s.within_ms, most_bytes: s.most_bytes, retry: s.retry.clone(), headers: s.headers.clone(), renews: s.login is .Credentials(_) })
+        }
+        .None
+    }
+    fn login(name: str, refused: str) -> Option<(str, str)> fails { NoLogin } {
+        for s in all {
+            if s.name != name { continue }
+            return match s.login {
+                .Nobody => .None
+                .Bearer(t) => .Some(("Authorization", "Bearer ${t.reveal()}"))
+                .Basic { user, password } => .Some(("Authorization", "Basic ${std.enc.base64_str("$user:${password.reveal()}", .Standard)}"))
+                .Key { header, value } => .Some((header.clone(), value.reveal()))
+                .Credentials(g) => .Some(("Authorization", token(held, s, g, refused)?))
+            }
+        }
+        .None
+    }
+    fn names() -> Vec<str> { [s.name.clone() for s in all] }
+}
+
+priv enum Turn { Have(str), Ask, Wait }
+
+/// `Bearer ...`, kept or new. Others who need a new one wait for the task that asks.
+priv fn token(held: std.sync.Shared<std.sync.Mutex<Map<str, Held>>>, s: Service, g: Grant, refused: str) -> str needs { http.Client, std.sys.Clock } fails { NoLogin } {
+    let longest = (s.connect_ms + s.within_ms + 1000).to_u64() * 1000000
+    loop {
+        let now = std.sys.Clock.now()
+        let turn = std.sync.Shared.with_mutex(held, { mut all => {
+            let h = all.lookup(s.name) ?? Held {}
+            if !h.header.is_empty() && h.header != refused && now < h.until { return_have(h.header) }
+            // One that was stopped while it asked does not hold up the rest for ever.
+            else if now < h.asking_until { Turn.Wait }
+            else { all.insert(s.name.clone(), Held { asking_until: now + longest }); Turn.Ask }
+        } })
+        match turn {
+            .Have(header) => return header.clone()
+            .Wait => { if std.tasks.scope_cancelled() { fail NoLogin { why: "the work was stopped" } }; std.sys.Clock.sleep(std.time.millis(5)) }
+            .Ask => {
+                let answer = try new_token(s, g)
+                std.sync.Shared.with_mutex(held, { mut all => {
+                    all.insert(s.name.clone(), match answer { .Ok((header, ms)) => Held { header: header.clone(), until: now + ms.to_u64() * 1000000 }, .Err(_) => Held {} })
+                } })
+                return match move answer { .Ok((header, _)) => header, .Err(e) => fail e }
+            }
+        }
+    }
+}
+priv fn return_have(header: str) -> Turn { .Have(header.clone()) }
+
+/// The `Authorization` header with a new token, and for how many milliseconds it is good.
+priv fn new_token(s: Service, g: Grant) -> (str, i64) needs { http.Client } fails { NoLogin } {
+    let host = host_of(g.token_url)
+    let (body, header) = grant(g)
+    let request = try {
+        let r = http.ClientRequest.post(g.token_url).with_text_body(body).with_timeout(times(s.connect_ms, s.within_ms)).with_max_response_bytes(65536)
+            .with_header("Content-Type", "application/x-www-form-urlencoded")?.with_header("Accept", "application/json")?.with_header("User-Agent", USER_AGENT)?
+        if header.is_empty() { r } else { r.with_header("Authorization", header)? }
+    } catch { _ => fail NoLogin { why: "the token request to $host cannot be written" } }
+    let answer = http.Client.execute(request) catch { e => fail NoLogin { why: "the token request to $host: ${said(why_of(e))}" } }
+    if answer.status < 200 || answer.status > 299 { fail NoLogin { why: "the token endpoint $host answered ${answer.status}" } }
+    read_token(std.text.from_utf8_lossy(answer.body.view_of())) catch { e => fail NoLogin { why: "the token endpoint $host ${e.why}" } }
+}
+/// The form of a token request, and its `Authorization` when the credentials are not in the form.
+priv fn grant(g: Grant) -> (str, str) {
+    let form: Vec<(str, str)> = [("grant_type", "client_credentials")]
+    if !g.scope.is_empty() { form.push(("scope", g.scope.clone())) }
+    if !g.audience.is_empty() { form.push(("audience", g.audience.clone())) }
+    if g.basic { return (form_text(form), "Basic ${std.enc.base64_str(pair_of(g), .Standard)}") }
+    form.push(("client_id", g.client_id.clone()))
+    form.push(("client_secret", g.secret.reveal()))
+    (form_text(form), "")
+}
+/// Both parts are written as in a form before base64 (RFC 6749, 2.3.1).
+priv fn pair_of(g: Grant) -> str { "${coded(g.client_id, "-._*", true)}:${coded(g.secret.reveal(), "-._*", true)}" }
+
+/// What a token endpoint answered. The reason never has any of it.
+priv fn read_token(text: str) -> (str, i64) fails { Wrong } {
+    let c = std.json.Cursor.new(text)
+    let whole = c
+    whole.skip_value() catch { _ => fail Wrong { why: "sent an answer that is not JSON" } }
+    if !whole.at_end() { fail Wrong { why: "sent an answer that is not JSON" } }
+    let given = (c.opt_str("access_token") ?? .None) ?? ""
+    if given.trim().is_empty() { fail Wrong { why: "sent no access_token" } }
+    let has_kind = (c.opt_field("token_type") ?? .None) is .Some(_)
+    if has_kind && std.text.ascii_lower_str((c.opt_str("token_type") ?? .None) ?? "") != "bearer" { fail Wrong { why: "sent a token that is not a bearer token" } }
+    let seconds: i64 = 300
+    if (c.opt_field("expires_in") ?? .None) is .Some(f) {
+        let said = f.as_f64() ?? 0.0
+        if !(said >= 1.0) { fail Wrong { why: "sent an invalid expires_in" } }
+        seconds = std.num.min(said, 2147483647.0).to_i64()
+    }
+    if !header_problem("Authorization", given).is_empty() { fail Wrong { why: "sent an access_token that cannot be in a header" } }
+    ("Bearer $given", seconds * 1000 - std.num.min(seconds * 100, 30000))
+}
+priv fn host_of(url: str) -> str {
+    let rest = url[(url.find("://") ?? 0) + 3..].clone()
+    rest[..std.num.min(rest.find("/") ?? rest.len(), rest.len())].clone()
+}

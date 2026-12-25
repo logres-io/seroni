@@ -9,6 +9,8 @@ pub fn metrics() -> Vec<seroni.metrics.Family> {
         seroni.metrics.counter("fw_http_rate_limited_total", "Requests answered 429 by a rate limiter.", ["limiter"]),
         seroni.metrics.counter("fw_http_rate_limit_store_failures_total", "Requests a rate limiter could not decide because its store failed.", ["limiter"]),
         seroni.metrics.counter("fw_http_rate_limit_policy_failures_total", "Requests whose rate limit policy could not be resolved.", ["limiter"]),
+        seroni.metrics.counter("fw_http_client_requests_total", "Outgoing HTTP attempts by service, method and outcome (status, or failure kind).", ["service", "method", "outcome"]),
+        seroni.metrics.timer("fw_http_client_request_duration_seconds", "Outgoing HTTP attempt duration by service and method.", ["service", "method"]),
         seroni.metrics.gauge("fw_http_client_circuit_state", "The circuit breaker of a service: 0 closed, 1 open, 2 half-open.", ["service"]),
         seroni.metrics.counter("fw_http_client_circuit_opened_total", "How often the circuit breaker of a service opened.", ["service"]),
         seroni.metrics.counter("fw_http_client_circuit_rejected_total", "Calls that were not made, because the circuit breaker was open.", ["service"]),

@@ -149,9 +149,9 @@ priv fn first(call: Call, slot: KeySlot, token: str, hash: str) -> http.Response
             free_key(slot, token)
             fail seroni.Error { kind, code, message, details, cause }
         }
-        Refused { status, code, message, details, headers } => {
+        Refused { status, code, message, details, headers, cause } => {
             free_key(slot, token)
-            fail Refused { status, code, message, details, headers }
+            fail Refused { status, code, message, details, headers, cause }
         }
     }
     if r.status < 200 || r.status > 299 {

@@ -1,0 +1,44 @@
+/// Where a parcel is, asked of the courier's own service.
+namespace orders
+
+/// What the courier says of a parcel. It may say more.
+@derive(std.Json)
+priv struct AtCourier { place: str }
+@derive(std.Json, seroni.http.Described)
+priv struct ParcelView { place: str }
+
+priv fn courier_settings() -> Vec<seroni.config.Declared> {
+    [
+        seroni.config.Declared { module: "courier", setting: seroni.config.text("courier.base-url", "The address of the courier's service.").or(.Text("https://courier.example.com")) },
+        seroni.config.Declared { module: "courier", setting: seroni.config.secret("courier.client-secret", "The secret with which this service signs in there, as client `orders`.") },
+    ]
+}
+
+/// The services that this one calls.
+priv fn services(values: seroni.config.Values) -> Vec<seroni.httpclient.Service> fails { seroni.Error } {
+    let at = values.text("courier.base-url") catch { e => fail seroni.validation("CONFIG", "$e") }
+    let login: seroni.httpclient.Login = match (try values.secret("courier.client-secret")) {
+        .Ok(secret) => .Credentials(seroni.httpclient.Grant { token_url: "$at/token", client_id: "orders", secret })
+        .Err(_) => .Nobody
+    }
+    seroni.httpclient.checked([seroni.httpclient.Service { name: "courier", at, within_ms: 5000, login }])?
+}
+
+/// The connection to the database goes back before the courier is asked, which can take a while.
+priv fn track(call: seroni.http.Call, pool: sql.pg.Pool) -> http.Response needs {
+    seroni.httpclient.Services, seroni.http.Circuits, http.Client, seroni.metrics.Metrics, seroni.trace.Spans,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error, seroni.http.Refused } {
+    let cx = call.caller()?
+    let id = known_order(pool, call.param("id")?, cx)?
+    let parcel = seroni.httpclient.receive<AtCourier>(cx, "courier", seroni.httpclient.get("/parcels/{id}").param("id", id)) catch { e => {
+        if e.why is .Status { status: 404, .. } { fail seroni.not_found("PARCEL_UNKNOWN", "the courier does not have this parcel yet") }
+        fail e.refused()
+    } }
+    http.Response.json(200, ParcelView { place: parcel.place })
+}
+priv fn known_order(pool: sql.pg.Pool, id: str, cx: seroni.Context) -> str needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+    defer seroni.data.give(pool, move lease)
+    one(mut lease.conn, id, cx)?.id
+}

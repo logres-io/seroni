@@ -1,0 +1,234 @@
+/// Calls to named services: the shared cases, and what is sent again.
+namespace seroni.httpclient
+
+priv fn pairs(c: std.json.Cursor, name: str) -> Vec<(str, str)> fails { std.json.Bad } {
+    let out: Vec<(str, str)> = []
+    let .Some(all) = c.opt_field(name)? else { return out }
+    if all.kind()? == .Object { while all.next_field()? is .Some(f) { out.push((f.key_str()?, f.value.as_str()?)) }; return out }
+    while all.next_elem()? is .Some(p) { let one = p.decode<Vec<str>>()?; out.push((one[0].clone(), one[1].clone())) }
+    out
+}
+priv fn text_of(c: std.json.Cursor, name: str) -> str { (c.opt_str(name) ?? .None) ?? "" }
+
+test "conformance httpclient/requests.json" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("../conformance/httpclient/requests.json")?
+        let file = std.json.Cursor.new(text)
+        assert file.field("userAgent")?.as_str()? == USER_AGENT
+        let n: u64 = 0
+        let targets = file.field("targets")?
+        while targets.next_elem()? is .Some(c) {
+            let r = get(c.field("path")?.as_str()?)
+            for (k, v) in pairs(c, "params")? { r = r.param(k, v) }
+            for (k, v) in pairs(c, "query")? { r = r.query(k, v) }
+            assert url_of("https://x${text_of(c, "base")}", r)? == "https://x${c.field("target")?.as_str()?}"
+            n += 1
+        }
+        let refused = file.field("refusedPaths")?
+        while refused.next_elem()? is .Some(c) {
+            let r = get(c.field("path")?.as_str()?)
+            for (k, v) in pairs(c, "params")? { r = r.param(k, v) }
+            assert "${c.field("path")?.as_str()?} ${(try url_of("https://x", r)) is .Err(_)}" == "${c.field("path")?.as_str()?} true"
+            n += 1
+        }
+        let forms = file.field("forms")?
+        while forms.next_elem()? is .Some(c) { assert form_text(pairs(c, "pairs")?) == c.field("body")?.as_str()?; n += 1 }
+        let grants = file.field("grants")?
+        while grants.next_elem()? is .Some(c) {
+            let g = Grant { token_url: "https://x", client_id: text_of(c, "clientId"), secret: seroni.config.Secret.of(text_of(c, "clientSecret")), scope: text_of(c, "scope"), audience: text_of(c, "audience"), basic: text_of(c, "method") == "basic" }
+            let (body, header) = grant(g)
+            assert body == text_of(c, "body")
+            let pair = text_of(c, "authorizationPair")
+            assert header == if pair.is_empty() { "" } else { "Basic ${std.enc.base64_str(pair, .Standard)}" }
+            n += 1
+        }
+        let keys = file.field("idempotencyKeys")?
+        while keys.next_elem()? is .Some(c) { assert post("/x").idempotency_key(text_of(c, "key")).wrong.is_empty() == c.field("accepted")?.as_bool()?; n += 1 }
+        let waits = file.field("retryAfter")?
+        let now = std.time.parse_rfc3339(waits.field("now")?.as_str()?)?
+        let cases = waits.field("cases")?
+        while cases.next_elem()? is .Some(c) {
+            assert "${text_of(c, "value")}: ${asked_wait(text_of(c, "value"), now)}" == "${text_of(c, "value")}: ${c.opt_i64("ms")?}"
+            n += 1
+        }
+        assert n == 48
+    }
+}
+
+priv fn stub(status: u16, headers: [(str, str)], body: str) -> http.StubReply {
+    let all = http.ClientHeaders.new()
+    for (k, v) in headers { all.set(k, v) catch { _ => {} } }
+    let bytes: [u8] = body
+    .Ok { status, headers: all, body: bytes.to_vec() }
+}
+priv fn everywhere(move reply: http.StubReply) needs { http.ClientStubCtrl } { http.ClientStubCtrl.clear_routes(); http.ClientStubCtrl.clear_requests(); http.ClientStubCtrl.set_default_reply(.Some(move reply)) }
+priv fn cx() -> seroni.Context { seroni.Context { client: "acme", correlation: "c-1" } }
+
+/// The status or the failure, how often it was sent, and for how many milliseconds it waited.
+priv fn ask(service: str, move r: Request) -> str
+    needs { Services, http.Client, http.ClientStubCtrl, seroni.trace.Spans, seroni.http.Circuits, seroni.metrics.Metrics, std.sys.Clock, std.sys.Random } {
+    let (before, began) = (http.ClientStubCtrl.request_count(), std.sys.Clock.now())
+    let said = match (try send(cx(), service, r)) { .Ok(a) => "${a.status}", .Err(e) => "$e" }
+    let waited = (std.sys.Clock.now() - began) / 1000000
+    assert waited <= 30000
+    "$said x${http.ClientStubCtrl.request_count() - before}${if waited == 30000 { " after 30 s" } else { "" }}"
+}
+
+priv fn some_services() -> Vec<Service> fails { seroni.Error } {
+    let secret = seroni.config.Secret.of("s3cret")
+    checked([
+        Service { name: "billing", at: "https://billing.test/api/", headers: [("X-Own", "1"), ("Accept", "text/plain")] },
+        Service { name: "once", at: "https://once.test", retry: Retry.never() },
+        Service { name: "bearer", at: "https://b.test", login: .Bearer(secret.clone()) },
+        Service { name: "basic", at: "https://b.test", login: .Basic { user: "ann", password: secret.clone() } },
+        Service { name: "key", at: "https://b.test", login: .Key { header: "X-Api-Key", value: secret.clone() } },
+        Service { name: "partner", at: "https://partner.test", login: .Credentials(Grant { token_url: "https://login.test/token", client_id: "me", secret: secret.clone() }) },
+    ])?
+}
+
+test "a request is sent again only when that is safe and can help" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.Circuits.Off, seroni.metrics.Metrics.Memory(seroni.http.metrics(), 100) } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-12-25T10:00:00Z")?), http.Client.Stub(http.ClientStubConfig.empty()) } {
+        provide { Services.Of(some_services()?) } {
+            everywhere(stub(200, [], "{\"id\":\"42\",\"more\":[1]}"))
+            assert ask("billing", get("/orders/{id}").param("id", "a/b").query("q", "x y")) == "200 x1"
+            let sent = http.ClientStubCtrl.requests()
+            assert sent[0].url == "https://billing.test/api/orders/a%2Fb?q=x%20y"
+            for (name, want) in [("User-Agent", "flowcatalyst-framework-httpclient"), ("X-Correlation-Id", "c-1"), ("X-Own", "1"), ("Accept", "text/plain")] { assert sent[0].headers.get(name) == .Some(want.clone()) }
+            assert sent[0].timeout.connect_ms == 5000 && sent[0].timeout.total_ms == 30000 && sent[0].max_response_bytes == 10485760
+
+            everywhere(stub(503, [], ""))
+            assert ask("billing", get("/x")) == "503 x3" && ask("billing", put("/x")) == "503 x3" && ask("billing", delete("/x")) == "503 x3"
+            assert ask("billing", post("/x")) == "503 x1" && ask("billing", patch("/x")) == "503 x1" && ask("once", get("/x")) == "503 x1"
+            assert ask("billing", post("/x").idempotency_key("k")) == "503 x3" && ask("billing", post("/x").repeatable(true)) == "503 x3" && ask("billing", get("/x").repeatable(false)) == "503 x1"
+            // A plain failure of the service is not one that another try helps.
+            everywhere(stub(500, [], ""))
+            assert ask("billing", get("/x")) == "500 x1"
+
+            // The service says how long, by seconds or by a date.
+            everywhere(stub(429, [("Retry-After", "15")], ""))
+            assert ask("billing", get("/x")) == "429 x3 after 30 s"
+            everywhere(stub(429, [("Retry-After", "31")], ""))
+            assert ask("billing", get("/x")) == "429 x1"
+
+            everywhere(.Err { kind: .Connect { detail: "10.0.0.7 canary" } })
+            assert ask("billing", get("/x")) == "billing GET /x: no connection x3" && ask("billing", post("/x")) == "billing POST /x: no connection x1"
+            everywhere(.Err { kind: .Timeout { phase: .Total } })
+            assert ask("billing", get("/x/{id}").param("id", "canary")) == "billing GET /x/{id}: no answer in time x3"
+            everywhere(.Err { kind: .Cancelled })
+            assert ask("billing", get("/x")) == "billing GET /x: stopped x1"
+
+            // Nothing goes out when the request is wrong.
+            for bad in [get("/x/{id}"), get("/x").param("id", "1"), get("/x").header("Host", "evil.test"), get("/x").header("X-A", "a\r\nX-B: b"), get("/x").query("", "1"), get("/x").within(0), get("//evil.test/x"), get("/{id}").param("id", "1").param("id", "2")] {
+                assert ask("billing", bad.clone()).ends_with(" x0")
+            }
+            assert ask("nobody", get("/x")) == "nobody GET /x: no service has this name x0"
+            let shown = seroni.metrics.Metrics.text() ?? ""
+            for line in ["fw_http_client_requests_total{service=\"billing\",method=\"GET\",outcome=\"200\"} 1\n", "outcome=\"connect\"} 3\n", "outcome=\"timeout\"} 3\n", "outcome=\"canceled\"} 1\n", "fw_http_client_request_duration_seconds_count{service=\"once\",method=\"GET\"} 1\n"] { assert shown.contains(line) }
+        }
+    } }
+}
+
+@derive(std.Json, Show, Eq)
+priv struct Order { id: str }
+
+test "the answer as JSON, the login, and a breaker that opens meanwhile" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.RequestLog.Quiet, seroni.metrics.Metrics.None } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-12-25T10:00:00Z")?), http.Client.Stub(http.ClientStubConfig.empty()) } {
+        provide { Services.Of(some_services()?), seroni.http.Circuits.Memory(seroni.http.CircuitRules.default().with("billing", seroni.http.CircuitPolicy { least_calls: 2 })?) } {
+            everywhere(stub(200, [], "{\"id\":\"42\",\"more\":[1]}"))
+            assert receive<Order>(cx(), "once", get("/x"))? == Order { id: "42" }
+            assert ask("bearer", get("/x")) == "200 x1" && ask("basic", get("/x")) == "200 x1" && ask("key", get("/x")) == "200 x1"
+            let sent = http.ClientStubCtrl.requests()
+            assert sent[1].headers.get("Authorization") == .Some("Bearer s3cret") && sent[2].headers.get("Authorization") == .Some("Basic ${std.enc.base64_str("ann:s3cret", .Standard)}") && sent[3].headers.get("X-Api-Key") == .Some("s3cret")
+            assert receive<Order>(cx(), "once", post("/x").json(Order { id: "7" }))? == Order { id: "42" }
+            let said = http.ClientStubCtrl.requests()
+            assert said[4].headers.get("Content-Type") == .Some("application/json") && said[4].body == .Bytes { data: [123, 34, 105, 100, 34, 58, 34, 55, 34, 125] }
+
+            for (status, body, why) in [(200u16, "canary", "the answer is not the JSON that was asked for"), (404, "{\"error\":\"ORDER_NOT_FOUND\",\"message\":\"canary\"}", "answered 404 ORDER_NOT_FOUND"), (400, "{\"error\":\"canary <b>\"}", "answered 400")] {
+                everywhere(stub(status, [], body))
+                let .Err(e) = try receive<Order>(cx(), "once", get("/x")) else { assert false; return }
+                assert "$e" == "once GET /x: $why" && e.refused().status == 500 && e.refused().cause == "$e"
+            }
+
+            // Two failures open the breaker: the third attempt is not made, and the last answer is given.
+            everywhere(stub(503, [], ""))
+            assert ask("billing", get("/x")) == "503 x2" && ask("billing", get("/x")) == "billing GET /x: circuit open x0"
+            let .Err(e) = try send(cx(), "billing", get("/x")) else { assert false; return }
+            assert e.refused().status == 503 && [k.clone() for (k, _) in e.refused().headers] == ["Retry-After"]
+        }
+    } }
+}
+
+test "a token is kept, renewed in time, and asked for again when it is refused" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.Circuits.Off, seroni.metrics.Metrics.None } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-12-25T10:00:00Z")?), http.Client.Stub(http.ClientStubConfig.empty()) } {
+        provide { Services.Of(some_services()?) } {
+            http.ClientStubCtrl.on_post("/token", 200, "{\"access_token\":\"t1\",\"expires_in\":100,\"token_type\":\"bearer\"}")
+            http.ClientStubCtrl.on_get("/x", 200, "")
+            assert ask("partner", get("/x")) == "200 x2" && ask("partner", get("/x")) == "200 x1"
+            assert http.ClientStubCtrl.requests()[1].headers.get("Authorization") == .Some("Bearer t1")
+            // Good for 100 s, less a tenth.
+            seroni.http.Hands.turn(89000)
+            assert ask("partner", get("/x")) == "200 x1"
+            seroni.http.Hands.turn(1000)
+            assert ask("partner", get("/x")) == "200 x2"
+            // Refused: a new token and once more, for a POST as well, and then that is the answer.
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_post("/token", 200, "{\"access_token\":\"t2\"}")
+            http.ClientStubCtrl.on_post("/y", 401, "")
+            assert ask("partner", post("/y")) == "401 x3"
+            let sent = http.ClientStubCtrl.requests()
+            assert sent[sent.len() - 1].headers.get("Authorization") == .Some("Bearer t2")
+
+            seroni.http.Hands.turn(400000)
+            everywhere(.Err { kind: .Connect { detail: "canary" } })
+            assert ask("partner", get("/x")) == "partner GET /x: no login: the token request to login.test: no connection x1"
+            http.ClientStubCtrl.set_default_reply(.None)
+            for (status, body, why) in [
+                (500u16, "canary", "answered 500"), (200, "canary", "sent an answer that is not JSON"), (200, "{\"access_token\":\" \"}", "sent no access_token"), (200, "{\"access_token\":\"t\",\"token_type\":\"mac\"}", "sent a token that is not a bearer token"),
+                (200, "{\"access_token\":\"t\",\"expires_in\":0}", "sent an invalid expires_in"), (200, "{\"access_token\":\"t\",\"expires_in\":\"9\"}", "sent an invalid expires_in"), (200, "{\"access_token\":\"a\\nb\"}", "sent an access_token that cannot be in a header"),
+            ] {
+                seroni.http.Hands.turn(400000)
+                http.ClientStubCtrl.clear_routes()
+                http.ClientStubCtrl.on_post("/token", status, body)
+                assert ask("partner", get("/x")) == "partner GET /x: no login: the token endpoint login.test $why x1"
+            }
+        }
+    } }
+}
+
+test "one task asks for the token, and the others wait for it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.Circuits.Off, seroni.metrics.Metrics.None, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        provide { SlowToken } { provide { Services.Of(some_services()?) } {
+            http.ClientStubCtrl.on_post("/token", 200, "{\"access_token\":\"t1\"}")
+            http.ClientStubCtrl.on_get("/x", 200, "")
+            scope {
+                let (a, b, c) = (fork { let r = try send(cx(), "partner", get("/x")); r is .Ok(_) }, fork { let r = try send(cx(), "partner", get("/x")); r is .Ok(_) }, fork { let r = try send(cx(), "partner", get("/x")); r is .Ok(_) })
+                let (x, y, z) = (std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b), std.tasks.Task.join_ok(move c))
+                assert x && y && z
+            }
+            assert [r.url.clone() for r in http.ClientStubCtrl.requests() if r.url == "https://login.test/token"].len() == 1
+        } }
+    }
+}
+/// A token endpoint that takes its time.
+priv layer SlowToken: http.Client needs { http.Client, std.sys.Clock } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if req.url.ends_with("/token") { std.sys.Clock.sleep(std.time.millis(50)) }
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } { http.Client.read_body(mut handle, max_bytes)? }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> { http.Client.execute_all(reqs, max_in_flight) }
+}
+
+priv fn grant_at(at: str) -> Service { Service { name: "a", at: "https://a.test", login: .Credentials(Grant { token_url: at.clone(), client_id: "me", secret: seroni.config.Secret.of("s") }) } }
+
+test "what is wrong with a service shows at the start" {
+    let secret = seroni.config.Secret.of("s")
+    assert some_services()?.len() == 6
+    assert grant_at("https://x/t").problems() == [] && grant_at("http://localhost:8080/t").problems() == [] && grant_at("http://127.0.0.1/t").problems() == []
+    assert grant_at("http://x/t").problems().len() == 1 && grant_at("http://localhost.evil.test/t").problems().len() == 1
+    for at in ["", "billing.test", "ftp://x", "https://", "https://u:p@x", "https://x?a=1", "https://x/#a", "https://x/a b"] { assert Service { name: "a", at: at.clone() }.problems().len() == 1 }
+    for s in [Service { name: "Bad", at: "https://x" }, Service { name: "a", at: "https://x", retry: Retry { attempts: 0 } }, Service { name: "a", at: "https://x", retry: Retry { longest_ms: 100 } }, Service { name: "a", at: "https://x", within_ms: 0 },
+        Service { name: "a", at: "https://x", headers: [("Host", "y")] }, Service { name: "a", at: "https://x", login: .Basic { user: "a:b", password: secret.clone() } }, Service { name: "a", at: "https://x", login: .Bearer(seroni.config.Secret.of("a\nb")) }] { assert s.problems().len() == 1 }
+    assert (try checked([Service { name: "a", at: "https://x" }, Service { name: "a", at: "https://y" }])) is .Err(_)
+}

@@ -129,9 +129,36 @@ ones. Each new failure doubles the pause, up to 2 min. A failure is no answer, a
 let answer = seroni.http.send_out(cx, "billing", "/invoices/{id}", move request) catch { e => fail e.refused() }
 ```
 
-While the breaker is open the call fails with `CallError.CircuitOpen`, and `refused()` makes that a `503` with `Retry-After`. `send_out` never
-repeats a call. `CircuitsCheck(["billing"])` shows the breaker in `/health/ready` and never makes the service unready. The framework's own
+While the breaker is open the call fails with `CallError.CircuitOpen`, and `refused()` makes that a `503` with `Retry-After`. `send_out` sends
+once. `CircuitsCheck(["billing"])` shows the breaker in `/health/ready` and never makes the service unready. The framework's own
 calls do not go through a breaker, except the question about a quota.
+
+`seroni.httpclient` adds services with a name: an address, times, a login and more attempts. Say what they are at the start, and call them by name:
+
+```blood
+let called = seroni.httpclient.checked([seroni.httpclient.Service {
+    name: "billing", at: "https://billing.example.com/api", within_ms: 5000,
+    login: .Credentials(seroni.httpclient.Grant { token_url: "https://login.example.com/token", client_id: "orders", secret }),
+}])?
+// provide { seroni.httpclient.Services.Of(called) }, inside http.Client
+
+let invoice = seroni.httpclient.receive<Invoice>(cx, "billing", seroni.httpclient.get("/invoices/{id}").param("id", id)) catch { e => fail e.refused() }
+let answer = seroni.httpclient.send(cx, "billing", seroni.httpclient.post("/invoices").json(new).idempotency_key(key))?
+```
+
+- **Paths** are below the service's address and cannot leave it. A value of `param` is one segment, whatever is in it.
+- **More attempts**: `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE` are sent up to 3 times after no answer or a 429, 502, 503 or 504. A `POST` or `PATCH` only
+  with an `idempotency_key` or `repeatable(true)`. It waits a random time that grows to 5 s, or what `Retry-After` says; when that is over 30 s the
+  answer is given back at once. `Retry { .. }` changes this and `Retry.never()` ends it. The wait keeps the worker, so think of `within_ms` and `attempts` together.
+- **Logins**: `Bearer`, `Basic`, `Key` (a header) and `Credentials` (OAuth client credentials). A token is kept until shortly before it ends, one task asks for a
+  new one, and a `401` gets one more try with a new token.
+- **Answers**: `send` gives any status. `receive` gives the JSON of a 2xx, ignores what the type does not have, and fails with `Why.Status` for the rest.
+  A `Failure` never has a value, a header or the body, so it can be logged. `refused()` gives the caller a plain `500` and
+  puts the reason in the log (`Refused.because` does that for a refusal of your own). A redirect is an answer like any other and is not followed.
+- `Services.None` is for tests of a service that calls nobody. The example asks a courier where a parcel is: `examples/orders/courier.blood`.
+
+Each attempt, also one of `send_out`, is a span and is counted: `fw_http_client_requests_total` and `fw_http_client_request_duration_seconds`.
+`send_out` therefore needs `Metrics` and `std.sys.Clock`.
 
 ## Locks
 
@@ -1177,6 +1204,7 @@ A test provides `seroni.trace.Spans.None`.
 | `flags/evaluation.json` | every case | |
 | `settings/client-settings.json` | every script | the text `"12"` for a whole number is refused, as in Go; `find` cannot name another client |
 | `i18n/cases.json` | every case | |
+| `httpclient/requests.json` | every case | |
 | `ui-theme/theme-files.json`, `ui-theme/values.json`, `ui-theme/client-themes.json` | every case | |
 | `objectstore/keys.json` | every case | |
 | `secrets/env.json` | every case | |
@@ -1218,7 +1246,8 @@ A test provides `seroni.trace.Spans.None`.
 
 - **A request over a limit never waits** for its turn, as it may in the other languages: it would keep a worker busy. Requests above
   `http.workers` wait without an answer of ours.
-- **`send_out` has no retries, and there are no named clients** with settings of their own.
+- **Calls to named services** have no login with the platform's token of this service, no limit of connections for each host, and no answer that is read
+  bit by bit. Asking for a token has no span and no breaker.
 - **A panic ends the process.** An overflow, an index out of bounds or a failed `requires` is a trap, and nothing
   can catch it. The other languages answer `500` and go on. Run more than one instance.
 - **A malformed `%` escape in a path** is refused by Blood's own parser, with a plain `400` and no envelope. So is

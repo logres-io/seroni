@@ -1,0 +1,16 @@
+/// Calls to other services by their name: where each one is, how long to wait, when to try again and how to sign in there.
+Package {
+    name: "seroni.httpclient"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.config", caps: [.Env, .Fs] }
+        Dep { name: "seroni.metrics", caps: [] }
+        Dep { name: "seroni.trace", caps: [.Clock, .Random] }
+        Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "regex", source: .Blood, caps: [] }
+    ]
+}

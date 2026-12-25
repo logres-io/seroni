@@ -59,8 +59,10 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
   undone, call `seroni.logres.require_live_field(issuer, call)?`, which asks the platform whether the device still counts.
 
 - Slow work that a person starts (an export, a report) gets `WithAtOnce`, with `most` below `http.workers`, or it takes every worker.
-- Call another service with `send_out`, with a time-out, and provide `Circuits.Memory`. Handle its failure: `catch { e => fail e.refused() }` when the
-  request cannot do without it. Never call it while you hold a database connection.
+- Call another service by name with `seroni.httpclient.receive<T>(cx, "billing", get("/invoices/{id}").param("id", id))`, or `send` for the whole answer. List the
+  services with `checked([Service { .. }])?` at the start and provide `Services.Of(..)` and `Circuits.Memory`. Never put a value into the path yourself. Give a `POST` that may be
+  sent again an `idempotency_key`. Do not write your own retries, token requests or `Authorization`. Handle the failure: `catch { e => fail e.refused() }` when the
+  request cannot do without the service. Never call it while you hold a database connection.
 - "At most N at once, over all instances" is `seroni.locks.take_slot`, not a counter in a table.
 
 ## Events and jobs from the platform
@@ -305,7 +307,7 @@ branches, use a workflow.
 ## Traces
 
 - Pass the `cx` you were given to `run` and `send_mail`; one you build yourself has no trace, so its rows have none.
-- Read with `query_in(mut db, cx, ..)` in a handler or job, and call another service with `seroni.http.send_out(cx, "name", "/path/{id}", request)`.
+- Read with `query_in(mut db, cx, ..)` in a handler or job, and call another service with `seroni.httpclient.send` (or `seroni.http.send_out` for a request of your own that is sent once).
   `query`, `exec` and a bare `http.Client` make no span, are not measured and send no trace.
 - Take a connection with `seroni.data.take(pool)` and `defer seroni.data.give(pool, move lease)`, not from the pool itself.
 - For a step worth seeing: `let inner = seroni.trace.step(cx, "price order")`, `defer seroni.trace.end_step(inner)`, and

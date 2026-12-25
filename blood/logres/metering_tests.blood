@@ -6,7 +6,7 @@ priv fn ask() -> Result<seroni.metering.Reply, seroni.metering.Unasked> needs { 
 }
 
 test "the platform's answers to a check" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.logres.ServiceAccount.Fixed("svc"), seroni.trace.Spans.None, seroni.http.Circuits.Off } { provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { seroni.logres.Quotas("https://platform.test") } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.logres.ServiceAccount.Fixed("svc"), seroni.trace.Spans.None, seroni.metrics.Metrics.None, seroni.http.Circuits.Off } { provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { seroni.logres.Quotas("https://platform.test") } {
         let until = std.time.parse_rfc3339("2027-01-01T00:00:00Z")?
         let end = "\"window\":\"MONTH\",\"windowEndsAt\":\"2027-01-01T00:00:00Z\""
         http.ClientStubCtrl.on(http.Method.Post, .Exact { path: "/api/usage/check" }, 200, "{\"outcome\":\"ALLOWED\"}")

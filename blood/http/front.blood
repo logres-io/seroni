@@ -147,7 +147,10 @@ priv fn run(route: Route, call: Call) -> http.Response needs { Api, KeptAnswers,
             if e.kind == .Internal { RequestLog.line("error correlation=${call.correlation} route=${route.id} code=${e.code} cause=${e.cause}") }
             fail Refused.of(e)
         }
-        Refused { status, code, message, details, headers } => fail Refused { status, code, message, details, headers }
+        Refused { status, code, message, details, headers, cause } => {
+            if !cause.is_empty() { RequestLog.line("error correlation=${call.correlation} route=${route.id} code=$code cause=$cause") }
+            fail Refused { status, code, message, details, headers, cause }
+        }
     }
 }
 

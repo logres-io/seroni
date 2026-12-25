@@ -1,0 +1,160 @@
+/// What is asked of a service: a path below its address, never an address of its own (HTTP client contract, section 2).
+namespace seroni.httpclient
+
+/// Write it as `get("/orders/{id}").param("id", id)`. What is wrong with one shows when it is sent, as `Why.Invalid`.
+@derive(Eq)
+pub struct Request {
+    pub method: http.Method,
+    pub path: str,
+    priv params: Vec<(str, str)> = [],
+    priv queries: Vec<(str, str)> = [],
+    priv headers: Vec<(str, str)> = [],
+    priv content: Vec<u8> = [],
+    priv kind: str = "",
+    priv again: Option<bool> = .None,
+    priv wait_ms: Option<i64> = .None,
+    /// The first thing that is wrong with it.
+    priv wrong: str = "",
+}
+
+/// `path` has a placeholder for each value that comes from somewhere: `/orders/{id}`.
+pub fn request(method: http.Method, path: str) -> Request { Request { method, path: path.clone() } }
+pub fn get(path: str) -> Request { request(.Get, path) }
+pub fn post(path: str) -> Request { request(.Post, path) }
+pub fn put(path: str) -> Request { request(.Put, path) }
+pub fn patch(path: str) -> Request { request(.Patch, path) }
+pub fn delete(path: str) -> Request { request(.Delete, path) }
+
+/// Fills `{name}`. The value is one segment, whatever is in it.
+pub fn Request.param(move r: Request, name: str, value: str) -> Request {
+    if [n.clone() for (n, _) in r.params if n == name].len() > 0 { return r.broken("{$name} has two values") }
+    r.params.push((name.clone(), value.clone()))
+    r
+}
+/// A name may be there more than once.
+pub fn Request.query(move r: Request, name: str, value: str) -> Request {
+    if name.is_empty() { return r.broken("a query parameter needs a name") }
+    r.queries.push((name.clone(), value.clone()))
+    r
+}
+pub fn Request.header(move r: Request, name: str, value: str) -> Request {
+    let why = header_problem(name, value)
+    if !why.is_empty() { return r.broken(why) }
+    r.headers.push((name.clone(), value.clone()))
+    r
+}
+pub fn Request.json<T: std.Json>(move r: Request, value: T) -> Request { let text = std.json.encode(value); r.bytes(text, "application/json") }
+pub fn Request.form(move r: Request, pairs: [(str, str)]) -> Request { let text = form_text(pairs); r.bytes(text, "application/x-www-form-urlencoded") }
+pub fn Request.bytes(move r: Request, content: [u8], content_type: str) -> Request {
+    let why = header_problem("Content-Type", content_type)
+    if !why.is_empty() { return r.broken(why) }
+    r.content = content.to_vec()
+    r.kind = content_type.clone()
+    r
+}
+/// Sends `Idempotency-Key`, so the service does the work once and the request may be sent again.
+pub fn Request.idempotency_key(move r: Request, key: str) -> Request {
+    if key.trim().is_empty() || key.len() > 255 { return r.broken("an idempotency key has 1 to 255 characters") }
+    r.header("Idempotency-Key", key)
+}
+/// `true` for a `POST` or `PATCH` that does no harm when it is done twice; `false` to send anything once only.
+pub fn Request.repeatable(move r: Request, may: bool) -> Request { r.again = .Some(may); r }
+/// How long one attempt may take, instead of the service's own time.
+pub fn Request.within(move r: Request, ms: i64) -> Request {
+    if ms < 1 || ms > MOST_MS { return r.broken("an attempt may take 1 ms to an hour, not $ms ms") }
+    r.wait_ms = .Some(ms)
+    r
+}
+
+priv fn Request.broken(move r: Request, why: str) -> Request {
+    if r.wrong.is_empty() { r.wrong = why.clone() }
+    r
+}
+priv fn may_repeat(r: Request) -> bool {
+    if r.again is .Some(may) { return may }
+    match r.method {
+        .Get | .Head | .Options | .Put | .Delete => true
+        _ => [n.clone() for (n, _) in r.headers if n == "Idempotency-Key"].len() > 0
+    }
+}
+
+/// What a header may not be: empty when it is right.
+priv fn header_problem(name: str, value: str) -> str {
+    if !is("[!#$$%&'*+\\-.^_`|~0-9A-Za-z]+", name) { return "a header has a name that is none" }
+    if is("(?i:host|content-length|transfer-encoding|connection)", name) { return "the header $name is set by the client" }
+    for i in 0..value.len() { let c = value.byte(i); if c == 13 || c == 10 || c == 0 { return "the value of the header $name has a line break or a NUL" } }
+    ""
+}
+
+/// A request below the service's address.
+priv fn url_of(at: str, r: Request) -> str fails { Wrong } {
+    let out = "${if at.ends_with("/") { at[..at.len() - 1].clone() } else { at.clone() }}${filled(r.path, r.params)?}"
+    for i in 0..r.queries.len() {
+        let (name, value) = r.queries[i]
+        out.push("${if i == 0 { "?" } else { "&" }}${percent(name)}=${percent(value)}")
+    }
+    out
+}
+priv struct Wrong { why: str }
+
+priv const LITERAL: str = "(?:[A-Za-z0-9\\-._~!$$&'()*+,;=:@]|%[0-9A-Fa-f]{2})*"
+
+/// `path` with its values. It never leaves the service: no `//`, no `..`, and a value stays one segment.
+priv fn filled(path: str, params: [(str, str)]) -> str fails { Wrong } {
+    if !path.starts_with("/") { fail Wrong { why: "a path starts with /" } }
+    if path.contains("//") || path.contains("?") || path.contains("#") || path.contains("\\") { fail Wrong { why: "a path has no //, ?, # or \\" } }
+    let used: Vec<str> = []
+    let out = ""
+    let below = path[1..].clone()
+    for segment in below.split("/") {
+        if segment == "." || segment == ".." { fail Wrong { why: "a path has no segment . or .." } }
+        out.push("/")
+        let rest = segment.clone()
+        loop {
+            let open = rest.find("{") ?? rest.len()
+            let literal = rest[..open].clone()
+            if !is(LITERAL, literal) { fail Wrong { why: "a path has only letters, digits, -._~!$$&'()*+,;=:@ and %XX" } }
+            out.push(literal)
+            if open == rest.len() { break }
+            let close = rest.find("}") ?? 0
+            let name = if close > open { rest[open + 1..close].clone() } else { "" }
+            if !is("[A-Za-z][A-Za-z0-9]*", name) { fail Wrong { why: "a placeholder is a name in braces, as {id}" } }
+            if used.contains(name) { fail Wrong { why: "{$name} is in the path twice" } }
+            let values = [v.clone() for (n, v) in params if n == name]
+            if values.is_empty() { fail Wrong { why: "there is no value for {$name}" } }
+            if is("\\.{0,2}", values[0]) { fail Wrong { why: "the value of {$name} is empty, . or .." } }
+            out.push(percent(values[0]))
+            used.push(name)
+            rest = rest[close + 1..].clone()
+        }
+    }
+    for (n, _) in params { if !used.contains(n) { fail Wrong { why: "the path has no {$n}" } } }
+    out
+}
+
+/// Every byte but the unreserved ones as `%XX`.
+priv fn percent(text: str) -> str { coded(text, "-._~", false) }
+/// A body as a form writes it.
+priv fn form_text(pairs: [(str, str)]) -> str {
+    let out = ""
+    for (n, v) in pairs { out.push("${if out.is_empty() { "" } else { "&" }}${coded(n, "-._*", true)}=${coded(v, "-._*", true)}") }
+    out
+}
+priv fn coded(text: str, marks: str, plus: bool) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < 128 && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || marks.contains(text[i..i + 1])) { out.push(text[i..i + 1]); continue }
+        if plus && c == ' ' { out.push("+"); continue }
+        let (hi, lo) = ((c >> 4).to_u64(), (c & 15).to_u64())
+        out.push("%${digits[hi..hi + 1]}${digits[lo..lo + 1]}")
+    }
+    out
+}
+
+/// Whether the whole of `text` matches.
+priv fn is(pattern: str, text: str) -> bool {
+    let m = regex.Matcher.compile("^(?:$pattern)$$", budget: .Runtime) catch { _ => return false }
+    regex.is_match(m, text)
+}

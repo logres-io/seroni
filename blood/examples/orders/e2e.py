@@ -53,6 +53,7 @@ batches = []
 vault = {}  # What the platform keeps for the clients: their keys.
 def served(code, id): return {"clientId": id, "identifier": code, "status": "ACTIVE", "enabled": True, "entitledAt": "2026-01-01T00:00:00Z", "revision": 1}
 leaving = []
+asked_courier, courier_says, courier_tokens = [], [], []  # What the courier was asked, and the statuses it answers first.
 clients = {code: served(code, "clt_" + code[:8]) for code in ("acme", "spent", "watched", "agents", "archive", "quiet", "busy")}
 twist = {"claims": {}, "break": False, "status": 200}
 
@@ -76,6 +77,13 @@ class Platform(http.server.BaseHTTPRequestHandler):
             client = self.path.split("=")[1]
             if twist.get("vault") == "down": return self.answer(500, {})
             return self.answer(200, {"value": vault[client], "clientId": client}) if client in vault else self.answer(404, {"error": "Config_NOT_FOUND"})
+        if self.path.startswith("/courier/parcels/"):
+            asked_courier.append((self.path.removeprefix("/courier/parcels/"), self.headers))
+            status = courier_says.pop(0) if courier_says else 200
+            if status == 302:
+                self.send_response(302); self.send_header("Location", ISSUER + "/courier/parcels/elsewhere"); self.send_header("Content-Length", "0"); self.end_headers()
+                return
+            return self.answer(status, {"place": "Durban", "more": 1} if status == 200 else {"error": "canary"})
         if self.path == "/keys":
             return self.answer(200, {"keys": [{"kty": "RSA", "kid": "k1", "use": "sig", "alg": "RS256", "n": b64(bytes.fromhex(modulus)), "e": "AQAB"}]})
         if self.path.startswith("/api/applications/orders/client-states"):
@@ -117,6 +125,9 @@ class Platform(http.server.BaseHTTPRequestHandler):
             synced.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.headers["Authorization"][:10]))
             return self.answer(403 if "/docs/" in self.path or twist.get("deny") in self.path.split("/") else 200, {"rules": {"created": 7}} if "/push/" in self.path else {"created": 1, "error": "FORBIDDEN", "message": "no"})
         form = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
+        if self.path == "/courier/token":
+            courier_tokens.append(form)
+            return self.answer(200, {"access_token": "eyJ-courier", "expires_in": 600})
         seen.append((form, self.headers.get("Authorization")))
         asked = codes.pop(form.get("code"), None)
         good = asked and b64(hashlib.sha256(form["code_verifier"].encode()).digest()) == asked["code_challenge"] and form["redirect_uri"] == asked["redirect_uri"]
@@ -191,6 +202,7 @@ def check(what, got, want):
 
 
 env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
+       "COURIER_BASE_URL": ISSUER + "/courier", "COURIER_CLIENT_SECRET": "s3cret-courier",
        "METERING_CHECK_CACHE_TTL": "5m", "METERING_REFUSALS_INTERVAL": "10s",
        "MCP_ENABLED": "true", "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "FLOWCATALYST_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP,
        "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "FILE_SIGNING_KID": "files-1", "FILE_SIGNING_KEY": open(FILES).read(), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics",
@@ -692,6 +704,21 @@ try:
     rows(f"UPDATE fw_workflow_runs SET wake_at = now() - interval '1 second' WHERE id = '{runs(unsent, 'r.id')}'")
     check("an order that waits too long is reported", (wake(unsent)[0], runs(unsent, "state || ' ' || output"), rows(f"SELECT count(*) FROM outbox_messages WHERE type = 'EVENT' AND payload LIKE '%order:late%{unsent}%'")), (200, 'COMPLETED {"status": "LATE"}', "1"))
     check("the log says how a run ended, and nothing of its data", (f"{runs(unsent, 'r.id')} chase-parcel ended: COMPLETED" in open(log.name).read(), unsent in open(log.name).read()), (True, False))
+    # The courier's own service is asked where a parcel is: signed in, and again when it could not answer.
+    def track(order, *says):
+        courier_says[:], asked_courier[:] = says, []
+        r = raw("GET", f"/orders/{order}/parcel", Authorization=other, X_Correlation_Id="corr-parcel")
+        return r.status, json.loads(r.text).get("place") or json.loads(r.text)["error"], len(asked_courier)
+    parcel = json.loads(place("parcel-1").text)["id"]
+    check("the courier says where a parcel is", track(parcel), (200, "Durban", 1))
+    sent = asked_courier[0][1]
+    check("who asks, and for what", (asked_courier[0][0], sent["Authorization"], sent["User-Agent"], sent["X-Correlation-Id"], sent["traceparent"] is not None), (parcel, "Bearer eyJ-courier", "flowcatalyst-framework-httpclient", "corr-parcel", True))
+    check("the token is asked for once, and once more when it is refused", (track(parcel, 401), courier_tokens), ((200, "Durban", 2), [{"grant_type": "client_credentials", "client_id": "orders", "client_secret": "s3cret-courier"}] * 2))
+    check("a courier that is busy is asked again, and not for ever", (track(parcel, 503, 503), track(parcel, 503, 503, 503)), ((200, "Durban", 3), (500, "INTERNAL", 3)))
+    check("what it does not know, and an order that is not there", (track(parcel, 404), track("ord_none")), ((404, "PARCEL_UNKNOWN", 1), (404, "ORDER_NOT_FOUND", 0)))
+    check("a redirect is not followed", track(parcel, 302), (500, "INTERNAL", 1))
+    log.seek(0)
+    check("the log says why the courier gave no answer, and nothing of what it sent", (log.read().count("route=trackParcel code=INTERNAL cause=courier GET /parcels/{id}: answered "), "canary" in raw("GET", f"/orders/{parcel}/parcel", Authorization=other).text), (2, False))
     # A courier without an account reports the parcel by a signed address.
     by_courier = json.loads(place("courier-1").text)["id"]
     wake(by_courier)

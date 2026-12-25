@@ -12,7 +12,7 @@ priv fn state(code: str, status: str, revision: i64) -> str {
 priv fn told(path: str, status: u16, body: str) needs { http.ClientStubCtrl } { http.ClientStubCtrl.on(http.Method.Get, .Exact { path: path.clone() }, status, body) }
 
 test "the platform's answers are read exactly, or not at all" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.logres.ServiceAccount.Fixed("svc"), seroni.trace.Spans.None, seroni.http.Circuits.Off } { provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { Clients(AT, "orders") } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.logres.ServiceAccount.Fixed("svc"), seroni.trace.Spans.None, seroni.metrics.Metrics.None, seroni.http.Circuits.Off } { provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { Clients(AT, "orders") } {
         let cx = seroni.Context { client: "_platform", correlation: "c" }
         told(PATH, 200, "{\"items\":[${state("acme", "ACTIVE", 3)}],\"later\":1}")
         let all = seroni.clients.Source.list(cx, 1000)?
@@ -47,7 +47,7 @@ test "the platform's answers are read exactly, or not at all" {
 }
 
 test "a purge begins only at the platform's clear word, and its report has only moments" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.logres.ServiceAccount.Fixed("svc"), seroni.trace.Spans.None, seroni.http.Circuits.Off } { provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { Clients(AT, "orders") } {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.logres.ServiceAccount.Fixed("svc"), seroni.trace.Spans.None, seroni.metrics.Metrics.None, seroni.http.Circuits.Off } { provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { Clients(AT, "orders") } {
         let cx = seroni.Context { client: "acme", correlation: "c" }
         let (claim, report) = ("/api/applications/orders/client-offboardings/cof_1/claim", "/api/applications/orders/client-offboardings/cof_1/report")
         for (status, body, want) in [(200u16, "{\"result\":\"ACCEPTED\",\"claimedAt\":\"2027-01-01T00:00:00Z\"}", "Claim.Accepted"), (200, "{\"result\":\"CANCELLED\"}", "Claim.Cancelled"), (200, "{\"result\":\"UNKNOWN\"}", "Claim.Unknown"),

@@ -2,7 +2,7 @@
 namespace seroni.logres
 
 /// `platform` is its address. It asks as the service account.
-pub layer Quotas(platform: str): seroni.metering.Quotas needs { ServiceAccount, http.Client, seroni.trace.Spans, seroni.http.Circuits } {
+pub layer Quotas(platform: str): seroni.metering.Quotas needs { ServiceAccount, http.Client, seroni.trace.Spans, seroni.http.Circuits, seroni.metrics.Metrics, std.sys.Clock } {
     fn ask(cx: seroni.Context, q: seroni.metering.Question, wait_ms: i64) -> seroni.metering.Reply fails { seroni.metering.Unasked } {
         let token = ServiceAccount.token() catch { e => fail unasked(e.why) }
         let body = "{\"meter\":${std.json.encode(q.meter)},\"quantity\":${q.quantity},\"clientCode\":${std.json.encode(q.client)}}"
