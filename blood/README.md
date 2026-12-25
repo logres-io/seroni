@@ -1196,8 +1196,6 @@ A test provides `seroni.trace.Spans.None`.
   `std.tasks.scope_cancelled()`.
 - **Signed questions for process managers need Logres 0.57.3 or later.** Earlier versions sign them unlike their other deliveries,
   and every service refuses them with a 401.
-- **Operators have no page or API for clients.** `restart`, `confirm_purge_date`, `purge_without_export` and `proofs` of `seroni.clients` are for a
-  route or a command of your own.
 - **`fw_usage_recorded_total` counts a joined use case when it ends**, though its caller may still roll back. The rows are right.
 - **A step of a long run must not trap, and must stop by itself**, for the same reasons.
 - **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no
