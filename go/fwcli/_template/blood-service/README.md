@@ -25,6 +25,7 @@ logres start                       # the platform on :8080, its PostgreSQL on :1
 logres init --framework --code sample-app --name "Sample Title" --app-url http://localhost:18091
 make run                           # http://localhost:18091
 make sync                          # once: the event types, the roles and the connection
+make relay                         # in another terminal: takes events and reviews from the outbox to the platform
 ```
 
 `logres init --framework` makes the application, its service account, its login client and the database `sample_app`, and writes their settings

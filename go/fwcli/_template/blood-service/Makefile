@@ -6,12 +6,13 @@
 #   make build     builds bin/sample-app
 #   make run       starts the service with APP_ENV=local, after `logres start` and `logres init --framework`
 #   make sync      sends the event types, the roles and the connection to the platform
+#   make relay     sends what the service wrote to its outbox to the platform on this machine, until it is stopped
 #   make lock      writes package.lock again, after a change of package.blood
 
 DATABASE = sample-app-test-database
 PORT = 55432
 
-.PHONY: check fetch compile test openapi build run sync lock rules-check
+.PHONY: check fetch compile test openapi build run sync relay lock rules-check
 
 check: rules-check compile test
 
@@ -44,6 +45,12 @@ run: build
 
 sync: build
 	APP_ENV=local ./bin/sample-app sync
+
+# On an environment the platform's operator runs it. Here it takes its settings from .env.local.
+relay:
+	@set -a; . ./.env.local; set +a; \
+	exec logres outbox --init-schema=false --target-url "$$LOGRES_BASE_URL" --client-id "$$LOGRES_CLIENT_ID" \
+		--source-db-url "postgresql://$$DATABASE_INSTANCES_MAIN_USERNAME:$$DATABASE_INSTANCES_MAIN_PASSWORD@$${DATABASE_INSTANCES_MAIN_URL#jdbc:postgresql://}?sslmode=disable"
 
 lock:
 	blood pkg lock

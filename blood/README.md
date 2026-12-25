@@ -1313,8 +1313,8 @@ A test provides `seroni.trace.Spans.None`.
 
 - **A request over a limit never waits** for its turn, as it may in the other languages: it would keep a worker busy. Requests above
   `http.workers` wait without an answer of ours.
-- **Calls to named services** have no limit of connections for each host and no answer that is read
-  bit by bit. Asking for a token has no span and no breaker.
+- **Calls to named services** have no setting for the connections to each host: a worker makes one call at a time, so there are never
+  more than `http.workers` and the background work make.
 - **A panic ends the process.** An overflow, an index out of bounds or a failed `requires` is a trap, and nothing
   can catch it. The other languages answer `500` and go on. Run more than one instance.
 - **A malformed `%` escape in a path** is refused by Blood's own parser, with a plain `400` and no envelope. So is
