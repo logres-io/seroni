@@ -32,6 +32,8 @@ pub shareable service Spans default Spans.None {
     fn end(span: Option<seroni.Trace>)
     /// Whether statements are to be recorded as well.
     fn statements() -> bool
+    /// What each statement's span says about the database.
+    fn database() -> Vec<Attr> { [] }
     /// The permission that lets a caller have its request kept, with `X-Trace-Keep: 1`.
     fn may_ask() -> Option<str>
     /// Whether somebody wants to see everything that is done for this client (`Capture`).
@@ -111,6 +113,8 @@ pub struct Rules {
     /// The spans of longer work are decided in groups, each this long.
     pub max_age_ms: i64 = 600000,
     pub statements: bool = true,
+    /// What each statement's span says about the database: `seroni.data.about(config.pg)`.
+    pub database: Vec<Attr> = [],
     /// Without it nothing is recorded: requests have their ids, and the share is still marked for the services after.
     pub record: bool = true,
 }
@@ -295,6 +299,7 @@ pub layer Spans.Recorded(rules: Rules): Spans needs { Outbound, Capture, seroni.
         if d.why == .No { seroni.metrics.Metrics.count("fw_tracing_spans_total", ["not_kept"], d.spans.len()) } else { Outbound.offer(d.spans.clone()) }
     }
     fn statements() -> bool { rules.record && rules.statements }
+    fn database() -> Vec<Attr> { rules.database.clone() }
     fn may_ask() -> Option<str> { .Some("${rules.application}:admin:tracing:capture") }
     fn watched(cx: seroni.Context) -> bool { rules.record && Capture.on(cx) }
 }

@@ -4,7 +4,7 @@ namespace seroni.trace.export
 pub fn settings() -> Vec<seroni.config.Declared> {
     [
         of(seroni.config.choice("tracing.exporter", "Where the spans that are kept go: none (nothing is recorded), otlp, or log (only when APP_ENV is local or test).", ["none", "otlp", "log"]).or(.Text("none"))),
-        of(seroni.config.text("tracing.otlp.endpoint", "The collector's http or https URL; /v1/traces is used when it has no path. The exporter otlp needs it.")),
+        of(seroni.config.text("tracing.otlp.endpoint", "The collector's http or https URL; /v1/traces is used when it has no path. The exporter otlp needs it, or OTEL_EXPORTER_OTLP_TRACES_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT.")),
         of(seroni.config.secret("tracing.otlp.headers", "Headers sent with every export: Name=value pairs, separated by commas.")),
         of(seroni.config.text("tracing.sample-ratio", "The share of traces kept whatever happens in them, a number from 0 to 1.").or(.Text("0.1"))),
         of(seroni.config.duration("tracing.slow-threshold", "A request, delivery or run that took at least this long is kept; 0 turns that off.").or(.Duration(2000000000))),
@@ -32,7 +32,7 @@ pub struct Tracing {
 pub struct BadTracing { pub problems: Vec<str> }
 
 /// Reads those settings. `version` is the service's own, or an empty text.
-pub fn configured(values: seroni.config.Values, application: str, version: str) -> Tracing needs { seroni.Ids } fails { BadTracing } {
+pub fn configured(values: seroni.config.Values, application: str, version: str) -> Tracing needs { seroni.Ids, std.sys.Env } fails { BadTracing } {
     let problems: Vec<str> = []
     let share = std.num.parse_f64((values.text("tracing.sample-ratio") ?? "0.1").trim()) catch { _ => -1.0 }
     let rules = seroni.trace.Rules {
@@ -52,6 +52,9 @@ pub fn configured(values: seroni.config.Values, application: str, version: str) 
         }
         "otlp" => {
             let given = values.text("tracing.otlp.endpoint") ?? ""
+            for name in ["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"] {
+                if given.trim().is_empty() { given = (std.sys.Env.var(name) ?? "").trim().clone() }
+            }
             if given.is_empty() { problems.push("tracing.otlp.endpoint is required by tracing.exporter otlp") }
             else if endpoint_of(given) is .Some(url) {
                 let resource: Vec<seroni.trace.Attr> = [

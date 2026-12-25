@@ -67,12 +67,43 @@ test "batches of 512, two repeats, and what cannot be sent is counted" {
     } }
 }
 
-fn given(env: str, pairs: Vec<(str, str)>) -> Tracing needs { seroni.Ids } fails { BadTracing } {
+fn given(env: str, pairs: Vec<(str, str)>) -> Tracing needs { seroni.Ids, std.sys.Env } fails { BadTracing } {
     let own: Map<str, str> = Map.new()
     own.insert("APP_ENV", env.clone())
     for (k, v) in pairs { own.insert(k.clone(), v.clone()) }
     let values = seroni.config.load(seroni.config.Sources { env: own }, settings(), seroni.config.Rules {}) catch { p => fail BadTracing { problems: [x.text() for x in p.list] } }
     configured(values, "orders", "1.2")?
+}
+
+/// An environment with these variables and nothing else.
+layer Only(all: Vec<(str, str)>): std.sys.Env {
+    fn var(name: str) -> Option<str> { for (k, v) in all { if k == name { return .Some(v.clone()) } }; .None }
+    fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "test" }
+}
+
+test "the collector's address from the variables of OpenTelemetry" {
+    provide { std.sys.Host, seroni.Ids.Sequence } {
+        let (one, two) = (("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://one:4318/custom"), ("OTEL_EXPORTER_OTLP_ENDPOINT", " http://two:4318 "))
+        let cases: Vec<(Vec<(str, str)>, str, str)> = [([one.clone(), two.clone()], "http://own:4318", "http://own:4318/v1/traces"), ([one, two.clone()], "", "http://one:4318/custom"), ([two], "", "http://two:4318/v1/traces")]
+        for (env, own, want) in cases {
+            provide { Only(env.clone()) } {
+                let set: Vec<(str, str)> = [("TRACING_EXPORTER", "otlp")]
+                if !own.is_empty() { set.push(("TRACING_OTLP_ENDPOINT", own.clone())) }
+                let .Collector { url, .. } = given("production", set)?.target else { assert false; return }
+                assert url == want
+            }
+        }
+        provide { Only([("OTEL_EXPORTER_OTLP_ENDPOINT", "canary")]) } {
+            let .Err(e) = try given("production", [("TRACING_EXPORTER", "otlp")]) else { assert false; return }
+            assert e.problems.len() == 1 && !e.problems[0].contains("canary")
+            // It turns nothing on by itself.
+            assert given("production", [])?.target is .Nowhere
+        }
+    }
 }
 
 test "the settings" {

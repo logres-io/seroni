@@ -1223,7 +1223,7 @@ begins one. `trace=` on the line of a request in the log is its id. The context 
 pass a row's trace on yet, so a delivery begins a new one until it does; until then the correlation id joins the two.
 
 **Spans.** With `tracing.exporter=otlp` and `tracing.otlp.endpoint` the service sends spans to an OpenTelemetry collector,
-as JSON. `log` prints them instead, for `local` and `test`. These are spans already: a request, a delivery, a firing, a
+as JSON. Without that address it takes the one of `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else `OTEL_EXPORTER_OTLP_ENDPOINT`. `log` prints them instead, for `local` and `test`. These are spans already: a request, a delivery, a firing, a
 use case and its repeats, a state of a workflow, a pass of a repair, and each statement of a use case. Yours
 are one line each, and a step's `cx` goes to what happens in it:
 
@@ -1246,7 +1246,8 @@ No value goes into a span: a statement's text has `?` for each one, an error is 
 message. Keep it so with `seroni.trace.Spans.set`: ids are fine, names, addresses and amounts are not.
 
 `main` provides `Outbound.Memory(tracing.room)` and `Spans.Recorded(tracing.rules)` from `seroni.trace.export.configured`,
-and forks `keep_sending(tracing.target, stop)` beside the server. It opens a `std.sys.Signals` watcher for `.Term` and `.Int`
+and forks `keep_sending(tracing.target, stop)` beside the server. `tracing.rules.database = seroni.data.about(config.pg)` before that puts the
+database's name and host on the spans of statements. It opens a `std.sys.Signals` watcher for `.Term` and `.Int`
 before that, as you must before any `fork` of your own: otherwise SIGTERM ends the process at once on Linux. See [`examples/orders/main.blood`](examples/orders/main.blood).
 Sending never holds a request up. A batch gets three tries; what is lost is counted in `fw_tracing_spans_total`.
 A test provides `seroni.trace.Spans.None`.
@@ -1358,8 +1359,7 @@ A test provides `seroni.trace.Spans.None`.
 - **A use case that joins a transaction cannot send mail directly.** With `smtp` or `custom` it is refused with
   `MAIL_IN_JOINED_RUN`, and `send_mail` in a transaction with `MAIL_IN_TRANSACTION`: the runner cannot see that commit. The
   other languages wait for it. With `platform` both work.
-- **Of tracing, these are not built:** the `OTEL_*` variables as a second source of settings, and the server's address and name on a statement's span. The
-  collector must speak plain HTTP or TLS 1.3.
+- **A collector of spans** must speak plain HTTP or TLS 1.3.
 - **Flags that the platform keeps** are changed in its console only, and a change holds at the next reading.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.

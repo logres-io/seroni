@@ -28,10 +28,16 @@ pub fn command_in(mut db: pg.Conn, cx: seroni.Context, sql: str) -> str needs { 
     }
 }
 
+/// What the spans of statements say about their database, for `Rules.database`: its name and its host, and nothing else of the settings.
+pub fn about(c: pg.Config) -> Vec<seroni.trace.Attr> {
+    [seroni.trace.text("fw.db.instance", "main"), seroni.trace.text("db.namespace", c.database), seroni.trace.text("server.address", c.host)]
+}
+
 priv fn begins(parent: Option<seroni.Trace>, sql: str) -> Option<seroni.Trace> needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Clock } {
     if parent is .None || !seroni.trace.Spans.statements() { return .None }
     let span = seroni.trace.Spans.start(parent, .Client, "db ${statement_name(sql)}")
     seroni.trace.Spans.set(span, [seroni.trace.text("db.system.name", "postgresql"), seroni.trace.text(seroni.trace.QUERY_TEXT, scrubbed(sql))])
+    seroni.trace.Spans.set(span, seroni.trace.Spans.database())
     span
 }
 

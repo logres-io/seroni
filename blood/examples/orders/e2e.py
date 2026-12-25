@@ -211,7 +211,7 @@ env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT),
        "METERING_CHECK_CACHE_TTL": "5m", "METERING_REFUSALS_INTERVAL": "10s",
        "MCP_ENABLED": "true", "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "FLOWCATALYST_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP,
        "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "FILE_SIGNING_KID": "files-1", "FILE_SIGNING_KEY": open(FILES).read(), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics",
-       "TRACING_EXPORTER": "otlp", "TRACING_OTLP_ENDPOINT": ISSUER, "TRACING_OTLP_HEADERS": "X-Collector-Key=never-kept-key", "TRACING_SAMPLE_RATIO": "0"}
+       "TRACING_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_ENDPOINT": ISSUER, "TRACING_OTLP_HEADERS": "X-Collector-Key=never-kept-key", "TRACING_SAMPLE_RATIO": "0"}
 log = open(os.path.join(work.name, "log"), "w+")
 def ready():
     end = time.monotonic() + 30
@@ -1087,6 +1087,7 @@ check("the trace of a client that is watched", "usecase place-order < POST /orde
 check("the trace of a delivery", [x for x in spans_of("a" * 32) if not x.startswith("db ")], ["usecase ship-order < dispatch warehouse:shipping:parcel:sent", "dispatch warehouse:shipping:parcel:sent < POST /fc/dispatch", "POST /fc/dispatch"])
 check("a job is a trace of its own, linked to the firing that is kept", [([x["traceId"] for x in s.get("links", [])], s["traceId"] != "b" * 32, spans_of(s["traceId"])) for s in told if s["name"] == "job orders-summary"],
       [(["b" * 32], True, ["db SELECT < job orders-summary", "job orders-summary"])])
+check("a statement says which database it asked", {tuple(sorted(a["key"] for a in s["attributes"] if a["key"] in ("fw.db.instance", "db.namespace", "server.address"))) for s in told if s["name"].startswith("db ")}, {("db.namespace", "fw.db.instance", "server.address")})
 check("the others are not sent, unless they failed", [s["name"] for s in told if s["traceId"] == trace], [])
 check("nothing of an order, a mail or a person is in a span", [w for w in ("Asked", "Seen", "Once", "Traced", "Ada", "@", "eyJ", "s3cret", "never-kept", traced) if w in json.dumps(told)], [])
 log.seek(0)

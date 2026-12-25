@@ -173,6 +173,7 @@ priv fn start(args: [str]) -> u8 needs {
     let config = seroni.data.settings.pool_of(values, workers + 2 * times.workers + 9) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
     // The changes of flags are listened for on a connection beside the pool.
     let listener = config.pg.clone()
+    tracing.rules.database = seroni.data.about(config.pg)
     let pool = sql.pg.Pool.open(config) catch { e => fail not_started("$e") }
     defer sql.pg.Pool.close(move pool)
     // No table of this service is archived, so its stores are not needed yet.

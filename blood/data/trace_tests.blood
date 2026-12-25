@@ -100,6 +100,16 @@ test "a use case is a step, and its statements are steps in it" {
             seroni.trace.Spans.end(cx.trace)
             assert tree() == ["test"]
         } }
+        // Which database it was: its name and host, and never who signs in there.
+        let at = seroni.data.about(pg.Config { host: "db.test", user: "canary", password: "canary", database: "shop" })
+        provide { seroni.trace.Outbound.Memory(100), seroni.trace.Capture.Off } { provide { seroni.trace.Spans.Recorded(seroni.trace.Rules { application: "orders", share: 1.0, database: at }) } {
+            let cx = seroni.Context { client: "acme", correlation: "c", trace: .Some(seroni.trace.Spans.root(.Internal, "test", .New)) }
+            let _ = seroni.data.query_in(mut db, cx, seroni.data.Statement.new("SELECT 1"))?
+            seroni.trace.Spans.end(cx.trace)
+            let spans = seroni.trace.Outbound.take(10)
+            assert [a.key.clone() for a in spans[0].attrs] == ["db.system.name", "db.query.text", "fw.db.instance", "db.namespace", "server.address"]
+            assert "$spans".contains("db.test") && "$spans".contains("shop") && !"$spans".contains("canary")
+        } }
     }
 }
 
