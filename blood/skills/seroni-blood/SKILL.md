@@ -261,6 +261,15 @@ branches, use a workflow.
 - Reading a value has a permission of its own. `.Erased` is an answer to show, not an error.
 - Do not protect what the service sorts, sums or searches by a part.
 
+## Clients that arrive, are suspended and leave
+
+- Every service with Logres provides `Gated(pool)` and `Served(pool)`, as `examples/orders/main.blood` does. Never check a client's state in
+  a handler, and never keep a list of clients in the configuration.
+- Give `.open_to_held()` only to a route that a suspended client must still reach.
+- Work that goes through clients uses `seroni.clients.only_active(pool, codes)`.
+- Nothing is exported or erased when a client leaves. Say so if somebody asks for offboarding, and do not write a purge of your own.
+- In tests provide `seroni.logres.Admission.Everyone`, and `seroni.clients.Registry.Fixed([("acme", .Active)])` where states matter.
+
 ## Settings of clients
 
 - A value that a client changes is a `seroni.settings.Setting`, a type without fields with `key`, `standard` and `problem`. Never make a

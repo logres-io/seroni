@@ -1,0 +1,86 @@
+/// The gate as a service has it: in front of every request, and of every delivery of the platform (client lifecycle contract section 8).
+namespace seroni.clients
+
+/// Puts the client's state in front of every route that needs a caller. Provide it over the `Callers` of the service:
+///
+///     provide { seroni.auth.Browser(..) } { provide { seroni.clients.Gated(pool) } { .. } }
+///
+/// A route with `open_to_held()` still serves a client that is suspended or leaving.
+pub layer Gated(pool: sql.pg.Pool): seroni.http.Callers needs {
+    seroni.http.Callers, Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        let caller = inner_resolve(head)?
+        caller.standing = standing(pool, caller.context)
+        caller
+    }
+    fn sign_in() -> Option<str> { inner_sign_in() }
+    fn headers(head: seroni.http.Head) -> Vec<(str, str)> { inner_headers(head) }
+}
+priv fn inner_resolve(head: seroni.http.Head) -> seroni.http.Caller needs { seroni.http.Callers } fails { seroni.http.Refused } { seroni.http.Callers.resolve(head)? }
+priv fn inner_sign_in() -> Option<str> needs { seroni.http.Callers } { seroni.http.Callers.sign_in() }
+priv fn inner_headers(head: seroni.http.Head) -> Vec<(str, str)> needs { seroni.http.Callers } { seroni.http.Callers.headers(head) }
+
+priv fn standing(pool: sql.pg.Pool, cx: seroni.Context) -> Option<seroni.http.Standing> needs {
+    Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    if cx.client.is_empty() || cx.client == seroni.PLATFORM_CLIENT { return .None }
+    let state = Registry.state(cx.client) catch { e => {
+        seroni.http.RequestLog.line("error the registry of clients cannot be read, so a request is refused: ${why(e)}")
+        return .Some(seroni.http.Standing { state: "UNKNOWN", refused: .Some(seroni.http.unavailable("This cannot be checked at the moment; try again shortly.")) })
+    } }
+    let operator = cx.tier == .Some("ANCHOR")
+    let s = state ?? return .Some(seroni.http.Standing { state: "NONE", refused: .Some(match recheck(pool, cx) {
+        .Arrived => refusal(.Onboarding, operator, false) ?? not_served()
+        _ => not_served()
+    }) })
+    let refused = refusal(s, operator, false)
+    let held = refused.is_some() && refusal(s, operator, true).is_none()
+    .Some(seroni.http.Standing { state: s.text(), refused, held })
+}
+priv fn not_served() -> seroni.http.Refused { seroni.http.Refused.new(403, "CLIENT_NOT_SERVED", "This application does not serve this client.") }
+
+/// What the platform said of a client that is not in the registry.
+priv enum Rechecked { Arrived, NotServed, NotAsked }
+
+/// Asks it, at most once in a while for each client: an announcement may have been lost.
+priv fn recheck(pool: sql.pg.Pool, cx: seroni.Context) -> Rechecked needs {
+    Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    if !Registry.may_ask(cx.client) { return .NotAsked }
+    // The change is the platform's and not that of whoever happened to ask first.
+    let own = seroni.Context { client: cx.client.clone(), correlation: if cx.correlation.is_empty() { seroni.Ids.next() } else { cx.correlation.clone() }, principal: .Some("svc_client_lifecycle"), kind: "SERVICE", trace: cx.trace.clone() }
+    let list = Source.list(own, 5000) catch { e => {
+        seroni.http.RequestLog.line("warning the platform could not be asked about a client that is not in the registry: client=${cx.client} why=${e.why}")
+        return .NotAsked
+    } }
+    for a in list {
+        if a.client != cx.client { continue }
+        if (try apply(pool, own, a.client, .Some(a.answer.clone()), "recheck")) is .Err(e) {
+            seroni.http.RequestLog.line("warning a client that the platform listed could not be applied: client=${cx.client} ${why(e)}")
+            return .NotAsked
+        }
+        let s = (Registry.state(cx.client) catch { _ => return .NotAsked })
+        return if s == .Some(.Onboarding) || s == .Some(.Active) { .Arrived } else { .NotServed }
+    }
+    .NotServed
+}
+
+/// What happens to a delivery for the client of `cx`. The deliveries of this package itself do not come here.
+pub fn admitted(pool: sql.pg.Pool, cx: seroni.Context) -> Delivery needs {
+    Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    if cx.client.is_empty() || cx.client == seroni.PLATFORM_CLIENT { return .Run }
+    let state = Registry.state(cx.client)?
+    seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.client.state", if state is .Some(s) { s.text() } else { "NONE" })])
+    let (what, code): (Delivery, str) = match state {
+        .Some(s) => (delivery(s, Registry.rules().held_ms), match refusal(s, false, false) { .Some(r) => r.code.clone(), .None => "" })
+        .None => match recheck(pool, cx) {
+            .Arrived => (.Later { ms: 30000 }, "CLIENT_NOT_READY")
+            .NotServed => (.Refuse, "CLIENT_NOT_SERVED")
+            .NotAsked => (.Later { ms: 60000 }, "CLIENT_NOT_SERVED")
+        }
+    }
+    if what != .Run { seroni.metrics.Metrics.count("fw_client_lifecycle_refused_total", ["dispatch", code], 1) }
+    what
+}

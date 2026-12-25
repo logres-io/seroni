@@ -17,6 +17,7 @@ pub struct Route {
     pub once: bool = false,
     pub forms: bool = false,
     pub raw: bool = false,
+    pub held: bool = false,
     /// What its group found wrong with it. The service does not start with any.
     pub problems: Vec<str> = [],
 }
@@ -37,6 +38,8 @@ pub fn Route.once(move r: Route) -> Route { r.once = true; r }
 /// A page's own form may post to this route: a browser's session then sends a form as well as JSON. The rules
 /// against other sites stay. The handler reads it with `call.form()`.
 pub fn Route.forms(move r: Route) -> Route { r.forms = true; r }
+/// A client that is suspended, or leaving, may still use this route: to take its data along, say.
+pub fn Route.open_to_held(move r: Route) -> Route { r.held = true; r }
 /// How many requests one caller may send.
 pub fn Route.rate(move r: Route, move limit: Limit) -> Route { r.limit = .Some(limit); r }
 

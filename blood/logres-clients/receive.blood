@@ -1,0 +1,68 @@
+/// The platform's announcements that a client changed, and the gate in front of every other delivery.
+namespace seroni.logres.clients
+
+/// The platform's event: its answer about a client changed. The data names the client, and says nothing else.
+pub const CHANGED: str = "platform:lifecycle:client:changed"
+/// The code of `subscription`.
+pub const SUBSCRIPTION: str = "client-lifecycle"
+priv const ROUTE: str = "logres.dispatch/client-lifecycle"
+priv const ENDPOINT: str = "client-lifecycle"
+
+/// Subscribes this service to the platform's announcements, for `Definitions.subscriptions`. Without it a change arrives with the
+/// next reconcile only.
+pub fn subscription(receivers: seroni.logres.Receivers) -> seroni.logres.SubscriptionDef {
+    seroni.logres.SubscriptionDef { code: SUBSCRIPTION, name: "Client lifecycle", description: .Some("The platform's announcements that this application's answer about a client changed."), target: "${receivers.prefix}/dispatch/$ENDPOINT", event_types: [CHANGED] }
+}
+/// The events of the lifecycle, for `Definitions.event_types`.
+pub fn event_types(application: str) -> Vec<seroni.logres.EventTypeDef> {
+    [seroni.logres.EventTypeDef { code: seroni.clients.event_type(application, what), name: "Client ${std.text.replace(what, "-", " ")}", description: .Some("The client lifecycle of this application: $what. The data names the client, its states, the offboarding and the runs by id; never a reason, a name or customer data.") } for what in seroni.clients.event_names()]
+}
+
+/// Adds `POST {prefix}/dispatch/client-lifecycle` to the service's own routes. The platform's signature lets a call in.
+pub layer WithAnnouncements(receivers: seroni.logres.Receivers, pool: sql.pg.Pool): seroni.http.Api needs {
+    seroni.http.Api, seroni.clients.Registry, seroni.clients.Source, seroni.logres.ServiceAccount, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = own_routes()
+        all.push(seroni.http.post(ROUTE, "${receivers.prefix}/dispatch/$ENDPOINT", .Public))
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if call.route != ROUTE { return own_handle(call)? }
+        // The announcements are the work of the lifecycle itself, so they run whatever the client's state is.
+        provide { Announcements(pool), seroni.logres.Admission.Everyone } { seroni.logres.dispatch(receivers, ENDPOINT, call.head, call.body, call.correlation, .Some(call.trace.clone()))? }
+    }
+}
+priv fn own_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn own_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }
+
+@derive(std.Json)
+priv struct Announced { @std.Json(rename_all: "camelCase") client_id: str }
+
+priv layer Announcements(pool: sql.pg.Pool): seroni.logres.Handlers needs {
+    seroni.clients.Registry, seroni.clients.Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn patterns() -> Vec<str> { [CHANGED] }
+    fn receive(cx: seroni.Context, d: seroni.logres.Delivery) -> seroni.logres.Outcome fails { seroni.Error, seroni.logres.Reject } {
+        let who: Announced = d.json<Announced>()?
+        if !is_platform_id(who.client_id) { fail seroni.logres.reject("the announcement names no client id") }
+        let ms = seroni.clients.announced(pool, cx, who.client_id)?
+        if ms > 0 { .Later { ms } } else { .Done }
+    }
+}
+
+/// Holds the deliveries for a client that is not served, on every endpoint: events, long runs and workflows. A client that is held
+/// gets them later; for one that is closed they are acknowledged and not run.
+pub layer Served(pool: sql.pg.Pool): seroni.logres.Admission needs {
+    seroni.clients.Registry, seroni.clients.Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn admit(cx: seroni.Context, _d: seroni.logres.Delivery) -> Option<seroni.logres.Outcome> fails { seroni.Error, seroni.logres.Reject } {
+        match seroni.clients.admitted(pool, cx)? {
+            .Run => .None
+            .Later { ms } => .Some(.Later { ms })
+            .Drop => .Some(.Done)
+            .Refuse => fail seroni.logres.reject("the application does not serve this client")
+        }
+    }
+}

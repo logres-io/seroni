@@ -54,6 +54,14 @@ pub shareable service Handlers {
     fn receive(cx: seroni.Context, d: Delivery) -> Outcome fails { seroni.Error, Reject }
 }
 
+/// Whether a delivery runs, asked after its signature was checked and before its handler. `seroni.logres.clients.Served` holds
+/// the deliveries for a client that is not served.
+pub shareable service Admission default Admission.Everyone {
+    /// `.None` runs the handler. Anything else is the answer in its place.
+    fn admit(cx: seroni.Context, d: Delivery) -> Option<Outcome> fails { seroni.Error, Reject }
+}
+pub layer Admission.Everyone: Admission { fn admit(_cx: seroni.Context, _d: Delivery) -> Option<Outcome> fails { seroni.Error, Reject } { .None } }
+
 pub struct Receivers {
     /// The code of this application at the platform.
     pub application: str,
@@ -88,7 +96,7 @@ priv const EVENT_TYPE: str = "[A-Za-z0-9._:-]{1,255}"
 
 /// Adds the routes to the service's own.
 pub layer WithReceivers(receivers: Receivers): seroni.http.Api needs {
-    seroni.http.Api, Handlers, ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock
+    seroni.http.Api, Handlers, Admission, ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock
 } {
     fn routes() -> Vec<seroni.http.Route> {
         let all = own_routes()
@@ -112,7 +120,7 @@ priv fn bad(message: str) -> seroni.http.Refused { seroni.http.Refused.new(400, 
 
 /// One delivery, from its signature to its answer.
 pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.bytes.Bytes, correlation: str, trace: Option<seroni.Trace> = .None) -> http.Response
-    needs { Handlers, ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock } fails { seroni.http.Refused } {
+    needs { Handlers, Admission, ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock } fails { seroni.http.Refused } {
     authenticate(r.signing, head, body)?
     let around = trusted(r.signing, head, trace)
     let (d, cause) = delivery_of(head, body, endpoint)?
@@ -128,7 +136,7 @@ pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.b
     cx.trace = seroni.trace.Spans.start(around, .Consumer, "dispatch ${if endpoint.is_empty() { "" } else { "$endpoint " }}${d.pattern}")
     seroni.trace.describe(mut cx)
     seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.dispatch.job_id", d.job), seroni.trace.text("fw.dispatch.event_type", d.event_type)])
-    let outcome = try { Handlers.receive(cx, d)? } catch {
+    let outcome = try { Admission.admit(cx, d)? ?? Handlers.receive(cx, d)? } catch {
         seroni.Error { kind, code, message, details, cause } => {
             let why = if cause.is_empty() { message } else { cause }
             seroni.http.RequestLog.line("error job=${d.job} type=${d.event_type} correlation=${cx.correlation} failed: ${kind.text()} $code $why")

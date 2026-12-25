@@ -1,0 +1,310 @@
+/// The registry on a real PostgreSQL (`SERONI_TEST_DATABASE_URL`), and a platform that says what a test wants. The clock stands
+/// still until a test turns it.
+namespace seroni.clients
+
+priv const T0: i64 = 1794700800000000000
+priv const DAY: i64 = 86400000
+
+/// The platform of a test: what it answers, and how often it was asked.
+priv struct Desk { all: Vec<Listed> = [], hidden: Vec<str> = [], down: bool = false, lists: i64 = 0 }
+priv shareable service Told {
+    fn put(client: str, answer: Answer)
+    fn drop(client: str)
+    fn hide(client: str)
+    fn down(yes: bool)
+    fn lists() -> i64
+}
+priv layer Desks: Source, Told {
+    let desk: std.sync.Shared<std.sync.Mutex<Desk>> = std.sync.Shared.new_mutex<Desk>(Desk {})
+    fn list(_cx: seroni.Context, _wait_ms: i64) -> Vec<Listed> fails { Unanswered } {
+        let (down, all) = std.sync.Shared.with_mutex(desk, { mut d => { d.lists += 1; (d.down, [a.clone() for a in d.all if !d.hidden.contains(a.client)]) } })
+        if down { fail Unanswered { why: "down" } }
+        all
+    }
+    fn one(_cx: seroni.Context, platform_id: str) -> Option<Listed> fails { Unanswered } {
+        let (down, all) = std.sync.Shared.with_mutex(desk, { d => (d.down, d.all.clone()) })
+        if down { fail Unanswered { why: "down" } }
+        for a in all { if a.answer.platform_id == platform_id { return .Some(a.clone()) } }
+        .None
+    }
+    fn put(client: str, answer: Answer) { std.sync.Shared.with_mutex(desk, { mut d => { d.all = [a.clone() for a in d.all if a.client != client]; d.all.push(Listed { client: client.clone(), answer: answer.clone() }) } }) }
+    fn drop(client: str) { std.sync.Shared.with_mutex(desk, { mut d => { d.all = [a.clone() for a in d.all if a.client != client] } }) }
+    fn hide(client: str) { std.sync.Shared.with_mutex(desk, { mut d => { d.hidden.push(client.clone()) } }) }
+    fn down(yes: bool) { std.sync.Shared.with_mutex(desk, { mut d => { d.down = yes } }) }
+    fn lists() -> i64 { std.sync.Shared.with_mutex(desk, { d => d.lists }) }
+}
+
+/// Keeps the lines of the log.
+priv shareable service Lines { fn all() -> str }
+priv layer Kept: seroni.http.RequestLog, Lines {
+    let text: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn line(said: str) { std.sync.Shared.with_mutex(text, { mut t => t.push(said.clone()) }) }
+    fn all() -> str { std.sync.Shared.with_mutex(text, { t => std.text.join(t, "\n") }) }
+}
+
+priv fn active_one(id: str, revision: i64) -> Answer { Answer { platform_id: id.clone(), status: "ACTIVE", enabled: true, entitled: .Some(std.time.Timestamp { ns: T0 }), revision } }
+priv fn held(id: str, revision: i64) -> Answer { let a = active_one(id, revision); a.status = "SUSPENDED"; a }
+priv fn leaving(id: str, revision: i64, in_days: i64) -> Answer {
+    let a = active_one(id, revision)
+    a.leaving = .Some(Leaving { id: "cof_1", announced: std.time.Timestamp { ns: T0 }, date: std.time.Timestamp { ns: T0 + in_days * DAY * 1000000 } })
+    a
+}
+
+priv fn fresh(name: str) -> sql.pg.Pool needs { std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+    let config = pg.Config.from_url(url) catch { e => fail seroni.internal("URL", "$e") }
+    {
+        let first = pg.connect(config) catch { e => fail seroni.internal("SQL", "$e") }
+        defer pg.Conn.close(move first)
+        for s in ["SET client_min_messages = warning", "DROP DATABASE IF EXISTS $name WITH (FORCE)", "CREATE DATABASE $name"] { let _ = first.simple_query(s) catch { e => fail seroni.internal("SQL", "$e") } }
+    }
+    config.database = name.clone()
+    let many = sql.pg.PoolConfig.from_pg(config)
+    many.max_size = 4
+    let pool = sql.pg.Pool.open(many) catch { e => fail seroni.internal("POOL", "$e") }
+    errdefer { sql.pg.Pool.close(move pool) }
+    {
+        let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+        defer sql.pg.Pool.release(pool, move lease)
+        let all = seroni.data.outbox_migrations()
+        for m in migrations() { all.push(m.clone()) }
+        let _ = seroni.data.migrate(mut lease.conn, all) catch { e => fail seroni.internal("MIGRATE", "$e") }
+    }
+    pool
+}
+priv fn text_of(pool: sql.pg.Pool, sql: str) -> str needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let rows = asked(pool, seroni.data.Statement.new(sql))?
+    if rows.is_empty() { "nothing" } else { rows[0].text(0) ?? "null" }
+}
+priv const ROWS: str = "SELECT string_agg(concat_ws(' ', client_id, state, platform_status, platform_revision, version, failure_code), '|' ORDER BY client_id) FROM fw_clients"
+priv const EVENTS: str = "SELECT string_agg(concat_ws(' ', split_part(payload::jsonb->>'type', ':', 4), d->>'client', d->>'from', d->>'state'), '|' ORDER BY id) FROM (SELECT id, payload, (payload::jsonb->>'data')::jsonb AS d FROM outbox_messages WHERE type = 'EVENT') x"
+priv const AUDIT: str = "SELECT string_agg(DISTINCT concat_ws(' ', payload::jsonb->>'operation', payload::jsonb->>'entityType', payload::jsonb->>'principalId'), '|') FROM outbox_messages WHERE type = 'AUDIT_LOG'"
+priv fn rules() -> Lifecycle { Lifecycle { application: "orders" } }
+priv fn someone(client: str) -> seroni.Context { seroni.Context { client: client.clone(), correlation: "corr-1", principal: .Some("prn_1"), kind: "USER" } }
+/// The code of the refusal that a request gets, `-` when none, and whether an open route is served.
+priv fn asks(pool: sql.pg.Pool, cx: seroni.Context) -> str needs {
+    Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let s = standing(pool, cx) ?? return "no client"
+    "${s.state} ${match s.refused { .Some(r) => r.code.clone(), .None => "-" }}${if s.held { " held" } else { "" }}"
+}
+
+test "clients arrive, are suspended, come back and leave as the platform says, and every change has its event and its audit row" {
+    provide { std.sys.Host, Desks, Kept } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.Ids.Live } {
+        let pool = fresh("cl_life")?
+        defer sql.pg.Pool.close(move pool)
+        provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
+            Told.put("acme", active_one("clt_1", 1))
+            Told.put("beta", held("clt_2", 1))
+            let first = reconcile(pool)?
+            // Who was never served is no client yet.
+            assert first == Reconciled { listed: 2, differences: 1 }
+            assert text_of(pool, ROWS)? == "acme ACTIVE ACTIVE 1 1"
+            assert text_of(pool, EVENTS)? == "onboarding-started acme ACTIVE|onboarded acme ACTIVE"
+            assert text_of(pool, AUDIT)? == "apply-client-state Client svc_client_lifecycle"
+            assert Registry.looked() == Looked { filled: true, age_ms: .Some(0) }
+
+            assert reconcile(pool)? == Reconciled { listed: 2 }
+            assert text_of(pool, ROWS)? == "acme ACTIVE ACTIVE 1 1"
+
+            let cx = seroni.Context { client: seroni.PLATFORM_CLIENT, correlation: "corr-2", principal: .Some("svc_orders"), kind: "SERVICE" }
+            assert asks(pool, someone("acme")) == "ACTIVE -"
+            Told.put("acme", held("clt_1", 2))
+            assert announced(pool, cx, "clt_1")? == 0
+            assert asks(pool, someone("acme")) == "SUSPENDED CLIENT_SUSPENDED held"
+            let boss = someone("acme")
+            boss.tier = .Some("ANCHOR")
+            assert asks(pool, boss) == "SUSPENDED -"
+            // The same announcement again, or an old one, changes nothing.
+            assert announced(pool, cx, "clt_1")? == 0
+            Told.put("acme", active_one("clt_1", 1))
+            assert announced(pool, cx, "clt_1")? == 0
+            assert text_of(pool, ROWS)? == "acme SUSPENDED SUSPENDED 2 2"
+
+            Told.put("acme", active_one("clt_1", 3))
+            assert announced(pool, cx, "clt_1")? == 0
+            Told.put("acme", leaving("clt_1", 4, 60))
+            assert announced(pool, cx, "clt_1")? == 0
+            assert text_of(pool, "SELECT concat_ws(' ', state, offboarding_id, offboard_date - purge_at, failure_code, exported_at) FROM fw_clients")? == "OFFBOARDING cof_1 3 days"
+            assert Lines.all().contains("error a client leaves, and this version does not delete its data")
+            Told.put("acme", active_one("clt_1", 5))
+            assert announced(pool, cx, "clt_1")? == 0
+            assert text_of(pool, "SELECT concat_ws(' ', state, offboarding_id, offboard_date, purge_at, version) FROM fw_clients")? == "ACTIVE 5"
+            assert text_of(pool, EVENTS)? == "onboarding-started acme ACTIVE|onboarded acme ACTIVE|suspended acme ACTIVE SUSPENDED|resumed acme SUSPENDED ACTIVE|offboarding-started acme ACTIVE OFFBOARDING|offboarding-cancelled acme OFFBOARDING ACTIVE"
+
+            // An announcement of a client that was never here, and one while the platform is away.
+            assert announced(pool, cx, "clt_9")? == 0
+            Told.down(true)
+            assert announced(pool, cx, "clt_1")? == 60000
+        }
+    } } }
+}
+
+test "a date that is too near is told, and a purge that is late is counted" {
+    provide { std.sys.Host, Desks, Kept } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.Ids.Live } {
+        let pool = fresh("cl_near")?
+        defer sql.pg.Pool.close(move pool)
+        provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
+            Told.put("acme", leaving("clt_1", 1, 10))
+            let _ = reconcile(pool)?
+            assert text_of(pool, "SELECT concat_ws(' ', state, purge_at - offboarding_announced_at, failure_code) FROM fw_clients")? == "OFFBOARDING 30 days DATE_TOO_NEAR"
+            provide { seroni.Health.Unchecked } { provide { ClientsCheck } { seroni.Health.look("client-lifecycle-freshness")? } }
+            seroni.http.Hands.turn(30 * DAY)
+            let _ = reconcile(pool)?
+            assert Registry.looked().overdue == 1
+            let shown = seroni.metrics.Metrics.text() ?? ""
+            for line in ["fw_client_lifecycle_purge_overdue 1", "fw_client_lifecycle_clients{state=\"OFFBOARDING\"} 1", "fw_client_lifecycle_stuck{state=\"OFFBOARDING\"} 1", "fw_client_lifecycle_transitions_total{to=\"OFFBOARDING\",outcome=\"done\"} 1"] { assert shown.contains(line) }
+            provide { seroni.Health.Unchecked } { provide { ClientsCheck } { assert (try seroni.Health.look("client-lifecycle-freshness")) is .Err(_) } }
+        }
+    } } }
+}
+
+test "a client that is only missing from a list stays, one that the platform lost is held, and one that returns is well again" {
+    provide { std.sys.Host, Desks, Kept } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
+        let pool = fresh("cl_lost")?
+        defer sql.pg.Pool.close(move pool)
+        provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
+            Told.put("acme", active_one("clt_1", 1))
+            Told.put("beta", active_one("clt_2", 1))
+            let _ = reconcile(pool)?
+            Told.hide("acme")
+            assert reconcile(pool)? == Reconciled { listed: 1 }
+            assert text_of(pool, ROWS)? == "acme ACTIVE ACTIVE 1 1|beta ACTIVE ACTIVE 1 1"
+            Told.drop("beta")
+            assert reconcile(pool)? == Reconciled { differences: 1 }
+            assert text_of(pool, ROWS)? == "acme ACTIVE ACTIVE 1 1|beta SUSPENDED GONE 1 2 GONE_WITHOUT_OFFBOARDING"
+            assert Lines.all().contains("error the platform no longer knows a client that was not offboarded")
+            assert only_active(pool, ["beta", "acme", "none"])? == ["acme"]
+            // It is not asked about again, and nothing is deleted.
+            assert reconcile(pool)? == Reconciled {}
+            Told.put("beta", active_one("clt_2", 2))
+            assert reconcile(pool)? == Reconciled { listed: 1, differences: 1 }
+            assert text_of(pool, ROWS)? == "acme ACTIVE ACTIVE 1 1|beta ACTIVE ACTIVE 2 3"
+            // Its code for another client is refused: the first one's data is still here.
+            Told.put("beta", active_one("clt_3", 1))
+            assert reconcile(pool)? == Reconciled { listed: 1 }
+            assert text_of(pool, ROWS)? == "acme ACTIVE ACTIVE 1 1|beta ACTIVE ACTIVE 2 3"
+            assert Lines.all().contains("failure=IDENTIFIER_REUSED")
+        }
+    } } }
+}
+
+test "a client that is not in the registry is refused, and the platform is asked about it once in a while" {
+    provide { std.sys.Host, Desks, Kept } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.Ids.Live } {
+        let pool = fresh("cl_unknown")?
+        defer sql.pg.Pool.close(move pool)
+        provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
+            assert !Registry.looked().filled
+            assert asks(pool, someone(seroni.PLATFORM_CLIENT)) == "no client"
+            for _ in 0..3 { assert asks(pool, someone("acme")) == "NONE CLIENT_NOT_SERVED" }
+            assert Told.lists() == 1
+            assert admitted(pool, someone("acme"))? == .Later { ms: 60000 }
+            Told.put("acme", active_one("clt_1", 1))
+            assert asks(pool, someone("acme")) == "NONE CLIENT_NOT_SERVED"
+            seroni.http.Hands.turn(60000)
+            assert asks(pool, someone("acme")) == "NONE CLIENT_NOT_READY"
+            assert asks(pool, someone("acme")) == "ACTIVE -"
+            // Whoever asked did not do this.
+            assert text_of(pool, AUDIT)? == "apply-client-state Client svc_client_lifecycle"
+            assert admitted(pool, someone("acme"))? == .Run
+            assert admitted(pool, someone("beta"))? == .Refuse
+            Told.down(true)
+            seroni.http.Hands.turn(60000)
+            assert admitted(pool, someone("beta"))? == .Later { ms: 60000 }
+            assert (seroni.metrics.Metrics.text() ?? "").contains("fw_client_lifecycle_refused_total{edge=\"dispatch\",code=\"CLIENT_NOT_SERVED\"} 3")
+        }
+    } } }
+}
+
+test "a state is remembered for as long as the setting says, and a change made here is seen at once" {
+    provide { std.sys.Host, Desks, Kept } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
+        let pool = fresh("cl_cache")?
+        defer sql.pg.Pool.close(move pool)
+        provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
+            Told.put("acme", active_one("clt_1", 1))
+            let _ = reconcile(pool)?
+            assert Registry.state("acme")? == .Some(.Active)
+            // Another copy of the service changed it.
+            let _ = asked(pool, seroni.data.Statement.new("UPDATE fw_clients SET state = 'SUSPENDED', version = version + 1 RETURNING client_id"))?
+            seroni.http.Hands.turn(14999)
+            assert Registry.state("acme")? == .Some(.Active)
+            seroni.http.Hands.turn(1)
+            assert Registry.state("acme")? == .Some(.Suspended)
+        }
+    } } }
+}
+
+test "two copies that apply the same answer at once make one change" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Desks, Kept } { provide { seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
+        let pool = fresh("cl_race")?
+        defer sql.pg.Pool.close(move pool)
+        provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
+            let cx = seroni.Context { client: seroni.PLATFORM_CLIENT, correlation: "corr-1", kind: "SERVICE" }
+            for turn in 0u64..10 {
+                let round = turn.to_i64()
+                let answer: Option<Answer> = .Some(if round % 2 == 0 { active_one("clt_1", round + 1) } else { held("clt_1", round + 1) })
+                scope {
+                    let a = fork { try apply(pool, cx, "acme", answer, "test") }
+                    let b = fork { try apply(pool, cx, "acme", answer, "test") }
+                    let (x, y) = (std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b))
+                    let changes: u64 = 0
+                    for r in [x, y] { assert r is .Ok(_); if r == .Ok(true) { changes += 1 } }
+                    assert changes == 1
+                }
+            }
+            assert text_of(pool, ROWS)? == "acme SUSPENDED SUSPENDED 10 10"
+        }
+    } } }
+}
+
+test "clients that are named in code are served, and a service with clients starts without the platform" {
+    provide { std.sys.Host, Kept, Source.Named(["acme", "beta"]) } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
+        let pool = fresh("cl_named")?
+        defer sql.pg.Pool.close(move pool)
+        provide { seroni.trace.Spans.None, Registry.Live(rules(), pool), seroni.Health.Unchecked } { provide { ClientsCheck } {
+            begin(pool)?
+            assert (try seroni.Health.look("client-lifecycle")) is .Err(_)
+            let _ = reconcile(pool)?
+            let _ = reconcile(pool)?
+            assert text_of(pool, ROWS)? == "acme ACTIVE ACTIVE 1 1|beta ACTIVE ACTIVE 1 1"
+            seroni.Health.look("client-lifecycle")?
+        } }
+        provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
+            begin(pool)?
+            assert Registry.looked().filled
+            assert active(pool)? == ["acme", "beta"]
+        }
+    } } }
+}
+
+test "the loop fills the registry at once, and stops when it is told to" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Desks, Kept } { provide { seroni.metrics.Metrics.None, seroni.locks.Locks.Memory, seroni.background.Loops.Watched, seroni.Ids.Live } {
+        let pool = fresh("cl_loop")?
+        defer sql.pg.Pool.close(move pool)
+        provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
+            Told.put("acme", active_one("clt_1", 1))
+            let stop = std.sync.WaitFlag.new()
+            scope {
+                let watching = fork { keep_current(pool, stop) }
+                for _ in 0..500 { if Registry.looked().filled { break }; std.sys.Clock.sleep(std.time.millis(10)) }
+                stop.notify_all()
+                std.tasks.Task.join_ok(move watching)
+            }
+            std.sync.WaitFlag.close(move stop)
+            assert active(pool)? == ["acme"]
+            assert seroni.background.Loops.failed(LOOP) == 0
+        }
+    } }
+}
+
+test "the settings have the defaults of every language, and their limits" {
+    let values = provide { std.sys.Host } { seroni.config.read(".", Map.new(), settings(), seroni.config.Rules {}) catch { _ => { assert false; return } } }
+    assert configured(values, "orders")? == rules()
+    assert rules().problems(false).is_empty()
+    let l = rules()
+    l.min_wait_ms = 0
+    assert l.problems(true).is_empty() && l.problems(false).len() == 1
+    l.cache_ms = 999
+    l.reconcile_ms = 86400001
+    assert l.problems(true).len() == 2
+}

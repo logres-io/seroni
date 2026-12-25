@@ -44,7 +44,7 @@ priv fn on(p: Views, r: seroni.longrun.LongRuns, pool: sql.pg.Pool, line: str, h
 } { provide { Bare } { provide { WithViews(p, r, pool) } { send(line, headers, "").body.clone() } } }
 
 test "a run from its signed jobs to its last panel" {
-    provide { std.sys.Host, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet, seroni.metrics.Metrics.None, seroni.longrun.Journal.Silent, seroni.objectstore.Stores.None, People, Bare, OneStep, seroni.logres.ServiceAccount.Fixed("svc_1"), seroni.i18n.Reader.Unknown } {
+    provide { std.sys.Host, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet, seroni.metrics.Metrics.None, seroni.longrun.Journal.Silent, seroni.objectstore.Stores.None, People, Bare, OneStep, seroni.logres.ServiceAccount.Fixed("svc_1"), seroni.logres.Admission.Everyone, seroni.i18n.Reader.Unknown } {
     provide { seroni.http.StoppedClock(std.time.Timestamp { ns: NOW * 1000000000 }), seroni.http.Limiters.Memory(100), seroni.i18n.Words.Of(seroni.i18n.Bundle.kit()?, []) } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
         let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
         let config = pg.Config.from_url(url)?

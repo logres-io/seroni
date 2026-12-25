@@ -8,7 +8,7 @@ pub fn target(base: str, receivers: seroni.logres.Receivers) -> str { "${base.st
 
 /// Adds `POST {prefix}/dispatch/long-runs` to the service's own routes. The platform's signature lets a call in.
 pub layer WithDeliveries(receivers: seroni.logres.Receivers, r: seroni.longrun.LongRuns, pool: sql.pg.Pool): seroni.http.Api needs {
-    seroni.http.Api, seroni.longrun.Work, seroni.longrun.Journal, seroni.logres.ServiceAccount, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids,
+    seroni.http.Api, seroni.longrun.Work, seroni.longrun.Journal, seroni.logres.Admission, seroni.logres.ServiceAccount, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids,
     std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> {

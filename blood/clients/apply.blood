@@ -1,0 +1,137 @@
+/// One answer of the platform, written to a client's row (client lifecycle contract sections 4.2 and 5).
+namespace seroni.clients
+
+/// The platform's date is nearer than `client-lifecycle.min-wait` allows, and a person must confirm it.
+pub const DATE_TOO_NEAR: str = "DATE_TOO_NEAR"
+priv const EXPORT_NOT_DONE: str = "EXPORT_NOT_DONE"
+priv const CLAIM_REFUSED: str = "CLAIM_REFUSED"
+
+/// The type of an event of this package: `{application}:lifecycle:client:{what}`.
+pub fn event_type(application: str, what: str) -> str { "$application:lifecycle:client:$what" }
+/// What can happen to a client.
+pub fn event_names() -> Vec<str> {
+    [
+        "onboarding-started", "onboarded", "suspended", "resumed", "offboarding-started", "offboarding-cancelled", "export-started", "exported",
+        "purge-date-confirmed", "purge-forced", "purge-started", "purged", "transition-failed", "transition-started",
+    ]
+}
+
+/// What every event of a client carries. It has no name, and no reason.
+@derive(std.Json, Eq, Show)
+pub struct Changed {
+    @std.Json(rename_all: "camelCase") pub client: str = "",
+    @std.Json(omit_empty: true) pub platform_id: Option<str> = .None,
+    pub state: str = "",
+    /// Before the change; not there for a client that is new.
+    @std.Json(omit_empty: true) pub from: Option<str> = .None,
+    @std.Json(omit_empty: true) pub offboarding_id: Option<str> = .None,
+    @std.Json(omit_empty: true) pub offboard_date: Option<str> = .None,
+    @std.Json(omit_empty: true) pub purge_at: Option<str> = .None,
+    @std.Json(omit_empty: true) pub transition: Option<str> = .None,
+    @std.Json(omit_empty: true) pub run_id: Option<str> = .None,
+    @std.Json(omit_empty: true) pub export_run_id: Option<str> = .None,
+    pub at: str = "",
+}
+
+/// `apply-client-state`: no route reaches it, and only the platform's own answer is ever in it.
+priv struct ApplyState { l: Lifecycle, client: str, answer: Option<Answer>, adopt: bool, at: std.time.Timestamp }
+
+impl seroni.data.Command for ApplyState {
+    fn name(_c: Self) -> str { "apply-client-state" }
+    fn validate(_c: Self) fails { seroni.Error } {}
+    fn authorize(c: Self, cx: seroni.Context) fails { seroni.Error } {
+        if c.client != cx.client { fail seroni.validation("CLIENT_MISMATCH", "A client's row is changed for its own client only.") }
+    }
+    fn load(_c: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [one_row(cx.client)] }
+    fn audit_data(_c: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<Option<Client>> for ApplyState {
+    fn loaded(_c: Self, rows: [Vec<seroni.data.Row>]) -> Option<Client> fails { seroni.Error } {
+        let found = clients_of(rows[0])?
+        if found.is_empty() { .None } else { .Some(found[0].clone()) }
+    }
+    fn authorize_loaded(_c: Self, _cx: seroni.Context, _row: Option<Client>) fails { seroni.Error } {}
+    fn execute(c: Self, _cx: seroni.Context, row: Option<Client>) -> seroni.data.Decision fails { seroni.Error } {
+        let .Change(d) = decide(facts(row), c.answer, c.adopt) else { return .NoChange }
+        let (next, happened) = changed(c, d, row)
+        let from: Option<State> = if row is .Some(r) { .Some(r.state) } else { .None }
+        let plan = seroni.data.Plan.new(told(c.l, next, from, happened[0], c.at))
+        for what in happened[1..] { plan = plan.emit(told(c.l, next, from, what, c.at)) }
+        .Commit(if row.is_none() { plan.insert("Client", next.code, next.code, inserting(next)) } else { plan.update("Client", next.code, next.code, updating(next)) })
+    }
+}
+
+priv fn told(l: Lifecycle, c: Client, from: Option<State>, what: str, at: std.time.Timestamp) -> seroni.data.Event {
+    let e = Changed {
+        client: c.code.clone(), platform_id: if c.platform_id.is_empty() { .None } else { .Some(c.platform_id.clone()) }, state: c.state.text(),
+        purge_at: time_cell(c.purge_at), transition: c.run_transition.clone(), run_id: c.run.clone(), export_run_id: c.latest_export_run.clone(), at: seroni.instant_text(at),
+    }
+    if from is .Some(s) { e.from = .Some(s.text()) }
+    if c.leaving is .Some(o) { e.offboarding_id = .Some(o.id.clone()); e.offboard_date = time_cell(.Some(o.date)) }
+    seroni.data.Event.new(event_type(l.application, what), c.code, e)
+}
+
+priv fn facts(row: Option<Client>) -> Option<Facts> {
+    let c = row ?? return .None
+    .Some(Facts {
+        state: c.state, platform_id: c.platform_id.clone(), revision: c.revision, status: c.status.clone(), onboarded: c.onboarded.is_some(), purged: c.purged,
+        leaving: match c.leaving { .Some(o) => o.id.clone(), .None => "" },
+    })
+}
+
+/// Writes what the platform said into the row. An answer also ends the trouble of a client that the platform had lost.
+priv fn heard(mut c: Client, answer: Option<Answer>, at: std.time.Timestamp) {
+    c.checked = at
+    c.updated = at
+    match answer {
+        .Some(a) => {
+            c.platform_id = a.platform_id.clone(); c.status = a.status.clone(); c.entitled = a.enabled; c.revision = a.revision
+            settle(mut c, [GONE_WITHOUT_OFFBOARDING])
+        }
+        .None => { c.status = GONE.clone(); c.entitled = false }
+    }
+}
+/// Forgets a failure that is one of `codes`.
+priv fn settle(mut c: Client, codes: Vec<str>) {
+    if c.failure is .Some(f) && codes.contains(f) { c.failure = .None; c.failed = .None }
+}
+priv fn trouble(mut c: Client, code: str, at: std.time.Timestamp) { c.failure = .Some(code.clone()); c.failed = .Some(at) }
+
+/// The row after a change, and what happened, in the order it did.
+priv fn changed(cmd: ApplyState, d: Change, row: Option<Client>) -> (Client, Vec<str>) {
+    let c = Client { code: cmd.client.clone(), state: d.to, checked: cmd.at, first_seen: cmd.at, created: cmd.at, updated: cmd.at }
+    let was: Option<State> = .None
+    if row is .Some(r) {
+        was = .Some(r.state)
+        if d.fresh { c.created = r.created; c.version = r.version } else { c = r.clone() }
+    }
+    heard(mut c, cmd.answer, cmd.at)
+    c.state = d.to
+    if !d.failure.is_empty() { trouble(mut c, d.failure, cmd.at) }
+    if d.to == .Suspended { c.suspended = .Some(cmd.at) }
+    if d.to == .Active && was == .Some(.Suspended) { c.resumed = .Some(cmd.at) }
+    if d.leave || d.event == "offboarding-cancelled" {
+        c.leaving = .None; c.purge_at = .None; c.exported = .None; c.export_run = .None; c.date_confirmed_by = .None; c.purge_forced_by = .None
+        settle(mut c, [DATE_TOO_NEAR, EXPORT_NOT_DONE, CLAIM_REFUSED])
+    }
+    if d.leave && cmd.answer is .Some(a) && a.leaving is .Some(o) {
+        c.leaving = .Some(o.clone())
+        let (at, near) = purge_at(cmd.l, o)
+        c.purge_at = .Some(at)
+        if near { trouble(mut c, DATE_TOO_NEAR, cmd.at) }
+    }
+    let happened: Vec<str> = [d.event.clone()]
+    if d.start == .Some(.Onboard) {
+        // Nothing has to be prepared for a client, so it is there at once.
+        if c.state == .Onboarding { c.state = if c.entitled && c.status == "ACTIVE" { .Active } else { .Suspended } }
+        c.onboarded = .Some(cmd.at)
+        happened.push("onboarded")
+    }
+    (c, happened)
+}
+
+/// When the purge of an offboarding begins, and whether the platform's date is nearer than this service allows by itself.
+pub fn purge_at(l: Lifecycle, o: Leaving) -> (std.time.Timestamp, bool) {
+    let (before, soonest) = (o.date.ns - l.purge_lead_ms * 1000000, o.announced.ns + l.min_wait_ms * 1000000)
+    (std.time.Timestamp { ns: std.num.max(before, soonest) }, before < soonest)
+}

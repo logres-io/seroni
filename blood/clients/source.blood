@@ -1,0 +1,24 @@
+/// Who says which clients there are.
+namespace seroni.clients
+
+/// The platform's answer about the client with this code.
+@derive(Eq, Show)
+pub struct Listed { pub client: str, pub answer: Answer }
+
+/// The platform gave no answer, or none that can be read.
+@derive(Eq, Show)
+pub struct Unanswered { pub why: str }
+
+/// `seroni.logres.clients.Clients` is the platform; a test has its own.
+pub shareable service Source {
+    /// Every client that this application is, or was, put on for.
+    fn list(cx: seroni.Context, wait_ms: i64) -> Vec<Listed> fails { Unanswered }
+    /// The client with the platform's id. `.None` when the platform does not know it any more, or never put this application on for it.
+    fn one(cx: seroni.Context, platform_id: str) -> Option<Listed> fails { Unanswered }
+}
+
+/// Clients that are named in code, for a service without the platform. They are never suspended and never leave.
+pub layer Source.Named(clients: Vec<str>): Source {
+    fn list(_cx: seroni.Context, _wait_ms: i64) -> Vec<Listed> fails { Unanswered } { [Listed { client: c.clone(), answer: Answer { platform_id: "", status: "ACTIVE", enabled: true, revision: 1 } } for c in clients] }
+    fn one(_cx: seroni.Context, _platform_id: str) -> Option<Listed> fails { Unanswered } { .None }
+}

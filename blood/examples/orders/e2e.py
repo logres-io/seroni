@@ -51,6 +51,8 @@ class Device:
 codes, seen, reports, synced, questions = {}, [], [], [], []
 batches = []
 vault = {}  # What the platform keeps for the clients: their keys.
+def served(code, id): return {"clientId": id, "identifier": code, "status": "ACTIVE", "enabled": True, "entitledAt": "2026-01-01T00:00:00Z", "revision": 1}
+clients = {code: served(code, "clt_" + code[:8]) for code in ("acme", "spent", "watched", "agents", "archive", "quiet", "busy")}
 twist = {"claims": {}, "break": False, "status": 200}
 
 
@@ -75,6 +77,12 @@ class Platform(http.server.BaseHTTPRequestHandler):
             return self.answer(200, {"value": vault[client], "clientId": client}) if client in vault else self.answer(404, {"error": "Config_NOT_FOUND"})
         if self.path == "/keys":
             return self.answer(200, {"keys": [{"kty": "RSA", "kid": "k1", "use": "sig", "alg": "RS256", "n": b64(bytes.fromhex(modulus)), "e": "AQAB"}]})
+        if self.path.startswith("/api/applications/orders/client-states"):
+            if twist.get("clients") == "down": return self.answer(503, {})
+            wanted = self.path.removeprefix("/api/applications/orders/client-states").lstrip("/")
+            if not wanted: return self.answer(200, {"items": list(clients.values())})
+            found = [c for c in clients.values() if c["clientId"] == wanted]
+            return self.answer(200, found[0]) if found else self.answer(404, {"code": "CLIENT_STATE_NOT_FOUND", "error": "not there"})
         self.answer(404, {})
 
     def do_PUT(self):
@@ -184,7 +192,19 @@ env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTA
        "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "FILE_SIGNING_KID": "files-1", "FILE_SIGNING_KEY": open(FILES).read(), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics",
        "TRACING_EXPORTER": "otlp", "TRACING_OTLP_ENDPOINT": ISSUER, "TRACING_OTLP_HEADERS": "X-Collector-Key=never-kept-key", "TRACING_SAMPLE_RATIO": "0"}
 log = open(os.path.join(work.name, "log"), "w+")
-twist["own"] = "USER"  # The platform names no service account yet.
+def ready():
+    for _ in range(100):
+        try:
+            if Browser().ask("GET", "/health/ready")[0] == 200: return True
+        except OSError: pass
+        time.sleep(0.05)
+    return False
+# A new service learns its clients from the platform. The next start has to do without it.
+learning = subprocess.Popen([BINARY], env={**env, "TRACING_EXPORTER": "none"}, cwd=work.name, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+check("a new service is ready when it knows its clients", ready(), True)
+learning.terminate()
+check("and stops cleanly", learning.wait(20), 0)
+twist["own"] = "USER"  # The platform names no service account.
 service = subprocess.Popen([BINARY], env=env, cwd=work.name, stdout=log, stderr=log)
 try:
     for _ in range(100):
@@ -433,7 +453,7 @@ try:
     check("a ticket needs a caller", raw("POST", "/api/push/ticket", "{}", Content_Type="application/json").status, 401)
     check("the body has a limit", ticket(["orders:" + "x" * 66000]).status, 413)
     code, said = sync("--dry-run")
-    check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 2: parcel-sent, mail-outcomes" in said), (0, [], True))
+    check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 3: parcel-sent, mail-outcomes, client-lifecycle" in said), (0, [], True))
     code, said = sync()
     check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "meters", "process-scenarios", "resources"]))
     check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read", "orders:sales:contact:read", "orders:admin:colours:edit"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
@@ -862,7 +882,7 @@ try:
     mine = [r["id"] for r in json.loads(raw("GET", "/api/long-runs", Authorization=keeper).text)["items"]]
     check("a list of one's own", (mine, json.loads(raw("GET", "/api/long-runs", Authorization=colleague).text)["items"]), ([second, run["id"]], []))
     up, info = {"status": "UP"}, {"informational": True}
-    checks = {"database:main": up, "flowcatalyst": {**up, **info}, "outbox": {**up, **info}, "flags": {**up, **info}, "tracing": {**up, **info}, "background:object-stores-upload-cleanup": {**up, **info}, "background:fw-workflows-repair": {**up, **info}, "background:partitions": {**up, **info}, "background:long-runs-repair": {**up, **info}, "background:metering-refusals": {**up, **info}, "partitions:fw_long_runs": up,
+    checks = {"database:main": up, "flowcatalyst": {**up, **info}, "outbox": {**up, **info}, "flags": {**up, **info}, "tracing": {**up, **info}, "background:object-stores-upload-cleanup": {**up, **info}, "background:fw-workflows-repair": {**up, **info}, "background:partitions": {**up, **info}, "background:long-runs-repair": {**up, **info}, "background:metering-refusals": {**up, **info}, "background:client-lifecycle-reconcile": {**up, **info}, "client-lifecycle": up, "client-lifecycle-freshness": {**up, **info}, "partitions:fw_long_runs": up,
               **{f"partitions:fw_workflow_{t}": up for t in ("runs", "transitions", "resumes", "attributes")}, "partitions:fw_document_links": up}
     check("the service lives", (raw("GET", "/health/live").status, raw("GET", "/health/live").text), (200, '{"status":"UP"}'))
     checks["http-client:flowcatalyst"] = {"status": "UP", "informational": True}
@@ -894,6 +914,18 @@ try:
     check("a record that the platform refused is counted", metrics().get(REFUSED), 1.0)
     RECORDED = 'fw_usage_recorded_total{meter="orders:sales:order:placed"}'
     DONE = 'fw_usecase_runs_total{usecase="place-order",outcome="committed"}'
+    # Who the platform has suspended, or never put this service on for, gets nothing.
+    def reads(code, **claims): return Browser().ask("GET", "/orders", Authorization="Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:sales:order:*", "clients": ["clt_x:" + code], **claims}))
+    def announce():
+        body = json.dumps({"id": "dj_said", "type": "platform:lifecycle:client:changed", "attemptNumber": 1, "data": {"clientId": "clt_archive"}})
+        at = str(int(time.time()))
+        return raw("POST", "/fc/dispatch/client-lifecycle", body, X_Dispatch_Job_Id="dj_said", X_Event_Type="platform:lifecycle:client:changed", X_Logres_Timestamp=at, X_Logres_Signature=hmac.new(b"whsec", (at + body).encode(), "sha256").hexdigest()).text
+    check("a client is served", reads("archive")[0], 200)
+    check("one that the platform does not list is not", (reads("stranger")[0], json.loads(reads("stranger")[2])["error"]), (403, "CLIENT_NOT_SERVED"))
+    clients["archive"].update(status="SUSPENDED", revision=2)
+    check("the platform suspends it", (announce(), reads("archive")[0], json.loads(reads("archive")[2])["error"], reads("archive", tier="ANCHOR")[0]), ('{"ack":true}', 403, "CLIENT_SUSPENDED", 200))
+    clients["archive"].update(status="ACTIVE", revision=3)
+    check("and lets it back", (announce(), reads("archive")[0]), ('{"ack":true}', 200))
     before = [metrics()[name] for name in (DONE, "orders_pieces_total", RECORDED)]
     # Several connections, so several of the service's workers: they share one budget.
     began = time.monotonic()

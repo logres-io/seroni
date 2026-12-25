@@ -71,7 +71,7 @@ test "who is let through, by the shared vectors" {
             }
             assert "$name: $got" == "$name: $want"
             let sent = c.field("expect")?.field("dispatch")?
-            let told = match delivery(state, 900000) { .Run => "run 0", .Later { ms } => "defer ${ms / 1000}", .Drop => "ack 0" }
+            let told = match delivery(state, 900000) { .Run => "run 0", .Later { ms } => "defer ${ms / 1000}", .Drop => "ack 0", .Refuse => "reject 0" }
             assert "$name: $told" == "$name: ${sent.field("outcome")?.as_str()?} ${sent.field("delaySeconds")?.as_i64()?}"
             n += 1
         }

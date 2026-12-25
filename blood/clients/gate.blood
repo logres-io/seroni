@@ -9,6 +9,8 @@ pub enum Delivery {
     Later { ms: i64 },
     /// Say that it arrived, and do not run it: the client's data is gone, or going.
     Drop,
+    /// The platform says that this service does not have the client: it never sends the delivery again.
+    Refuse,
 }
 
 /// The refusal of a request for a client in `state`, or `.None` when it is served. `operator` is a user of the platform

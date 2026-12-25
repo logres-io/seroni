@@ -8,7 +8,23 @@ pub shareable service Api {
 }
 
 /// The caller of a request, and the cookies to set on its answer.
-pub struct Caller { pub context: seroni.Context, pub cookies: Vec<str> = [] }
+pub struct Caller {
+    pub context: seroni.Context,
+    pub cookies: Vec<str> = [],
+    /// Whether the caller's client is served now, when something decides that. `seroni.clients.Gated` does.
+    pub standing: Option<Standing> = .None,
+}
+
+/// Where the caller's client is in this service.
+@derive(Eq, Show)
+pub struct Standing {
+    /// For the trace.
+    pub state: str,
+    /// Why its requests are refused; `.None` when they are not.
+    pub refused: Option<Refused> = .None,
+    /// They are refused only because the client is held for now: a route that is `open_to_held()` still serves it.
+    pub held: bool = false,
+}
 
 /// Who is calling. `resolve` runs only for a route that is not public.
 pub shareable service Callers {
@@ -136,7 +152,7 @@ priv fn run(route: Route, call: Call) -> http.Response needs { Api, KeptAnswers,
 }
 
 /// Resolves the caller when the route wants one, and checks what the route asks of them.
-priv fn admit(route: Route, head: Head, correlation: str, mut trace: Option<seroni.Trace>, mut extra: Vec<(str, str)>) -> Option<seroni.Context> needs { Callers, seroni.trace.Spans } fails { Refused } {
+priv fn admit(route: Route, head: Head, correlation: str, mut trace: Option<seroni.Trace>, mut extra: Vec<(str, str)>) -> Option<seroni.Context> needs { Callers, seroni.metrics.Metrics, seroni.trace.Spans } fails { Refused } {
     if route.access == .Public { return .None }
     let caller = Callers.resolve(head)?
     for c in caller.cookies { extra.push(("Set-Cookie", c.clone())) }
@@ -149,6 +165,13 @@ priv fn admit(route: Route, head: Head, correlation: str, mut trace: Option<sero
     cx.trace = trace.clone()
     seroni.trace.describe(mut cx)
     trace = cx.trace.clone()
+    if caller.standing is .Some(s) {
+        seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.client.state", s.state)])
+        if s.refused is .Some(r) && !(s.held && route.held) {
+            seroni.metrics.Metrics.count("fw_client_lifecycle_refused_total", ["http", r.code.clone()], 1)
+            fail r.clone()
+        }
+    }
     let _ = allow(route, cx)?
     .Some(cx)
 }

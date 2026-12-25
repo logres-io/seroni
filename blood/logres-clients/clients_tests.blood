@@ -1,0 +1,152 @@
+/// The platform's answers, its signed announcements, and the gate in front of requests and deliveries, on a real PostgreSQL
+/// (`SERONI_TEST_DATABASE_URL`).
+namespace seroni.logres.clients
+
+priv const NOW: i64 = 1794700800
+priv const AT: str = "https://platform.test"
+priv const PATH: str = "/api/applications/orders/client-states"
+
+priv fn state(code: str, status: str, revision: i64) -> str {
+    "{\"clientId\":\"clt_$code\",\"identifier\":\"$code\",\"status\":\"$status\",\"enabled\":true,\"entitledAt\":\"2026-11-01T00:00:00.123456789Z\",\"revision\":$revision}"
+}
+priv fn told(path: str, status: u16, body: str) needs { http.ClientStubCtrl } { http.ClientStubCtrl.on(http.Method.Get, .Exact { path: path.clone() }, status, body) }
+
+test "the platform's answers are read exactly, or not at all" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.logres.ServiceAccount.Fixed("svc"), seroni.trace.Spans.None, seroni.http.Circuits.Off } { provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { Clients(AT, "orders") } {
+        let cx = seroni.Context { client: "_platform", correlation: "c" }
+        told(PATH, 200, "{\"items\":[${state("acme", "ACTIVE", 3)}],\"later\":1}")
+        let all = seroni.clients.Source.list(cx, 1000)?
+        assert all.len() == 1 && all[0].client == "acme" && all[0].answer.revision == 3 && all[0].answer.enabled
+        // PostgreSQL keeps microseconds.
+        assert all[0].answer.entitled == .Some(std.time.parse_rfc3339("2026-11-01T00:00:00.123456Z")?)
+        assert http.ClientStubCtrl.requests()[0].headers.get("authorization") == .Some("Bearer token-of-svc")
+
+        let leaving = "{\"clientId\":\"clt_acme\",\"identifier\":\"acme\",\"status\":\"INACTIVE\",\"enabled\":false,\"revision\":4,\"offboarding\":{\"id\":\"cof_1\",\"announcedAt\":\"2026-11-01T00:00:00Z\",\"offboardDate\":\"2027-01-01T00:00:00Z\",\"claimedAt\":null}}"
+        told("$PATH/clt_acme", 200, leaving)
+        let one = seroni.clients.Source.one(cx, "clt_acme")? ?? { assert false; return }
+        assert (match one.answer.leaving { .Some(l) => l.id.clone(), .None => "" }) == "cof_1"
+
+        // Nothing is guessed: one entry that cannot be read spoils the list, or its client would look gone.
+        let bad: Vec<str> = [
+            "{}", "<html>", "{\"items\":null}", "{\"items\":[${state("acme", "ACTIVE", 1)},{}]}", "{\"items\":[${state("acme", "PAUSED", 1)}]}", "{\"items\":[${state("a b", "ACTIVE", 1)}]}", "{\"items\":[${state("_platform", "ACTIVE", 1)}]}",
+            "{\"items\":[{\"clientId\":\"\",\"identifier\":\"acme\",\"status\":\"ACTIVE\",\"enabled\":true,\"revision\":1}]}", "{\"items\":[${std.text.replace(leaving, "cof_1", "")}]}", "{\"items\":[${std.text.replace(leaving, "2027-01-01T00:00:00Z", "soon")}]}",
+        ]
+        for body in bad {
+            http.ClientStubCtrl.clear_routes()
+            told(PATH, 200, body)
+            assert (try seroni.clients.Source.list(cx, 1000)) is .Err(_)
+        }
+        // Only this 404 says that the client is gone.
+        for (status, body, gone) in [(404u16, "{\"code\":\"CLIENT_STATE_NOT_FOUND\"}", true), (404, "{\"error\":\"CLIENT_STATE_NOT_FOUND\"}", true), (404, "{\"error\":\"NOT_FOUND\"}", false), (404, "", false), (500, "{\"code\":\"CLIENT_STATE_NOT_FOUND\"}", false), (200, state("other", "ACTIVE", 1), false)] {
+            http.ClientStubCtrl.clear_routes()
+            told("$PATH/clt_acme", status, body)
+            match (try seroni.clients.Source.one(cx, "clt_acme")) { .Ok(.None) => { assert gone }, .Ok(.Some(_)) => { assert false }, .Err(_) => { assert !gone } }
+        }
+        assert (try seroni.clients.Source.one(cx, "clt_a/../x")) is .Err(_)
+    } } }
+}
+
+/// A service with a page that a held client may use, and one that it may not.
+priv layer Pages: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("orders", "/orders", .Caller), seroni.http.get("export", "/export", .Caller).open_to_held(), seroni.http.get("about", "/about", .Public)] }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.text(200, call.route.clone()) }
+}
+/// `Authorization` is the client's code, with a `!` for an operator of the platform.
+priv layer People: seroni.http.Callers {
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        let who = head.header("authorization") ?? fail seroni.http.unauthenticated("nobody")
+        let cx = seroni.Context { client: who.strip_suffix("!") ?? who.clone(), correlation: "", principal: .Some("prn_1"), kind: "USER" }
+        if who.ends_with("!") { cx.tier = .Some("ANCHOR") }
+        seroni.http.Caller { context: cx }
+    }
+    fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
+}
+priv layer Parcels: seroni.logres.Handlers {
+    fn patterns() -> Vec<str> { ["*"] }
+    fn receive(cx: seroni.Context, _d: seroni.logres.Delivery) -> seroni.logres.Outcome fails { seroni.Error, seroni.logres.Reject } { fail seroni.logres.reject("it ran for ${cx.client}") }
+}
+
+priv fn send(line: str, headers: str, body: str) -> str needs {
+    seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock
+} {
+    let a = seroni.http.read_answer(seroni.http.send("$line HTTP/1.1\r\nHost: a\r\n${headers}Content-Length: ${body.len()}\r\n\r\n$body") ?? "HTTP/1.1 998 x\r\n\r\n")
+    let c = std.json.Cursor.new(a.body)
+    "${a.status} ${(c.opt_str("error") ?? .None) ?? a.body}"
+}
+priv fn page(path: str, who: str) -> str needs {
+    seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock
+} { send("GET $path", "Authorization: $who\r\n", "") }
+/// A signed delivery to `endpoint`, for `client` or for none.
+priv fn deliver(endpoint: str, kind: str, client: str, data: str) -> str needs {
+    seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock
+} {
+    let about = if client.is_empty() { "" } else { ",\"clientId\":\"clt_$client\",\"clientCode\":\"$client\"" }
+    let body = "{\"id\":\"dj_1\",\"type\":\"$kind\",\"attemptNumber\":1$about,\"data\":$data}"
+    let named = if client.is_empty() { "" } else { "X-Logres-Client: clt_$client:$client\r\n" }
+    let at = std.sys.Clock.wall().ns / 1000000000
+    send("POST /fc/dispatch$endpoint", "X-Dispatch-Job-Id: dj_1\r\nX-Event-Type: $kind\r\n${named}X-Logres-Timestamp: $at\r\nX-Logres-Signature: ${seroni.logres.signature("whsec", "$at", body)}\r\nContent-Type: application/json\r\n", body)
+}
+
+test "an announcement changes who is served: requests, events and nothing else" {
+    provide { std.sys.Host, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("svc_1"), Pages, People, Parcels, seroni.http.Circuits.Off } {
+    provide { seroni.http.StoppedClock(std.time.Timestamp { ns: NOW * 1000000000 }), seroni.http.Limiters.Memory(100), seroni.metrics.Metrics.Memory(seroni.clients.metrics(), 100), http.Client.Stub(http.ClientStubConfig.empty()) } { provide { seroni.Ids.Live } { provide { seroni.trace.Spans.None } {
+        let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+        let config = pg.Config.from_url(url)?
+        {
+            let first = pg.connect(config)?
+            defer pg.Conn.close(move first)
+            for s in ["SET client_min_messages = warning", "DROP DATABASE IF EXISTS cl_gate WITH (FORCE)", "CREATE DATABASE cl_gate"] { let _ = first.simple_query(s)? }
+        }
+        config.database = "cl_gate"
+        let pool = sql.pg.Pool.open(sql.pg.PoolConfig.from_pg(config))?
+        defer sql.pg.Pool.close(move pool)
+        {
+            let lease = pool.acquire()?
+            defer sql.pg.Pool.release(pool, move lease)
+            let all = seroni.data.outbox_migrations()
+            for m in seroni.clients.migrations() { all.push(m.clone()) }
+            let _ = seroni.data.migrate(mut lease.conn, all)?
+        }
+        let receivers = seroni.logres.Receivers { application: "orders", signing: seroni.logres.Signing { secret: "whsec" } }
+        provide { Clients(AT, "orders"), seroni.clients.Registry.Live(seroni.clients.Lifecycle { application: "orders" }, pool) } { provide { Served(pool), seroni.clients.Gated(pool) } { provide { seroni.logres.WithReceivers(receivers), WithAnnouncements(receivers, pool) } {
+            told(PATH, 200, "{\"items\":[${state("acme", "ACTIVE", 1)}]}")
+            let _ = seroni.clients.reconcile(pool)?
+            assert page("/orders", "acme") == "200 orders"
+            assert page("/orders", "beta") == "403 CLIENT_NOT_SERVED"
+            assert page("/export", "beta") == "403 CLIENT_NOT_SERVED"
+            assert page("/orders", "beta!") == "403 CLIENT_NOT_SERVED"
+            assert page("/orders", "_platform") == "200 orders"
+            assert page("/about", "beta") == "200 about"
+            // `ran` is what the handler of the service answers.
+            let ran = "422 REJECTED"
+            assert deliver("", "sales:order:parcel:sent", "acme", "{}") == ran
+
+            told("$PATH/clt_acme", 200, state("acme", "SUSPENDED", 2))
+            assert deliver("/client-lifecycle", CHANGED, "", "{\"clientId\":\"clt_acme\"}") == "200 {\"ack\":true}"
+            assert page("/orders", "acme") == "403 CLIENT_SUSPENDED"
+            assert page("/export", "acme") == "200 export"
+            assert page("/orders", "acme!") == "200 orders"
+            assert page("/about", "acme") == "200 about"
+            assert deliver("", "sales:order:parcel:sent", "acme", "{}") == "200 {\"ack\":false,\"delaySeconds\":900}"
+            // What is for no client runs, and the announcements themselves do too.
+            assert deliver("", "sales:order:parcel:sent", "", "{}") == ran
+            assert deliver("/client-lifecycle", CHANGED, "acme", "{\"clientId\":\"clt_acme\"}") == "200 {\"ack\":true}"
+            assert deliver("/client-lifecycle", CHANGED, "", "{\"clientId\":\"acme\"}") == ran
+            assert deliver("/client-lifecycle", CHANGED, "", "{}") == ran
+
+            http.ClientStubCtrl.clear_routes()
+            told("$PATH/clt_acme", 503, "")
+            assert deliver("/client-lifecycle", CHANGED, "", "{\"clientId\":\"clt_acme\"}") == "200 {\"ack\":false,\"delaySeconds\":60}"
+            let shown = seroni.metrics.Metrics.text() ?? ""
+            for line in ["{edge=\"http\",code=\"CLIENT_NOT_SERVED\"} 3", "{edge=\"http\",code=\"CLIENT_SUSPENDED\"} 1", "{edge=\"dispatch\",code=\"CLIENT_SUSPENDED\"} 1"] { assert shown.contains("fw_client_lifecycle_refused_total$line") }
+        } } }
+    } } } }
+}
+
+test "the definitions tell the platform of the subscription and the events" {
+    let receivers = seroni.logres.Receivers { application: "orders", signing: seroni.logres.Signing { secret: "whsec" } }
+    let d = seroni.logres.Definitions { event_types: event_types("orders"), subscriptions: [subscription(receivers)] }
+    assert d.problems("orders", seroni.logres.Reach { base: .Some("https://orders.test") }) == []
+    assert d.event_types.len() == 14 && d.subscriptions[0].target == "/fc/dispatch/client-lifecycle"
+}

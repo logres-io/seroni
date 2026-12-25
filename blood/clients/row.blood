@@ -1,0 +1,158 @@
+/// The registry: a row for each client that this service serves or has served (client lifecycle contract section 4.1).
+namespace seroni.clients
+
+/// A client as the registry has it. It holds no name and no reason: those stay on the platform.
+@derive(Eq, Show)
+pub struct Client {
+    /// The client's code, which is the `client` of a `seroni.Context`.
+    pub code: str,
+    /// The platform's id of it, `clt_..`; empty for a client that is named in code.
+    pub platform_id: str = "",
+    pub state: State,
+    /// Of the row, for whoever writes it.
+    pub version: i64 = 0,
+    // What the platform last said, and when.
+    pub entitled: bool = false,
+    pub status: str = "",
+    pub revision: i64 = 0,
+    pub checked: std.time.Timestamp,
+    pub first_seen: std.time.Timestamp,
+    pub onboarded: Option<std.time.Timestamp> = .None,
+    pub suspended: Option<std.time.Timestamp> = .None,
+    pub resumed: Option<std.time.Timestamp> = .None,
+    /// The offboarding that is open.
+    pub leaving: Option<Leaving> = .None,
+    /// When the purge may begin.
+    pub purge_at: Option<std.time.Timestamp> = .None,
+    pub date_confirmed_by: Option<str> = .None,
+    pub exported: Option<std.time.Timestamp> = .None,
+    pub export_run: Option<str> = .None,
+    pub latest_export_run: Option<str> = .None,
+    pub purge_forced_by: Option<str> = .None,
+    pub purge_started: Option<std.time.Timestamp> = .None,
+    pub key_destroyed: Option<std.time.Timestamp> = .None,
+    pub purged: Option<std.time.Timestamp> = .None,
+    /// The run of a transition that is under way, and which one that is.
+    pub run: Option<str> = .None,
+    pub run_transition: Option<str> = .None,
+    pub pending_transition: Option<str> = .None,
+    /// Why somebody should look at this client; `.None` when all is well.
+    pub failure: Option<str> = .None,
+    pub failed: Option<std.time.Timestamp> = .None,
+    pub failures: i64 = 0,
+    pub created: std.time.Timestamp,
+    pub updated: std.time.Timestamp,
+}
+
+priv const READ: str = r"SELECT client_id, platform_id, state, version, platform_entitled, platform_status, platform_revision,
+    (extract(epoch FROM platform_checked_at) * 1000000)::bigint, (extract(epoch FROM first_seen_at) * 1000000)::bigint, (extract(epoch FROM onboarded_at) * 1000000)::bigint,
+    (extract(epoch FROM suspended_at) * 1000000)::bigint, (extract(epoch FROM resumed_at) * 1000000)::bigint, offboarding_id,
+    (extract(epoch FROM offboarding_announced_at) * 1000000)::bigint, (extract(epoch FROM offboard_date) * 1000000)::bigint, (extract(epoch FROM purge_at) * 1000000)::bigint,
+    date_confirmed_by, (extract(epoch FROM exported_at) * 1000000)::bigint, export_run_id, latest_export_run_id, purge_forced_by,
+    (extract(epoch FROM purge_started_at) * 1000000)::bigint, (extract(epoch FROM key_destroyed_at) * 1000000)::bigint, (extract(epoch FROM purged_at) * 1000000)::bigint,
+    run_id, run_transition, pending_transition, failure_code, (extract(epoch FROM failure_at) * 1000000)::bigint, failures,
+    (extract(epoch FROM created_at) * 1000000)::bigint, (extract(epoch FROM updated_at) * 1000000)::bigint FROM fw_clients"
+
+priv fn one_row(code: str) -> seroni.data.Statement { seroni.data.Statement.new("$READ WHERE client_id = $$1").bind(code) }
+priv fn all_rows() -> seroni.data.Statement { seroni.data.Statement.new("$READ ORDER BY client_id") }
+
+priv fn moment(r: seroni.data.Row, column: u64) -> Option<std.time.Timestamp> fails { seroni.data.BadColumn } {
+    let text = r.opt_text(column)? ?? return .None
+    let us = std.num.parse_i64(text) ?? fail seroni.data.BadColumn { column, wanted: "a moment" }
+    .Some(std.time.Timestamp { ns: us * 1000 })
+}
+priv fn sure(r: seroni.data.Row, column: u64) -> std.time.Timestamp fails { seroni.data.BadColumn } { moment(r, column)? ?? fail seroni.data.BadColumn { column, wanted: "a moment" } }
+
+priv fn client_of(r: seroni.data.Row) -> Client fails { seroni.data.BadColumn } {
+    let c = Client {
+        code: r.text(0)?, platform_id: r.text(1)?, state: State.of(r.text(2)?) ?? fail seroni.data.BadColumn { column: 2, wanted: "a state" }, version: r.i64(3)?,
+        entitled: r.bool(4)?, status: r.text(5)?, revision: r.i64(6)?, checked: sure(r, 7)?, first_seen: sure(r, 8)?,
+        onboarded: moment(r, 9)?, suspended: moment(r, 10)?, resumed: moment(r, 11)?, purge_at: moment(r, 15)?, date_confirmed_by: r.opt_text(16)?,
+        exported: moment(r, 17)?, export_run: r.opt_text(18)?, latest_export_run: r.opt_text(19)?, purge_forced_by: r.opt_text(20)?,
+        purge_started: moment(r, 21)?, key_destroyed: moment(r, 22)?, purged: moment(r, 23)?,
+        run: r.opt_text(24)?, run_transition: r.opt_text(25)?, pending_transition: r.opt_text(26)?, failure: r.opt_text(27)?, failed: moment(r, 28)?, failures: r.i64(29)?,
+        created: sure(r, 30)?, updated: sure(r, 31)?,
+    }
+    if r.opt_text(12)? is .Some(id) { c.leaving = .Some(Leaving { id: id.clone(), announced: sure(r, 13)?, date: sure(r, 14)? }) }
+    c
+}
+priv fn clients_of(rows: Vec<seroni.data.Row>) -> Vec<Client> fails { seroni.Error } {
+    let out: Vec<Client> = []
+    for r in rows { out.push(client_of(r) catch { e => fail seroni.data.bad_column(e) }) }
+    out
+}
+
+priv fn time_cell(t: Option<std.time.Timestamp>) -> Option<str> { if t is .Some(at) { .Some(seroni.instant_text(at)) } else { .None } }
+
+/// Every column but the version, with its value.
+priv fn cells(c: Client) -> Vec<(str, Option<str>)> {
+    let (id, announced, date): (Option<str>, Option<str>, Option<str>) = match c.leaving {
+        .Some(l) => (.Some(l.id.clone()), time_cell(.Some(l.announced)), time_cell(.Some(l.date)))
+        .None => (.None, .None, .None)
+    }
+    [
+        ("client_id", .Some(c.code.clone())), ("platform_id", .Some(c.platform_id.clone())), ("state", .Some(c.state.text())),
+        ("platform_entitled", .Some("${c.entitled}")), ("platform_status", .Some(c.status.clone())), ("platform_revision", .Some("${c.revision}")),
+        ("platform_checked_at", time_cell(.Some(c.checked))), ("first_seen_at", time_cell(.Some(c.first_seen))), ("onboarded_at", time_cell(c.onboarded)),
+        ("suspended_at", time_cell(c.suspended)), ("resumed_at", time_cell(c.resumed)), ("offboarding_id", id), ("offboarding_announced_at", announced),
+        ("offboard_date", date), ("purge_at", time_cell(c.purge_at)), ("date_confirmed_by", c.date_confirmed_by.clone()), ("exported_at", time_cell(c.exported)),
+        ("export_run_id", c.export_run.clone()), ("latest_export_run_id", c.latest_export_run.clone()), ("purge_forced_by", c.purge_forced_by.clone()),
+        ("purge_started_at", time_cell(c.purge_started)), ("key_destroyed_at", time_cell(c.key_destroyed)), ("purged_at", time_cell(c.purged)),
+        ("run_id", c.run.clone()), ("run_transition", c.run_transition.clone()), ("pending_transition", c.pending_transition.clone()),
+        ("failure_code", c.failure.clone()), ("failure_at", time_cell(c.failed)), ("failures", .Some("${c.failures}")),
+        ("created_at", time_cell(.Some(c.created))), ("updated_at", time_cell(.Some(c.updated))),
+    ]
+}
+
+priv fn inserting(c: Client) -> seroni.data.Statement {
+    let (names, marks, s) = ("version", "1", seroni.data.Statement.new(""))
+    for (name, value) in cells(c) {
+        s = s.bind_opt(value)
+        names.push(", $name")
+        marks.push(", $$${s.params.len()}")
+    }
+    s.sql = "INSERT INTO fw_clients ($names) VALUES ($marks)"
+    s
+}
+/// Changes the row only when it is still the one that was read.
+priv fn updating(c: Client) -> seroni.data.Statement {
+    let (sets, s) = ("version = version + 1", seroni.data.Statement.new(""))
+    for (name, value) in cells(c) {
+        s = s.bind_opt(value)
+        if name != "client_id" { sets.push(", $name = $$${s.params.len()}") }
+    }
+    s = s.bind(c.version)
+    s.sql = "UPDATE fw_clients SET $sets WHERE client_id = $$1 AND version = $$${s.params.len()}"
+    s
+}
+
+/// The registry's row of one client.
+pub fn find(pool: sql.pg.Pool, code: str) -> Option<Client>
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let rows = clients_of(asked(pool, one_row(code))?)?
+    if rows.is_empty() { .None } else { .Some(rows[0].clone()) }
+}
+/// Every client, in the order of their codes.
+pub fn every(pool: sql.pg.Pool) -> Vec<Client>
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    clients_of(asked(pool, all_rows())?)?
+}
+/// The codes of the clients that are served now. A scheduled job or a loop that works for each client begins with these, so
+/// that it leaves out who is suspended or leaving.
+pub fn active(pool: sql.pg.Pool) -> Vec<str>
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let out: Vec<str> = []
+    for r in asked(pool, seroni.data.Statement.new("SELECT client_id FROM fw_clients WHERE state = 'ACTIVE' ORDER BY client_id"))? { out.push(r.text(0) catch { e => fail seroni.data.bad_column(e) }) }
+    out
+}
+/// Those of `codes` that are served now, in their order.
+pub fn only_active(pool: sql.pg.Pool, codes: Vec<str>) -> Vec<str>
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let served = active(pool)?
+    [c.clone() for c in codes if served.contains(c)]
+}
+
+priv fn asked(pool: sql.pg.Pool, s: seroni.data.Statement) -> Vec<seroni.data.Row>
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    seroni.data.ask(pool, s) catch { e => fail seroni.internal("CLIENTS_UNREAD", e.why) }
+}

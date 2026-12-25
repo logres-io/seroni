@@ -1,0 +1,77 @@
+/// The platform as the source of the clients (client lifecycle contract section 18a).
+namespace seroni.logres.clients
+
+priv const STATES: str = "/api/applications/{application}/client-states"
+
+/// The clients of `application`, as the platform at `platform` has them. It asks as the service account.
+pub layer Clients(platform: str, application: str): seroni.clients.Source needs { seroni.logres.ServiceAccount, http.Client, seroni.trace.Spans, seroni.http.Circuits } {
+    fn list(cx: seroni.Context, wait_ms: i64) -> Vec<seroni.clients.Listed> fails { seroni.clients.Unanswered } {
+        let (status, text) = ask(cx, "$platform/api/applications/$application/client-states", STATES, wait_ms)?
+        if status != 200 { fail unanswered("it answered $status") }
+        listed(text)?
+    }
+    fn one(cx: seroni.Context, platform_id: str) -> Option<seroni.clients.Listed> fails { seroni.clients.Unanswered } {
+        if !is_platform_id(platform_id) { fail unanswered("this is no id of a client") }
+        let (status, text) = ask(cx, "$platform/api/applications/$application/client-states/$platform_id", "$STATES/{client}", 10000)?
+        // Another 404 may come from a proxy, or an address that is wrong. A client is not taken for gone because of that.
+        if status == 404 && names(text, "CLIENT_STATE_NOT_FOUND") { return .None }
+        if status != 200 { fail unanswered("it answered $status") }
+        let a = state_of(std.json.Cursor.new(text))?
+        if a.answer.platform_id != platform_id { fail unanswered("it answered for another client") }
+        .Some(a)
+    }
+}
+
+/// Whether the error in `text` has this code.
+priv fn names(text: str, code: str) -> bool {
+    for member in ["code", "error"] { if (std.json.Cursor.new(text).opt_str(member) ?? .None) == .Some(code.clone()) { return true } }
+    false
+}
+priv fn is_platform_id(id: str) -> bool { id.starts_with("clt_") && id.len() > 4 && id.len() <= 17 && seroni.is_client_id(id) && !id.contains(".") }
+priv fn unanswered(why: str) -> seroni.clients.Unanswered { seroni.clients.Unanswered { why: "the platform: $why" } }
+
+priv fn ask(cx: seroni.Context, url: str, path: str, wait_ms: i64) -> (u64, str)
+    needs { seroni.logres.ServiceAccount, http.Client, seroni.trace.Spans, seroni.http.Circuits } fails { seroni.clients.Unanswered } {
+    let token = seroni.logres.ServiceAccount.token() catch { e => fail unanswered(e.why) }
+    let ms = wait_ms.to_u64()
+    let request = try {
+        http.ClientRequest.get(url).with_timeout(http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms })
+            .with_header("Accept", "application/json")?.with_header("Authorization", "Bearer $token")?
+    } catch { _ => fail unanswered("the request cannot be written") }
+    let answer = seroni.http.send_out(cx, "flowcatalyst", path, move request) catch { e => fail unanswered("$e") }
+    (answer.status.to_u64(), std.text.from_utf8_lossy(answer.body.view_of()))
+}
+
+/// Every client of a list. One that cannot be read spoils the whole list: without it, it would look as if that client is gone.
+fn listed(text: str) -> Vec<seroni.clients.Listed> fails { seroni.clients.Unanswered } {
+    let out: Vec<seroni.clients.Listed> = []
+    let items = std.json.Cursor.new(text).field("items") catch { _ => fail unanswered("the list cannot be read") }
+    while (items.next_elem() catch { _ => fail unanswered("the list cannot be read") }) is .Some(item) { out.push(state_of(item)?) }
+    out
+}
+
+/// One client. A status that is newer than this version is refused, and not guessed at.
+fn state_of(c: std.json.Cursor) -> seroni.clients.Listed fails { seroni.clients.Unanswered } {
+    try {
+        let code = c.field("identifier")?.as_str()?
+        if !seroni.is_client_id(code) || code == seroni.PLATFORM_CLIENT { fail unanswered("a client's identifier is no client code") }
+        let a = seroni.clients.Answer { platform_id: c.field("clientId")?.as_str()?, status: c.field("status")?.as_str()?, enabled: c.field("enabled")?.as_bool()?, revision: c.field("revision")?.as_i64()? }
+        if !is_platform_id(a.platform_id) { fail unanswered("a client has no id") }
+        if a.status != "ACTIVE" && a.status != "SUSPENDED" && a.status != "INACTIVE" { fail unanswered("the client ${a.platform_id} has a status that this version does not know") }
+        if c.opt_str("entitledAt")? is .Some(t) { a.entitled = .Some(moment(t)?) }
+        if c.get_field("offboarding")? is .Some(o) && o.kind()? != .Null {
+            a.leaving = .Some(seroni.clients.Leaving { id: o.field("id")?.as_str()?, announced: moment(o.field("announcedAt")?.as_str()?)?, date: moment(o.field("offboardDate")?.as_str()?)? })
+        }
+        if a.leaving is .Some(l) && l.id.is_empty() { fail unanswered("an offboarding has no id") }
+        seroni.clients.Listed { client: code, answer: a }
+    } catch {
+        std.json.Bad { .. } => fail unanswered("a client cannot be read")
+        std.Malformed { .. } => fail unanswered("a moment cannot be read")
+        seroni.clients.Unanswered { why } => fail seroni.clients.Unanswered { why }
+    }
+}
+/// To PostgreSQL's precision, which is what the registry keeps.
+priv fn moment(text: str) -> std.time.Timestamp fails { std.Malformed } {
+    let t = std.time.parse_rfc3339(text)?
+    std.time.Timestamp { ns: t.ns - t.ns % 1000 }
+}

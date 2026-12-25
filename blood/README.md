@@ -30,7 +30,8 @@ writes, because the port is not released.
 | `logres-workflows` (`seroni.logres.workflows`) | the routes of the platform's wake-ups and of signed webhook links, the operators' API, and the repair beside the server |
 | `process` (`seroni.process`) | process managers: flows that events of many systems move on; the graph, its diagram and the decisions |
 | `metering` (`seroni.metering`) | what each client uses: records written with the change, and quota checks before the work |
-| `clients` (`seroni.clients`) | the rules of a client's arrival, suspension and leaving, not yet put to work (see Known gaps) |
+| `clients` (`seroni.clients`) | which clients are served now: the registry, the gate in front of requests and deliveries, and the comparison with the platform |
+| `logres-clients` (`seroni.logres.clients`) | the platform's answers about clients, and its announcements |
 | `measure` (`seroni.measure`) | exact decimals, money in a currency, quantities in units, packaging, prices per unit |
 | `longrun` (`seroni.longrun`) | long-running operations: work that a request starts and a person waits for, in steps, with progress, a cancel and a result |
 | `logres-longruns` (`seroni.logres.longruns`) | the route of the platform's jobs for them, and a run on a page |
@@ -872,6 +873,36 @@ match seroni.protect.open(cx, Phone {}, sealed)? { .Opened(p) => p.reveal(), .Er
 - An event, an audit row, a log line or an address never has the plain value. Give the service `seroni.protect.metrics()` and check
   `seroni.protect.problems(labels, key)`.
 
+## Clients that arrive, are suspended and leave
+
+Logres decides which clients a service serves. `seroni.clients` keeps its answers in the table `fw_clients`, which every language
+uses, and refuses whatever comes in for a client that is not served now:
+
+```blood
+let clients = seroni.clients.configured(values, "orders")?
+provide { seroni.logres.clients.Clients(platform, "orders"), seroni.clients.Registry.Live(clients, pool), seroni.logres.clients.Served(pool) } {
+    // Around the server: after the callers, before the routes.
+    provide { seroni.clients.Gated(pool), seroni.logres.clients.WithAnnouncements(receivers, pool) } { .. }
+}
+```
+
+- `begin(pool)` compares the table with the platform before the server opens, and `keep_current(pool, stop)` in a `fork` does so every
+  hour under a lock. An announcement of the platform (`POST /fc/dispatch/client-lifecycle`) is acted on at once: it only says which
+  client to ask about, and what counts is the platform's answer.
+- A request for a client that is not served gets `CLIENT_NOT_READY` (503), `CLIENT_SUSPENDED`, `CLIENT_CLOSED` or `CLIENT_NOT_SERVED` (403). An operator
+  may still act for a suspended client. `.open_to_held()` on a route lets its people in as well, for an export or a bill.
+- A delivery for a suspended client is put off, and one for a client that is gone is refused for good.
+- For a client without a row the platform is asked, at most once a minute. If it cannot answer, the client is refused.
+- A new service needs the platform once: it is not ready until it has read its clients. After that it starts and serves without the
+  platform, from the table.
+- A client that disappears from the platform is suspended, never closed, and an `ERROR` in the log says so.
+- Put `event_types(application)` and `subscription(receivers)` of `seroni.logres.clients` in the definitions, `ClientsCheck` in the health
+  checks and `LOOP` in the loops, and add `settings()`, `metrics()` and `migrations()`. Allow the pool two more connections.
+- `only_active(pool, codes)` is for work that goes through clients, like a nightly job.
+- Without Logres, `Source.Named(["acme"])` names the clients. In tests, `Registry.Fixed` gives their states.
+
+**Nothing is exported or erased yet** (see Known gaps).
+
 ## Settings of clients
 
 What differs from one client to the next and changes while the service runs, like the minutes in which a ticket must be answered,
@@ -1077,9 +1108,9 @@ A test provides `seroni.trace.Spans.None`.
   `std.tasks.scope_cancelled()`.
 - **Signed questions for process managers need Logres 0.57.3 or later.** Earlier versions sign them unlike their other deliveries,
   and every service refuses them with a 401.
-- **Of the client lifecycle, only the rules are built** (`seroni.clients`: `decide`, `refusal`, `delivery`). There is no registry, nothing
-  asks the platform, no request is refused, and nothing is exported or purged. Do not promise a client's offboarding date with
-  a Blood service yet.
+- **A client that leaves is refused, but its data stays.** Nothing is exported or purged, and an `ERROR` in the log says so when
+  one leaves. Do not promise a client's offboarding date with a Blood service yet. There are no hooks for an arrival, a
+  suspension or a return either, so a new client is served at once, and operators have no page or API for clients.
 - **`fw_usage_recorded_total` counts a joined use case when it ends**, though its caller may still roll back. The rows are right.
 - **A step of a long run must not trap, and must stop by itself**, for the same reasons.
 - **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no

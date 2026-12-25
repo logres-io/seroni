@@ -1,0 +1,243 @@
+/// Keeping the registry in step with the platform (client lifecycle contract section 4).
+namespace seroni.clients
+
+/// The loops of `keep_current`, for `seroni.background.LoopsCheck`.
+pub const LOOP: str = "client-lifecycle-reconcile"
+priv const FILL_EVERY_MS: i64 = 15000
+priv const LEASE_MS: i64 = 300000
+priv const LIST_MS: i64 = 30000
+
+/// Applies one answer of the platform to the row of `client`, and says whether its state changed. The payload of an
+/// announcement is never applied: pass only what the `Source` answered. `cause` is for the log.
+pub fn apply(pool: sql.pg.Pool, cx: seroni.Context, client: str, answer: Option<Answer>, cause: str) -> bool needs {
+    Registry, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let inner = cx.clone()
+    inner.client = client.clone()
+    let done = try applied(pool, inner, client, answer, cause)
+    if done is .Err(_) { seroni.metrics.Metrics.count("fw_client_lifecycle_transitions_total", ["unknown", "failed"], 1) }
+    match done { .Ok(b) => b, .Err(e) => fail e.clone() }
+}
+
+priv fn applied(pool: sql.pg.Pool, cx: seroni.Context, client: str, answer: Option<Answer>, cause: str) -> bool needs {
+    Registry, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let l = Registry.rules()
+    let adopt = l.adopt && !Registry.looked().filled
+    // Another copy of the service may write the row at the same moment. Then the answer is held against the new row.
+    for _ in 0..5 {
+        let row = find(pool, client)?
+        let at = now()
+        match decide(facts(row), answer, adopt) {
+            .Stale => return false
+            .Refuse { failure } => {
+                seroni.http.RequestLog.line("error the platform gives a known client code to another client, which is refused: client=$client failure=$failure")
+                return false
+            }
+            .Keep { failure } => {
+                let c = row ?? return false
+                heard(mut c, answer, at)
+                if !failure.is_empty() { trouble(mut c, failure, at) }
+                if asked(pool, returning(updating(c)))?.is_empty() { continue }
+                if failure == GONE_WITHOUT_OFFBOARDING { lost(client) }
+                return false
+            }
+            .Change(_) => {
+                let lease = seroni.data.take(pool) catch { e => fail seroni.internal("CLIENTS_UNREAD", "$e") }
+                defer seroni.data.give(pool, move lease)
+                let cmd = ApplyState { l: l.clone(), client: client.clone(), answer: answer.clone(), adopt, at }
+                let ran = provide { seroni.data.Phases.Unwatched, seroni.data.Modules.None, seroni.mail.Mailer.None } {
+                    try seroni.data.run<Option<Client>, ApplyState>(mut lease.conn, cx, cmd, seroni.data.ConflictPolicy.fail_fast())
+                }
+                match ran {
+                    .Err(e) if e.kind == .Conflict => continue
+                    .Err(e) => fail e.clone()
+                    .Ok(.None) => continue
+                    .Ok(.Some(event)) => {
+                        Registry.forget(client)
+                        say(client, event, cause)
+                        if answer.is_none() { lost(client) }
+                        return true
+                    }
+                }
+            }
+        }
+    }
+    fail seroni.conflict("STALE_AGGREGATE", "The client's row kept changing while the platform's answer was written.")
+}
+
+/// To PostgreSQL's precision, so that a moment read back is the one written.
+priv fn now() -> std.time.Timestamp needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    std.time.Timestamp { ns: t.ns - t.ns % 1000 }
+}
+priv fn returning(move s: seroni.data.Statement) -> seroni.data.Statement { s.sql.push(" RETURNING client_id"); s }
+priv fn lost(client: str) needs { seroni.http.RequestLog } {
+    seroni.http.RequestLog.line("error the platform no longer knows a client that was not offboarded; it is held until an operator decides: client=$client failure=$GONE_WITHOUT_OFFBOARDING")
+}
+
+/// One line for a change of a client's state, and what somebody has to know of it.
+priv fn say(client: str, event: seroni.data.Event, cause: str) needs { seroni.http.RequestLog, seroni.metrics.Metrics } {
+    let e = std.json.decode<Changed>(event.data) ?? Changed {}
+    seroni.http.RequestLog.line("info client state changed client=$client from=${e.from ?? "NONE"} to=${e.state} cause=$cause")
+    seroni.metrics.Metrics.count("fw_client_lifecycle_transitions_total", [e.state.clone(), "done"], 1)
+    if e.state == "OFFBOARDING" {
+        seroni.http.RequestLog.line("error a client leaves, and this version does not delete its data: do that by hand before its date. client=$client date=${e.offboard_date ?? ""}")
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Reconciled {
+    /// How many clients the platform listed.
+    pub listed: u64 = 0,
+    /// How many of its answers changed something here.
+    pub differences: u64 = 0,
+    /// How many could not be applied. The next pass tries them again.
+    pub failed: u64 = 0,
+}
+
+/// Compares the registry with the platform's list, and applies every difference. A lost announcement costs one interval.
+pub fn reconcile(pool: sql.pg.Pool, trace: Option<seroni.Trace> = .None) -> Reconciled needs {
+    Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let cx = seroni.Context { client: seroni.PLATFORM_CLIENT.clone(), correlation: seroni.Ids.next(), principal: .Some("svc_client_lifecycle"), kind: "SERVICE", trace: trace.clone() }
+    // The rows are read before the list: a client that arrives in between is then not taken for one that is gone.
+    let rows = every(pool) catch { e => { outcome("failed"); fail e } }
+    let list = Source.list(cx, LIST_MS) catch { e => { outcome("unavailable"); fail seroni.Error { kind: .Unavailable, code: "PLATFORM_UNAVAILABLE", message: "The platform's clients could not be listed.", cause: e.why } } }
+    let out = Reconciled { listed: list.len() }
+    let (by_code, seen): (Map<str, (str, i64)>, Map<str, bool>) = (Map.new(), Map.new())
+    for c in rows { by_code.insert(c.code.clone(), (c.platform_id.clone(), c.revision)) }
+    for a in list {
+        seen.insert(a.client.clone(), true)
+        let known = by_code.lookup(a.client)
+        if known is .Some(k) && k.0 == a.answer.platform_id && a.answer.revision <= k.1 { continue }
+        settle_one(mut out, pool, cx, a.client, .Some(a.answer.clone()), false)
+    }
+    for c in rows {
+        if seen.lookup(c.code).is_some() || c.status == GONE || c.platform_id.is_empty() { continue }
+        // A list may leave a client out for a moment, so the platform is asked about this one.
+        let direct = Source.one(cx, c.platform_id) catch { e => {
+            out.failed += 1
+            seroni.http.RequestLog.line("warning the platform could not be asked about a client that it did not list: client=${c.code} why=${e.why}")
+            continue
+        } }
+        match direct {
+            .Some(a) => settle_one(mut out, pool, cx, a.client, .Some(a.answer.clone()), false)
+            .None => settle_one(mut out, pool, cx, c.code, .None, true)
+        }
+    }
+    Registry.look(true, true, measure(pool)?)
+    seroni.metrics.Metrics.set("fw_client_lifecycle_platform_age", [], 0.0)
+    outcome(if out.failed > 0 { "partial" } else { "done" })
+    out
+}
+
+priv fn outcome(how: str) needs { seroni.metrics.Metrics } { seroni.metrics.Metrics.count("fw_client_lifecycle_reconcile_total", [how.clone()], 1) }
+
+/// `counts`: it is a difference even when no state changed, as when the platform lost a client that was held already.
+priv fn settle_one(mut out: Reconciled, pool: sql.pg.Pool, cx: seroni.Context, client: str, answer: Option<Answer>, counts: bool) needs {
+    Registry, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    match (try apply(pool, cx, client, answer, "reconcile")) {
+        .Ok(changed) => if changed || counts { out.differences += 1; seroni.metrics.Metrics.count("fw_client_lifecycle_reconcile_differences_total", [], 1) }
+        .Err(e) => { out.failed += 1; seroni.http.RequestLog.line("warning the platform's answer about a client could not be applied, and is tried again at the next pass: client=$client ${why(e)}") }
+    }
+}
+priv fn why(e: seroni.Error) -> str { "${e.code} ${if e.cause.is_empty() { e.message } else { e.cause }}" }
+
+/// Sets the gauges, and gives how many purges are late.
+priv fn measure(pool: sql.pg.Pool) -> i64 needs {
+    seroni.http.RequestLog, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let all = every(pool)?
+    let at = std.sys.Clock.wall()
+    for s in [State.Onboarding, .Active, .Suspended, .Offboarding, .Purging, .Purged] {
+        let (n, stuck) = (0.0f64, 0.0f64)
+        for c in all { if c.state == s { n += 1.0; if c.run.is_none() && c.failure.is_some() { stuck += 1.0 } } }
+        seroni.metrics.Metrics.set("fw_client_lifecycle_clients", [s.text()], n)
+        seroni.metrics.Metrics.set("fw_client_lifecycle_stuck", [s.text()], stuck)
+    }
+    let late: i64 = 0
+    for c in all { if overdue(c, at) { late += 1 } }
+    seroni.metrics.Metrics.set("fw_client_lifecycle_purge_overdue", [], late.to_f64())
+    if late > 0 { seroni.http.RequestLog.line("error client purges are overdue: $late") }
+    late
+}
+/// It should have begun, or should have ended.
+priv fn overdue(c: Client, at: std.time.Timestamp) -> bool {
+    match c.state {
+        .Offboarding => match c.purge_at { .Some(t) => t.ns <= at.ns, .None => false }
+        .Purging => match c.leaving { .Some(o) => o.date.ns <= at.ns, .None => false }
+        _ => false
+    }
+}
+
+/// Takes the registry as it is, when it has clients: the service can then serve while the platform is away. Call it before
+/// the server starts, after the migrations.
+pub fn begin(pool: sql.pg.Pool) needs { Registry, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    if !asked(pool, seroni.data.Statement.new("SELECT 1 FROM fw_clients LIMIT 1"))?.is_empty() { Registry.look(false, true, 0) }
+}
+
+/// Keeps the registry current until `stop`: every 15 seconds while it was never filled, and then at every
+/// `client-lifecycle.reconcile-interval`. Fork it beside the server. One copy of the service does it at a time.
+pub fn keep_current(pool: sql.pg.Pool, stop: std.sync.WaitFlag) needs {
+    Registry, Source, seroni.locks.Locks, seroni.background.Loops, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let every_ms = Registry.rules().reconcile_ms
+    let pause = if Registry.looked().filled { std.num.min(every_ms, 60000) } else { 0 }
+    while !stop.wait_timeout(pause.to_u64() * 1000000) {
+        one_pass(pool)
+        // A tenth more or less, so that the copies of a service do not all look at once.
+        pause = if Registry.looked().filled { every_ms * 9 / 10 + (std.sys.Clock.now() % (every_ms / 5 + 1).to_u64()).to_i64() } else { FILL_EVERY_MS }
+    }
+}
+
+priv fn one_pass(pool: sql.pg.Pool) needs {
+    Registry, Source, seroni.locks.Locks, seroni.background.Loops, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let began = seroni.background.began()
+    let took = seroni.locks.Locks.take(seroni.locks.service_key("client-lifecycle-reconcile"), LEASE_MS) catch { e => {
+        seroni.http.RequestLog.line("warning the clients were not compared with the platform's: ${e.why}")
+        seroni.background.finished(LOOP, false, began)
+        return
+    } }
+    let lease = match took { .Some(l) => l.clone(), .None => {
+        // The copy that has the lock may have filled the registry by now.
+        let _ = try begin(pool)
+        seroni.background.skipped(LOOP)
+        return
+    } }
+    let pass: Option<seroni.Trace> = .Some(seroni.trace.Spans.root(.Internal, "loop $LOOP", .New))
+    seroni.trace.Spans.set(pass, [seroni.trace.text("fw.loop", LOOP)])
+    let done = try reconcile(pool, pass)
+    match done {
+        .Ok(r) => if r.failed > 0 { seroni.trace.Spans.fail(pass, "not everything could be applied", "partial") }
+        .Err(e) => {
+            seroni.trace.failed_by(pass, e)
+            seroni.http.RequestLog.line("warning the clients were not compared with the platform's: ${why(e)}")
+            if Registry.looked().age_ms is .Some(ms) { seroni.metrics.Metrics.set("fw_client_lifecycle_platform_age", [], ms.to_f64() / 1000.0) }
+        }
+    }
+    seroni.trace.Spans.end(pass)
+    seroni.background.finished(LOOP, match done { .Ok(r) => r.failed == 0, .Err(_) => false }, began)
+    let _ = try seroni.locks.Locks.release(lease)
+}
+
+/// The platform announced that its answer about a client changed. Its word is a hint: the platform is asked, and that is
+/// applied. It gives after how many milliseconds to deliver the announcement again; 0 is done.
+pub fn announced(pool: sql.pg.Pool, cx: seroni.Context, platform_id: str) -> i64 needs {
+    Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let direct = Source.one(cx, platform_id) catch { e => {
+        seroni.http.RequestLog.line("warning the platform could not be asked about an announced client: platform_id=$platform_id why=${e.why}")
+        return 60000
+    } }
+    let client = match direct { .Some(a) => a.client.clone(), .None => {
+        let rows = asked(pool, seroni.data.Statement.new("SELECT client_id FROM fw_clients WHERE platform_id = $$1 ORDER BY client_id LIMIT 1").bind(platform_id))?
+        if rows.is_empty() { return 0 } // A client that this application never had.
+        rows[0].text(0) catch { e => fail seroni.data.bad_column(e) }
+    } }
+    let answer: Option<Answer> = if direct is .Some(a) { .Some(a.answer.clone()) } else { .None }
+    let _ = apply(pool, cx, client, answer, "announcement")?
+    0
+}

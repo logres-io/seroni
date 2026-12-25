@@ -1,0 +1,120 @@
+/// The registry while a service runs: a client's state is asked for with every request, so it is remembered for a moment.
+namespace seroni.clients
+
+/// The most clients that are remembered.
+priv const MOST: u64 = 10000
+
+/// What the last look at the registry and the platform found.
+@derive(Copy, Eq, Show)
+pub struct Looked {
+    /// Whether the registry has ever been filled from the platform. A service is not ready before that.
+    pub filled: bool = false,
+    /// How long ago the platform's list was last read; `.None` when this process never read it.
+    pub age_ms: Option<i64> = .None,
+    /// Clients whose data should have been deleted by now.
+    pub overdue: i64 = 0,
+}
+
+pub shareable service Registry {
+    fn rules() -> Lifecycle
+    /// Where the client is; `.None` when it is not in the registry.
+    fn state(client: str) -> Option<State> fails { seroni.Error }
+    /// The client's row changed: read it again the next time.
+    fn forget(client: str)
+    /// Whether it is time to ask the platform about a client that is not in the registry. The answer is yes once in a while only.
+    fn may_ask(client: str) -> bool
+    fn looked() -> Looked
+    /// Notes a look; `listed` when the platform's list was read.
+    fn look(listed: bool, filled: bool, overdue: i64)
+}
+
+@derive(Copy)
+priv struct Seen { at: u64, state: Option<State> }
+priv struct Memory { looked: Looked = Looked {}, listed: Option<u64> = .None }
+
+pub layer Registry.Live(l: Lifecycle, pool: sql.pg.Pool): Registry needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let memory: std.sync.Shared<std.sync.Mutex<Memory>> = std.sync.Shared.new_mutex<Memory>(Memory {})
+    let seen: std.sync.Shared<std.sync.Mutex<Map<str, Seen>>> = std.sync.Shared.new_mutex<Map<str, Seen>>(Map.new())
+    let questions: std.sync.Shared<std.sync.Mutex<Map<str, u64>>> = std.sync.Shared.new_mutex<Map<str, u64>>(Map.new())
+
+    fn rules() -> Lifecycle { l.clone() }
+    fn state(client: str) -> Option<State> fails { seroni.Error } {
+        let now = std.sys.Clock.now()
+        let keep = l.cache_ms.to_u64() * 1000000
+        let known = std.sync.Shared.with_mutex(seen, { m => m.lookup(client) })
+        if known is .Some(s) && now < s.at + keep { return s.state }
+        let rows = asked(pool, seroni.data.Statement.new("SELECT state FROM fw_clients WHERE client_id = $$1").bind(client))?
+        let state: Option<State> = if rows.is_empty() { .None } else {
+            .Some(State.of(rows[0].text(0) catch { e => fail seroni.data.bad_column(e) }) ?? fail seroni.internal("CLIENTS_UNREAD", "a client has a state that this version does not know"))
+        }
+        std.sync.Shared.with_mutex(seen, { mut m => {
+            // Any name can be asked for, so the memory has a limit.
+            if m.len() >= MOST { m.clear() }
+            m.insert(client.clone(), Seen { at: now, state })
+        } })
+        state
+    }
+    fn forget(client: str) { std.sync.Shared.with_mutex(seen, { mut m => { let _ = m.remove(client.clone()) } }) }
+    fn may_ask(client: str) -> bool {
+        let now = std.sys.Clock.now()
+        let wait = l.recheck_ms.to_u64() * 1000000
+        std.sync.Shared.with_mutex(questions, { mut m => {
+            let soon = match m.lookup(client) { .Some(at) => now < at + wait, .None => false }
+            if !soon {
+                if m.len() >= MOST { m.clear() }
+                m.insert(client.clone(), now)
+            }
+            !soon
+        } })
+    }
+    fn looked() -> Looked {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(memory, { m => {
+            let k = m.looked
+            if m.listed is .Some(at) { k.age_ms = .Some(if now > at { ((now - at) / 1000000).to_i64() } else { 0 }) }
+            k
+        } })
+    }
+    fn look(listed: bool, filled: bool, overdue: i64) {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(memory, { mut m => {
+            if listed { m.listed = .Some(now) }
+            m.looked.filled = m.looked.filled || filled
+            m.looked.overdue = overdue
+        } })
+    }
+}
+
+/// A registry that is what a test says, with every other client unknown.
+pub layer Registry.Fixed(states: Vec<(str, State)>): Registry {
+    fn rules() -> Lifecycle { Lifecycle { application: "test" } }
+    fn state(client: str) -> Option<State> fails { seroni.Error } {
+        for (code, s) in states { if code == client { return .Some(s) } }
+        .None
+    }
+    fn forget(_client: str) {}
+    fn may_ask(_client: str) -> bool { false }
+    fn looked() -> Looked { Looked { filled: true } }
+    fn look(_listed: bool, _filled: bool, _overdue: i64) {}
+}
+
+/// Adds two checks. `client-lifecycle` fails until the registry was first filled, so that a new service gets no requests before
+/// it knows its clients. `client-lifecycle-freshness` only reports.
+pub layer ClientsCheck: seroni.Health needs { seroni.Health, Registry } {
+    fn checks() -> Vec<seroni.Check> {
+        let all = seroni.other_checks()
+        all.push(seroni.Check { name: "client-lifecycle" })
+        all.push(seroni.Check { name: "client-lifecycle-freshness", informational: true })
+        all
+    }
+    fn look(name: str) fails { seroni.Unwell } {
+        let k = Registry.looked()
+        if name == "client-lifecycle" {
+            if !k.filled { fail seroni.Unwell { why: "the registry of clients has never been filled from the platform" } }
+            return
+        }
+        if name != "client-lifecycle-freshness" { return seroni.other_look(name)? }
+        if k.age_ms is .Some(ms) && ms > 3 * Registry.rules().reconcile_ms { fail seroni.Unwell { why: "the platform's list of clients is older than three reconcile intervals" } }
+        if k.overdue > 0 { fail seroni.Unwell { why: "${k.overdue} client purges are overdue" } }
+    }
+}
