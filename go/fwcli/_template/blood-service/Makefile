@@ -11,14 +11,18 @@
 DATABASE = sample-app-test-database
 PORT = 55432
 
-.PHONY: check compile test openapi build run sync lock rules-check
+.PHONY: check fetch compile test openapi build run sync lock rules-check
 
 check: rules-check compile test
 
-compile:
+# The packages of package.lock. A machine that has them already is done at once.
+fetch:
+	blood pkg fetch
+
+compile: fetch
 	blood check --all-errors
 
-test:
+test: fetch
 ifdef SERONI_TEST_DATABASE_URL
 	blood test --timeout 60
 else
@@ -28,7 +32,7 @@ else
 	SERONI_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:$(PORT)/postgres?sslmode=disable' blood test --timeout 60
 endif
 
-build:
+build: fetch
 	@mkdir -p bin
 	blood build sample_app.main -o bin/sample-app
 

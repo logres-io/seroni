@@ -33,5 +33,4 @@ jobs:
           curl -fsSL -o /tmp/install.sh "https://raw.githubusercontent.com/anomalyco/blood/v${version}/tools/install/install.sh"
           sh /tmp/install.sh --version "${version}"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: blood pkg fetch
       - run: make check
