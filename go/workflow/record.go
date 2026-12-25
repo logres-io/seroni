@@ -194,8 +194,10 @@ type runRecord struct {
 
 const (
 	// Advisory lock keys (distinct namespaces from longrun).
-	lockRunSQL  = `SELECT pg_try_advisory_xact_lock(hashtext('fw_workflow_run'), hashtext($1))`
-	lockKindSQL = `SELECT pg_advisory_xact_lock(hashtext('fw_workflow_kind'), hashtext($1 || ':' || $2))`
+	lockRunSQL = `SELECT pg_try_advisory_xact_lock(hashtext('fw_workflow_run'), hashtext($1))`
+	// waitRunLockSQL waits for the delivery that has the run
+	waitRunLockSQL = `SELECT pg_advisory_xact_lock(hashtext('fw_workflow_run'), hashtext($1))`
+	lockKindSQL    = `SELECT pg_advisory_xact_lock(hashtext('fw_workflow_kind'), hashtext($1 || ':' || $2))`
 
 	countActiveSQL = `SELECT COUNT(*) FROM fw_workflow_runs
 		WHERE client_id = $1 AND workflow = $2 AND state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')`

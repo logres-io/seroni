@@ -964,6 +964,9 @@ try:
     # And in the end it leaves, and everything of it is deleted.
     his = rows("SELECT id FROM orders WHERE client_id = 'archive' ORDER BY id LIMIT 1")
     rows("UPDATE orders SET phone_sealed = NULL WHERE client_id = 'archive'")
+    # A workflow of it goes on.
+    rows("INSERT INTO fw_workflow_runs (id, client_id, workflow, state, current_state, correlation_id, created_at, updated_at) SELECT max(id) || 'x', 'archive', 'chase-parcel', 'WAITING', 'await-parcel', 'c', now(), now() FROM fw_workflow_runs")
+    kept_runs = rows("SELECT count(*) FROM fw_workflow_runs WHERE client_id <> 'archive'")
     clients["archive"].update(status="INACTIVE", enabled=False, revision=6, offboarding={"id": "cof_e2e2", "announcedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "offboardDate": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 90 * 86400))})
     announce()
     last = rows("SELECT latest_export_run_id FROM fw_clients WHERE client_id = 'archive'")
@@ -974,15 +977,17 @@ try:
     rows("UPDATE fw_clients SET purge_at = now() - interval '1 minute', version = version + 1 WHERE client_id = 'archive'")
     check("nor before the client has its export", (timer(), standing(), leaving), ((200, {"ack": True}), "OFFBOARDING EXPORT_NOT_DONE", []))
     do_run(last)
+    check("which has its workflows too", rows("SELECT string_agg(f->>'name', ',' ORDER BY f->>'name') FROM fw_long_runs r, jsonb_array_elements(r.checkpoint->'files') f WHERE r.id = '%s' AND f->>'hook' = 'workflows'" % last), "runs-0000.ndjson")
     twist["claim"] = "CANCELLED"
     check("nor when the platform says no", (timer(), standing(), leaving), ((200, {"ack": True}), "OFFBOARDING CLAIM_REFUSED", [("cof_e2e2/claim", {})]))
     twist["claim"] = "ACCEPTED"
     check("the purge begins", (timer(), standing()), ((200, {"ack": True}), "PURGING -"))
     purge = rows("SELECT run_id FROM fw_clients WHERE client_id = 'archive'")
     check("and deletes everything of this client", (do_run(purge)[0], standing(), rows("SELECT count(*) FROM orders WHERE client_id = 'archive'"), rows("SELECT count(*) FROM orders WHERE client_id <> 'archive'"), rows("SELECT string_agg(kind, ',') FROM fw_long_runs WHERE client_id = 'archive'")), (200, "PURGED -", "0", kept_orders, "client-lifecycle"))
+    check("its workflows too", (rows("SELECT count(*) FROM fw_workflow_runs WHERE client_id = 'archive'"), rows("SELECT count(*) FROM fw_workflow_runs")), ("0", kept_runs))
     proof = json.loads(rows("SELECT to_jsonb(p) FROM fw_client_purges p"))
     counts = {f"{h['point']} {h['name']}": h["count"] for h in proof["hooks"]}
-    check("which its proof says", (proof["offboarding_id"], proof["purge_run_id"], proof["key_destroyed_at"] is not None, proof["forced_by"], int(counts["on-purge orders"]) >= 250, counts["key data-key"], counts["objects objects:photos:clients/{client}/exports/"]), ("cof_e2e2", purge, True, None, True, 1, 2))
+    check("which its proof says", (proof["offboarding_id"], proof["purge_run_id"], proof["key_destroyed_at"] is not None, proof["forced_by"], int(counts["on-purge orders"]) >= 250, counts["on-purge workflows"], counts["key data-key"], counts["objects objects:photos:clients/{client}/exports/"]), ("cof_e2e2", purge, True, None, True, 1, 1, 3))
     check("the platform is told", (do_run(proof["id"], what="client-lifecycle:report", to="client-lifecycle")[:2], [p for p, _ in leaving], sorted(leaving[-1][1]), rows("SELECT reported_at IS NOT NULL FROM fw_client_purges")), ((200, {"ack": True}), ["cof_e2e2/claim", "cof_e2e2/claim", "cof_e2e2/report"], ["keyDestroyedAt", "noCopyAfter", "purgeStartedAt", "purgedAt"], "t"))
     check("nobody of it gets in, not to its export either", (reads("archive")[0], exported().status, reads("archive", tier="ANCHOR")[0]), (403, 403, 403))
     before = [metrics()[name] for name in (DONE, "orders_pieces_total", RECORDED)]

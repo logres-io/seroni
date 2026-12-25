@@ -1,0 +1,18 @@
+/// The workflow runs of a client leave with it: in the files that it takes, and in what is deleted.
+Package {
+    name: "seroni.clients.workflows"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.clients", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "seroni.data", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "seroni.longrun", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+    test_deps: [
+        Dep { name: "seroni.workflow", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

@@ -48,6 +48,7 @@ seroni-objectstore = { workspace = true, features = ["routes"] }
 seroni-partitions = { workspace = true }
 seroni-secrets = { workspace = true }
 seroni-test = { workspace = true }
+seroni-workflow = { workspace = true, features = ["client-lifecycle"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
 

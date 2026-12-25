@@ -1,0 +1,118 @@
+/// The workflow runs of a client that leaves (workflows contract, section 10): two hooks for your layer of `seroni.clients.Hooks`.
+namespace seroni.clients.workflows
+
+/// The name of both hooks, and the folder of the files.
+pub const NAME: str = "workflows"
+priv const PAGE: i64 = 200
+
+/// Put these among those of `Hooks.all`, before the hooks of your own: what is declared last is deleted first.
+pub fn hooks() -> Vec<seroni.clients.Hook> {
+    [seroni.clients.Hook { at: .Export, name: NAME.clone() }, seroni.clients.Hook { at: .Purge, name: NAME.clone() }]
+}
+
+@derive(std.Json)
+priv struct Place { after: str = "", total: i64 = 0 }
+
+/// For `Hooks.step`, when `s.name` is `NAME`. The export has the client's runs and their ledger, as NDJSON, and never what a run was given,
+/// what it holds or what an error said. The purge deletes the client's rows of all six tables; a run that still goes on ends with that.
+pub fn step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.clients.HookStep) -> seroni.clients.Did needs { std.sys.Net, std.sys.Poll } fails { seroni.longrun.Failed, seroni.Error } {
+    let at = s.checkpoint<Place>()? ?? Place {}
+    match s.at {
+        .Export => exported(mut tx, cx.client, at, s.number)?
+        .Purge => purged(mut tx, cx.client, at)?
+        _ => fail seroni.longrun.failed("the hook $NAME is for the export and the purge")
+    }
+}
+
+@derive(std.Json)
+priv struct RunLine {
+    id: str, workflow: str, version: i64, state: str, currentState: str,
+    @std.Json(omit_empty: true) startedBy: Option<str>,
+    correlationId: str, createdAt: str,
+    @std.Json(omit_empty: true) startedAt: Option<str>,
+    @std.Json(omit_empty: true) finishedAt: Option<str>,
+    @std.Json(omit_empty: true) errorCode: Option<str>,
+}
+@derive(std.Json)
+priv struct LedgerLine {
+    runId: str, seq: i64, stateName: str, stateKind: str, outcome: str,
+    @std.Json(omit_empty: true) nextState: Option<str>,
+    @std.Json(omit_empty: true) signalToken: Option<str>,
+    attempts: i64,
+    @std.Json(omit_empty: true) errorCode: Option<str>,
+    @std.Json(omit_empty: true) actorId: Option<str>,
+    startedAt: str, finishedAt: str, durationMs: i64,
+}
+
+priv const RUNS: str = r"SELECT id, workflow, version, state, current_state, started_by, correlation_id, (extract(epoch FROM created_at) * 1000000)::bigint,
+    (extract(epoch FROM started_at) * 1000000)::bigint, (extract(epoch FROM finished_at) * 1000000)::bigint, error_code
+    FROM fw_workflow_runs WHERE client_id = $1 AND id > $2 ORDER BY id LIMIT 200"
+priv const LEDGER: str = r"SELECT run_id, seq, state_name, state_kind, outcome, next_state, signal_token, attempts, error_code, actor_id,
+    (extract(epoch FROM started_at) * 1000000)::bigint, (extract(epoch FROM finished_at) * 1000000)::bigint, duration_ms
+    FROM fw_workflow_transitions WHERE client_id = $1 AND run_id IN (SELECT jsonb_array_elements_text($2::jsonb)) ORDER BY run_id, seq"
+
+priv fn asked(mut tx: pg.Conn, s: seroni.data.Statement) -> Vec<seroni.data.Row> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    seroni.data.query(mut tx, s) catch { e => fail seroni.internal("DATABASE", "$e") }
+}
+priv fn moment(r: seroni.data.Row, column: u64) -> Option<str> fails { seroni.data.BadColumn } {
+    let us = match r.opt_text(column)? { .Some(t) => std.num.parse_i64(t) ?? fail seroni.data.BadColumn { column, wanted: "a moment" }, .None => return .None }
+    .Some(seroni.instant_text(std.time.Timestamp { ns: us * 1000 }))
+}
+
+/// One page of runs, a file for them and one for their ledger.
+priv fn exported(mut tx: pg.Conn, client: str, at: Place, number: i64) -> seroni.clients.Did needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    let page = asked(mut tx, seroni.data.Statement.new(RUNS).bind(client).bind(at.after))?
+    let (runs, ids): (str, Vec<str>) = ("", [])
+    for r in page {
+        let line = try {
+            RunLine {
+                id: r.text(0)?, workflow: r.text(1)?, version: r.i64(2)?, state: r.text(3)?, currentState: r.text(4)?, startedBy: r.opt_text(5)?, correlationId: r.text(6)?,
+                createdAt: moment(r, 7)? ?? "", startedAt: moment(r, 8)?, finishedAt: moment(r, 9)?, errorCode: r.opt_text(10)?,
+            }
+        } catch { e => fail seroni.data.bad_column(e) }
+        ids.push(line.id.clone())
+        runs.push("${std.json.encode(line)}\n")
+    }
+    let ledger = ""
+    for r in asked(mut tx, seroni.data.Statement.new(LEDGER).bind(client).bind(std.json.encode(ids)))? {
+        let line = try {
+            LedgerLine {
+                runId: r.text(0)?, seq: r.i64(1)?, stateName: r.text(2)?, stateKind: r.text(3)?, outcome: r.text(4)?, nextState: r.opt_text(5)?, signalToken: r.opt_text(6)?,
+                attempts: r.i64(7)?, errorCode: r.opt_text(8)?, actorId: r.opt_text(9)?, startedAt: moment(r, 10)? ?? "", finishedAt: moment(r, 11)? ?? "", durationMs: r.i64(12)?,
+            }
+        } catch { e => fail seroni.data.bad_column(e) }
+        ledger.push("${std.json.encode(line)}\n")
+    }
+    let total = at.total + ids.len().to_i64()
+    let did = if ids.len().to_i64() == PAGE { seroni.clients.not_yet(Place { after: ids[ids.len() - 1].clone(), total }) } else { seroni.clients.finished(total) }
+    for (name, text) in [("runs", runs), ("transitions", ledger)] {
+        if !text.is_empty() { did = did.with_file("$name-${"0".repeat(std.num.max(4 - "$number".len().to_i64(), 0).to_u64())}$number.ndjson", "application/x-ndjson", std.bytes.of_str(text).view_of().to_vec()) }
+    }
+    did
+}
+
+/// One page of runs with everything of theirs. Taking the lock of a run that goes on waits for the delivery that works on it, and turns
+/// the next one away, which then finds no run. The last step sweeps all six tables.
+priv fn purged(mut tx: pg.Conn, client: str, at: Place) -> seroni.clients.Did needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    let page = asked(mut tx, seroni.data.Statement.new("SELECT id, CASE WHEN state IN ('COMPLETED', 'FAILED', 'CANCELLED') THEN 'ended' ELSE 'active' END FROM fw_workflow_runs WHERE client_id = $$1 ORDER BY id LIMIT $PAGE").bind(client))?
+    let ids: Vec<str> = []
+    for r in page {
+        let (id, state) = try { (r.text(0)?, r.text(1)?) } catch { e => fail seroni.data.bad_column(e) }
+        if state == "active" { let _ = asked(mut tx, seroni.data.Statement.new("SELECT pg_advisory_xact_lock(hashtext('fw_workflow_run'), hashtext($$1))").bind(id))? }
+        ids.push(id)
+    }
+    let more = ids.len().to_i64() == PAGE
+    let these = std.json.encode(ids)
+    let gone = 0i64
+    // The runs last: a run is found again until everything of it is gone.
+    for (table, run) in [("waits", "run_id"), ("unique_keys", "run_id"), ("attributes", "run_id"), ("resumes", "run_id"), ("transitions", "run_id"), ("runs", "id")] {
+        let all = "DELETE FROM fw_workflow_$table WHERE client_id = $$1"
+        let s = if more { seroni.data.Statement.new("$all AND $run IN (SELECT jsonb_array_elements_text($$2::jsonb))").bind(client).bind(these) } else { seroni.data.Statement.new(all).bind(client) }
+        gone = seroni.data.exec(mut tx, s) catch { e => fail seroni.internal("DATABASE", "$e") }
+    }
+    let total = at.total + gone
+    if more { return seroni.clients.not_yet(Place { total }) }
+    let left = asked(mut tx, seroni.data.Statement.new("SELECT count(*) FROM fw_workflow_runs WHERE client_id = $$1").bind(client))?
+    let left = left[0].i64(0) catch { e => fail seroni.data.bad_column(e) }
+    seroni.clients.finished(total).remaining(left)
+}

@@ -217,7 +217,10 @@ Written after a review found that the four engines had drifted apart here and no
   - *Added 2026-12-18 (Go):* with `fwui.WorkflowPush(listeners)` and a push gateway given to the UI module, the component is in gateway mode while the run is active: it holds a push listener for the run's topic, and each push fetches one render from `GET {prefix}/workflows/{id}/refresh` ([server-rendered UI](server-rendered-ui.md) section 21 rule 7). The ticket is minted under the declared push rules, so declare `workflow.TopicPattern`. Without a gateway the stream above is unchanged.
   - `wf.PendingWaits(ctx, cx, filter)` queries active waits for building authenticated approval/task inboxes.
 - **Client lifecycle (`wf.RegisterClientLifecycle(registry)`):**
-  - Registers `OnExport` (writes client's workflow runs & transitions NDJSON) and `OnPurge` (cancels active runs, deletes client rows from all six `fw_workflow_*` tables).
+  - Registers `OnExport` (writes client's workflow runs & transitions NDJSON) and `OnPurge` (cancels active runs, deletes client rows from all six `fw_workflow_*` tables), both under the name `workflows`. Java `registerClientLifecycle`, TypeScript the same, Rust `Workflows::register_client_lifecycle` (crate feature `client-lifecycle`), Blood `seroni.clients.workflows`.
+  - The export writes `runs-NNNN.ndjson` and `transitions-NNNN.ndjson`, 200 runs a step, never the input, data, output or an error's message.
+  - The purge deletes 200 runs a step with everything of theirs, the row of the run last, and sweeps all six tables in its last step. It first takes the lock of each run that has not ended: it waits for a delivery that is running it, so that nothing the delivery writes is left behind. *(2026-12-25: until then Go and Java exported no transitions and took no locks, and Rust had neither hook.)*
+  - An application that registers neither keeps a purged client's runs until their partitions are dropped.
 
 ## 11. Configuration and code
 

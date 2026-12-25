@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Error as IoError;
+use std::str::from_utf8;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -40,10 +41,10 @@ use seroni_core::config::Environment;
 use seroni_core::health::Health;
 use seroni_core::{
     AppBuilder, AppName, ApplicationCode, Boot, BoxFuture, ClientId, Clock, Context, Declarations,
-    FixedClock, ManualClock, Module, ModuleId, Permission, PrincipalId, PrincipalKind, Secret,
+    FixedClock, Ids, ManualClock, Module, ModuleId, Permission, PrincipalId, PrincipalKind, Secret,
     StartupError, parse_instant,
 };
-use seroni_db::{DatabaseModule, Databases, Db};
+use seroni_db::{DatabaseModule, Databases, Db, PgTimestamptz, migrations};
 use seroni_http::{DispatcherConfig, Request, RouteOptions, Router, TestClient, json_response};
 use seroni_locks::MemoryLockStore;
 use seroni_logres::{
@@ -60,8 +61,10 @@ use seroni_partitions::{PartitionManager, PassTrigger};
 use seroni_protect::{OpenOutcome, ProtectModule, ProtectedField, ProtectedValue, Protector};
 use seroni_secrets::{MemorySecretStore, SecretsResolverBuilder};
 use seroni_usecase::{ErrorCode, OutboxModule};
+use seroni_workflow::{WorkflowConfig, Workflows};
 use sqlx::Row;
 use tokio::net::TcpListener;
+use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
 const APP: &str = "orders";
@@ -2438,4 +2441,166 @@ async fn a_near_date_waits_also_when_another_run_cleared_its_failure() {
     rig.platform.run().await.unwrap();
     let row = rig.registry.state(&acme).await.unwrap().unwrap();
     assert_eq!(row.state, ClientState::Purged);
+}
+
+/// Workflow runs leave with their client: `Workflows::register_client_lifecycle`.
+#[tokio::test]
+async fn the_workflow_runs_of_a_client_are_exported_and_purged() {
+    let mut rig = start_rig(RigOptions::default()).await;
+    let pool = rig.db.pool().clone();
+    migrations::apply("main", &pool, &[seroni_workflow::migration_set()])
+        .await
+        .unwrap();
+    let clock: Arc<dyn Clock> = rig.clock.clone();
+    PartitionManager::new(
+        rig.db.clone(),
+        seroni_workflow::tables(SignedDuration::from_hours(180 * 24)),
+        clock.clone(),
+    )
+    .unwrap()
+    .run_pass(PassTrigger::Manual, Some("init"))
+    .await
+    .unwrap();
+    Workflows::new(rig.db.clone(), clock.clone(), WorkflowConfig::default())
+        .register_client_lifecycle(&rig.registry)
+        .unwrap();
+
+    // a waiting run of each client with a row in every table, and 250 ended runs of acme
+    let ids = Ids::new(clock);
+    let mut active = Vec::new();
+    for client in ["beta", "acme"] {
+        rig.platform.serve(&cid(client));
+        let run = ids.generate_with("wfr").unwrap();
+        for sql in [
+            "INSERT INTO fw_workflow_runs (id, client_id, workflow, state, current_state, correlation_id, data, created_at, updated_at) \
+             VALUES ($1, $2, 'leave', 'WAITING', 'wait', 'corr', '{\"a\":\"secret\"}', $3, $3)",
+            "INSERT INTO fw_workflow_transitions (run_id, seq, client_id, state_name, state_kind, outcome, actor_id, started_at, finished_at) \
+             VALUES ($1, 1, $2, 'wait', 'WAIT', 'WAIT', 'usr_1', $3, $3)",
+            "INSERT INTO fw_workflow_resumes (run_id, token, seq, client_id, created_at) VALUES ($1, 't', 1, $2, $3)",
+            "INSERT INTO fw_workflow_attributes (run_id, name, client_id, value, updated_at) VALUES ($1, 'order', $2, 'o1', $3)",
+            "INSERT INTO fw_workflow_unique_keys (client_id, workflow, unique_key, run_id, created_at) VALUES ($2, 'leave', 'k', $1, $3)",
+            "INSERT INTO fw_workflow_waits (client_id, token, run_id, created_at) VALUES ($2, 't', $1, $3)",
+        ] {
+            sqlx::query(sql)
+                .bind(&run)
+                .bind(client)
+                .bind(PgTimestamptz(rig.clock.now()))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        active.push(run);
+    }
+    let run = active.pop().unwrap();
+    sqlx::query(
+        "INSERT INTO fw_workflow_runs (id, client_id, workflow, state, current_state, correlation_id, created_at, updated_at) \
+         SELECT id || lpad(g::text, 4, '0'), client_id, workflow, 'COMPLETED', 'done', 'copy', created_at, created_at \
+         FROM fw_workflow_runs, generate_series(1, 250) g WHERE client_id = 'acme'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let rows = async |client: &str| {
+        let mut out = Vec::new();
+        for t in [
+            "runs",
+            "transitions",
+            "resumes",
+            "attributes",
+            "unique_keys",
+            "waits",
+        ] {
+            let n: i64 = sqlx::query_scalar(&format!(
+                "SELECT count(*) FROM fw_workflow_{t} WHERE client_id = $1"
+            ))
+            .bind(client)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            out.push(n);
+        }
+        out
+    };
+    assert_eq!(rows("acme").await, [251, 1, 1, 1, 1, 1]);
+    rig.platform.run().await.unwrap();
+
+    let acme = cid("acme");
+    let date = rig.clock.now() + SignedDuration::from_hours(45 * 24);
+    rig.platform.offboard(&acme, date);
+    rig.platform.run().await.unwrap();
+    let export = rig
+        .registry
+        .latest_export(&client_ctx("acme"))
+        .await
+        .unwrap()
+        .unwrap();
+    let store = rig.stores.get("exports").unwrap();
+    let mut text = String::new();
+    let mut names = Vec::new();
+    for f in export.files.iter().filter(|f| f.hook == "workflows") {
+        names.push(f.name.split('-').next().unwrap().to_owned());
+        let object = store.get_object(&f.key).await.unwrap().unwrap();
+        text.push_str(from_utf8(&object.content).unwrap());
+    }
+    assert_eq!(names, ["runs", "transitions", "runs"]);
+    assert_eq!(
+        text.lines()
+            .filter(|l| l.starts_with(&format!("{{\"id\":\"{run}")))
+            .count(),
+        251
+    );
+    let at = base_time();
+    assert!(text.contains(&format!(
+        "{{\"runId\":\"{run}\",\"seq\":1,\"stateName\":\"wait\",\"stateKind\":\"WAIT\",\"outcome\":\"WAIT\",\
+         \"attempts\":1,\"actorId\":\"usr_1\",\"startedAt\":\"{at}\",\"finishedAt\":\"{at}\",\"durationMs\":0}}\n"
+    )), "{text:.400}");
+    assert!(!text.contains("secret") && !text.contains(&active[0]));
+
+    // a delivery is running the active run: the purge waits for it, and leaves nothing it wrote
+    rig.advance_days(43).await;
+    let mut delivery = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(format!("fw_wf:{run}"))
+        .execute(&mut *delivery)
+        .await
+        .unwrap();
+    let writes = async {
+        let mut waits = false;
+        for _ in 0..4000 {
+            let n: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if n > 0 {
+                waits = true;
+                break;
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
+        sqlx::query(
+            "INSERT INTO fw_workflow_transitions (run_id, seq, client_id, state_name, state_kind, outcome, started_at, finished_at) \
+             VALUES ($1, 99, 'acme', 'x', 'TX', 'GOTO', now(), now())",
+        )
+        .bind(&run)
+        .execute(&mut *delivery)
+        .await
+        .unwrap();
+        delivery.commit().await.unwrap();
+        waits
+    };
+    let (ran, waited) = tokio::join!(rig.platform.run(), writes);
+    ran.unwrap();
+    assert!(waited, "the purge did not wait for the delivery");
+    assert_eq!(
+        rig.registry.state(&acme).await.unwrap().unwrap().state,
+        ClientState::Purged
+    );
+    assert_eq!(rows("acme").await, [0; 6]);
+    assert_eq!(rows("beta").await, [1; 6]);
+    let proof = rig.registry.proofs(&acme).await.unwrap().remove(0);
+    let count = proof.hooks.iter().find(|h| h.name == "workflows").unwrap();
+    assert_eq!((count.count, count.remaining), (251, 0));
 }

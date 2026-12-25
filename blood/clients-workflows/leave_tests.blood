@@ -1,0 +1,76 @@
+/// The runs of a client that leaves, on a real PostgreSQL (`SERONI_TEST_DATABASE_URL`).
+namespace seroni.clients.workflows
+
+/// A run that waits, of `acme` and of `beta`, each with a row in all six tables, and 250 ended runs of `acme`.
+priv const SEED: str = r"CREATE TABLE d1 PARTITION OF fw_workflow_runs DEFAULT; CREATE TABLE d2 PARTITION OF fw_workflow_transitions DEFAULT;
+    CREATE TABLE d3 PARTITION OF fw_workflow_resumes DEFAULT; CREATE TABLE d4 PARTITION OF fw_workflow_attributes DEFAULT;
+    INSERT INTO fw_workflow_runs (id, client_id, workflow, state, current_state, correlation_id, started_by, data, error_message, created_at, updated_at)
+        SELECT 'wfr_' || c, c, 'leave', 'WAITING', 'wait', 'corr', 'usr_1', jsonb_build_object('a', 'secret'), 'secret', '2026-12-18T09:00:00Z', '2026-12-18T09:00:00Z' FROM unnest(ARRAY['acme', 'beta']) c;
+    INSERT INTO fw_workflow_transitions (run_id, seq, client_id, state_name, state_kind, outcome, actor_id, started_at, finished_at)
+        SELECT id, 1, client_id, 'wait', 'WAIT', 'WAIT', 'usr_1', created_at, created_at FROM fw_workflow_runs;
+    INSERT INTO fw_workflow_resumes (run_id, token, seq, client_id, created_at) SELECT id, 't', 1, client_id, created_at FROM fw_workflow_runs;
+    INSERT INTO fw_workflow_attributes (run_id, name, client_id, value, updated_at) SELECT id, 'order', client_id, 'o1', created_at FROM fw_workflow_runs;
+    INSERT INTO fw_workflow_unique_keys (client_id, workflow, unique_key, run_id, created_at) SELECT client_id, 'leave', 'k', id, created_at FROM fw_workflow_runs;
+    INSERT INTO fw_workflow_waits (client_id, token, run_id, created_at) SELECT client_id, 't', id, created_at FROM fw_workflow_runs;
+    INSERT INTO fw_workflow_runs (id, client_id, workflow, state, current_state, correlation_id, created_at, updated_at, finished_at)
+        SELECT id || lpad(g::text, 4, '0'), client_id, workflow, 'COMPLETED', 'done', 'corr', created_at, created_at, created_at FROM fw_workflow_runs, generate_series(1, 250) g WHERE client_id = 'acme';
+    INSERT INTO fw_workflow_waits (client_id, token, run_id, created_at) VALUES ('acme', 'u', 'wfr_acme0230', now())"
+priv const LEFT: str = r"SELECT concat_ws(' ', (SELECT count(*) FROM fw_workflow_runs WHERE client_id = $1), (SELECT count(*) FROM fw_workflow_transitions WHERE client_id = $1),
+    (SELECT count(*) FROM fw_workflow_resumes WHERE client_id = $1), (SELECT count(*) FROM fw_workflow_attributes WHERE client_id = $1),
+    (SELECT count(*) FROM fw_workflow_unique_keys WHERE client_id = $1), (SELECT count(*) FROM fw_workflow_waits WHERE client_id = $1))"
+
+priv fn left_of(mut db: pg.Conn, client: str) -> str needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    asked(mut db, seroni.data.Statement.new(LEFT).bind(client))?[0].text(0) ?? "?"
+}
+priv fn file(name: str, text: str, move d: seroni.clients.Did) -> seroni.clients.Did { d.with_file(name, "application/x-ndjson", std.bytes.of_str(text).view_of().to_vec()) }
+
+priv fn line_of(id: str, n: u64) -> str {
+    let (state, step) = if n == 0 { ("WAITING", "wait\",\"startedBy\":\"usr_1") } else { ("COMPLETED", "done") }
+    let end = if n == 0 { "" } else { ",\"finishedAt\":\"2026-12-18T09:00:00Z\"" }
+    "{\"id\":\"wfr_$id\",\"workflow\":\"leave\",\"version\":1,\"state\":\"$state\",\"currentState\":\"$step\",\"correlationId\":\"corr\",\"createdAt\":\"2026-12-18T09:00:00Z\"$end}\n"
+}
+
+test "the files have the client's runs and their ledger, and the purge leaves nothing and waits for who works on a run" {
+    provide { std.sys.Host } {
+        let config = pg.Config.from_url(std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable")?
+        {
+            let first = pg.connect(config)?
+            defer pg.Conn.close(move first)
+            let _ = first.simple_query("SET client_min_messages = warning")?
+            let _ = first.simple_query("DROP DATABASE IF EXISTS cl_workflows WITH (FORCE)")?
+            let _ = first.simple_query("CREATE DATABASE cl_workflows")?
+        }
+        config.database = "cl_workflows"
+        let db = pg.connect(config)?
+        defer pg.Conn.close(move db)
+        let _ = seroni.data.migrate(mut db, seroni.workflow.migrations())?
+        let _ = db.simple_query(SEED)?
+        assert left_of(mut db, "acme")? == "251 1 1 1 1 2"
+
+        // Pages of 200. The first has the ledger, because only that run has one.
+        let done = [("acme${if n == 0 { "" } else { "${"0".repeat(4 - "$n".len())}$n" }}", n) for n in 0..251]
+        let (one, two) = ("", "")
+        for (id, n) in done { if n < 200 { one.push(line_of(id, n)) } else { two.push(line_of(id, n)) } }
+        let ledger = "{\"runId\":\"wfr_acme\",\"seq\":1,\"stateName\":\"wait\",\"stateKind\":\"WAIT\",\"outcome\":\"WAIT\",\"attempts\":1,\"actorId\":\"usr_1\",\"startedAt\":\"2026-12-18T09:00:00Z\",\"finishedAt\":\"2026-12-18T09:00:00Z\",\"durationMs\":0}\n"
+        let place = Place { after: "wfr_acme0199", total: 200 }
+        assert exported(mut db, "acme", Place {}, 3)? == file("transitions-0003.ndjson", ledger, file("runs-0003.ndjson", one, seroni.clients.not_yet(place)))
+        assert exported(mut db, "acme", place, 12)? == file("runs-0012.ndjson", two, seroni.clients.finished(251))
+        assert exported(mut db, "nobody", Place {}, 1)? == seroni.clients.finished(0)
+
+        // Somebody works on the run that goes on.
+        let _ = db.simple_query("SET lock_timeout = '100ms'")?
+        {
+            let other = pg.connect(config)?
+            defer pg.Conn.close(move other)
+            let _ = other.simple_query("BEGIN; SELECT pg_advisory_xact_lock(hashtext('fw_workflow_run'), hashtext('wfr_acme'))")?
+            assert (try purged(mut db, "acme", Place {})) is .Err(_)
+            let _ = other.simple_query("COMMIT")?
+        }
+        assert purged(mut db, "acme", Place {})? == seroni.clients.not_yet(Place { total: 200 })
+        // Of the runs that are still there, nothing is gone.
+        assert left_of(mut db, "acme")? == "51 0 0 0 0 1"
+        assert purged(mut db, "acme", Place { total: 200 })? == seroni.clients.finished(251).remaining(0)
+        assert left_of(mut db, "acme")? == "0 0 0 0 0 0" && left_of(mut db, "beta")? == "1 1 1 1 1 1"
+        assert ["${h.at} ${h.name}" for h in hooks()] == ["Moment.Export workflows", "Moment.Purge workflows"]
+    }
+}

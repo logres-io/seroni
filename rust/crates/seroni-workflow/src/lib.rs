@@ -25,6 +25,8 @@
 mod ended;
 mod engine;
 mod kind;
+#[cfg(feature = "client-lifecycle")]
+mod lifecycle;
 mod module;
 mod push;
 mod repair;

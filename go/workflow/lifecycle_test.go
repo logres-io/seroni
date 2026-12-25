@@ -187,6 +187,19 @@ func TestClientLifecycleExportAndPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// 250 ended copies of acme's run, so that both hooks need more than one page
+	for _, q := range []string{
+		`INSERT INTO fw_workflow_runs (id, client_id, workflow, state, current_state, correlation_id, created_at, updated_at, finished_at)
+		 SELECT id || lpad(g::text, 4, '0'), client_id, workflow, 'COMPLETED', 'done', 'copy', created_at, created_at, created_at
+		 FROM fw_workflow_runs, generate_series(1, 250) g WHERE client_id = 'acme'`,
+		`INSERT INTO fw_workflow_transitions (run_id, seq, client_id, state_name, state_kind, outcome, started_at, finished_at)
+		 SELECT id, 1, client_id, 'done', 'TX', 'COMPLETED', created_at, created_at FROM fw_workflow_runs WHERE correlation_id = 'copy'`,
+	} {
+		if _, err := db.Pool().Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// 1. Export acme's workflow runs via clientlifecycle.
 	if _, err := reg.StartExport(ctx, cxAcme); err != nil {
 		t.Fatal(err)
@@ -202,18 +215,29 @@ func TestClientLifecycleExportAndPurge(t *testing.T) {
 	if !ok || store == nil {
 		t.Fatal("missing exports store")
 	}
-	var exportedNDJSON string
+	var exportedNDJSON, exportedTransitions string
 	for _, f := range exp.Files {
-		if f.Hook == "workflows" && strings.HasPrefix(f.Name, "runs-") {
+		if f.Hook == "workflows" {
 			data, foundObj, err := store.Get(ctx, f.Key)
 			if err != nil || !foundObj {
 				t.Fatalf("get export %s: found=%v err=%v", f.Key, foundObj, err)
 			}
-			exportedNDJSON = string(data)
+			if strings.HasPrefix(f.Name, "transitions-") {
+				exportedTransitions += string(data)
+			} else {
+				exportedNDJSON += string(data)
+			}
 		}
 	}
 	if !strings.Contains(exportedNDJSON, startedA.ID()) || !strings.Contains(exportedNDJSON, "lifecycle-wf") {
 		t.Fatalf("expected exported workflow NDJSON to contain %q, got %q", startedA.ID(), exportedNDJSON)
+	}
+
+	if n := strings.Count(exportedNDJSON, "\n"); n != 251 || strings.Contains(exportedNDJSON, startedB.ID()) {
+		t.Fatalf("%d runs exported", n)
+	}
+	if n := strings.Count(exportedTransitions, "\n"); n < 250 || !strings.Contains(exportedTransitions, `"runId":"`+startedA.ID()+`0250","seq":1,"stateName":"done"`) {
+		t.Fatalf("%d transitions exported: %.300s", n, exportedTransitions)
 	}
 
 	// 2. Offboard and purge acme; verify all 6 fw_workflow_* tables are empty for acme while beta is untouched.
@@ -225,7 +249,37 @@ func TestClientLifecycleExportAndPurge(t *testing.T) {
 	if err := parts.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := clPlat.Run(ctx); err != nil {
+	// a delivery is running acme's active run: the purge waits for it, and leaves nothing it wrote
+	turn, err := db.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := turn.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('fw_workflow_run'), hashtext($1))", startedA.ID()); err != nil {
+		t.Fatal(err)
+	}
+	purged := make(chan error, 1)
+	go func() {
+		_, err := clPlat.Run(ctx)
+		purged <- err
+	}()
+	waiting := 0
+	for end := time.Now().Add(20 * time.Second); waiting == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if waiting == 0 {
+		t.Error("the purge did not wait for the delivery")
+	}
+	if _, err := turn.Exec(ctx, `INSERT INTO fw_workflow_transitions (run_id, seq, client_id, state_name, state_kind, outcome, started_at, finished_at)
+		VALUES ($1, 99, 'acme', 'x', 'TX', 'GOTO', now(), now())`, startedA.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if err := turn.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-purged; err != nil {
 		t.Fatal(err)
 	}
 

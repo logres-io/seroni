@@ -13,8 +13,13 @@ priv struct Deleted { orders: i64 }
 priv struct Written { after: str, files: i64, orders: i64 }
 
 pub layer ClientWork: seroni.clients.Hooks needs { seroni.objectstore.Stores, std.sys.Net, std.sys.Poll } {
-    fn all() -> Vec<seroni.clients.Hook> { [seroni.clients.Hook { at: .Suspension, name: "close-links" }, seroni.clients.Hook { at: .Export, name: "orders" }, seroni.clients.Hook { at: .Purge, name: "orders" }] }
+    fn all() -> Vec<seroni.clients.Hook> {
+        let all = seroni.clients.workflows.hooks()
+        for h in [seroni.clients.Hook { at: .Suspension, name: "close-links" }, seroni.clients.Hook { at: .Export, name: "orders" }, seroni.clients.Hook { at: .Purge, name: "orders" }] { all.push(h.clone()) }
+        all
+    }
     fn step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.clients.HookStep) -> seroni.clients.Did fails { seroni.longrun.Failed, seroni.Error } {
+        if s.name == seroni.clients.workflows.NAME { return seroni.clients.workflows.step(mut tx, cx, s)? }
         if s.at == .Purge { return delete_orders(mut tx, cx, s)? }
         if s.at == .Export { return orders_file(mut tx, cx, s)? }
         let before = (s.checkpoint<Closed>()? ?? Closed { links: 0 }).links

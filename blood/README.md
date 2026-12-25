@@ -31,6 +31,7 @@ writes, because the port is not released.
 | `process` (`seroni.process`) | process managers: flows that events of many systems move on; the graph, its diagram and the decisions |
 | `metering` (`seroni.metering`) | what each client uses: records written with the change, and quota checks before the work |
 | `clients` (`seroni.clients`) | which clients are served now: the registry, the gate in front of requests and deliveries, and the comparison with the platform |
+| `clients-workflows` (`seroni.clients.workflows`) | the workflow runs of a client that leaves: in its export, and deleted by its purge |
 | `logres-clients` (`seroni.logres.clients`) | the platform's answers about clients, and its announcements |
 | `measure` (`seroni.measure`) | exact decimals, money in a currency, quantities in units, packaging, prices per unit |
 | `longrun` (`seroni.longrun`) | long-running operations: work that a request starts and a person waits for, in steps, with progress, a cancel and a result |
@@ -548,6 +549,10 @@ plan.step(seroni.workflow.resume("parcel:${cmd.id}", news))
 To set it up: `seroni.workflow.migrations()`, and `seroni.workflow.tables(…)` among the tables of `seroni.partitions`; provide `seroni.workflow.Steps`, your
 `States` and `seroni.logres.workflows.Logged`; add `WithWorkflows`; and serve with `seroni.logres.workflows.serve`, which
 looks every 5 minutes for runs whose wake-up was lost. The settings are the `workflow.*` ones of the other languages.
+
+When clients can leave, put `seroni.clients.workflows.hooks()` first in `Hooks.all`, and give the steps with the name `seroni.clients.workflows.NAME` to
+`seroni.clients.workflows.step`. Their export then has their runs with the ledger, never the input, the data or the output, and their purge
+deletes them, also those that still go on.
 
 A system that has no account here can answer a wait by a signed address: `Webhooks.url(cx, token, seconds)` makes it, for 90
 days at most, and `WithWebhooks` serves it, with a rate limit that you choose. The other side posts JSON, which becomes the
@@ -1176,8 +1181,6 @@ A test provides `seroni.trace.Spans.None`.
   and every service refuses them with a 401.
 - **Operators have no page or API for clients.** `restart`, `confirm_purge_date`, `purge_without_export` and `proofs` of `seroni.clients` are for a
   route or a command of your own.
-- **The purge of a client does not delete its workflow runs.** They go when their partitions do. Until then what your states keep in
-  them stays, so delete them in a hook of `.Purge` when that is data about people.
 - **`fw_usage_recorded_total` counts a joined use case when it ends**, though its caller may still roll back. The rows are right.
 - **A step of a long run must not trap, and must stop by itself**, for the same reasons.
 - **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no

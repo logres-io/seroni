@@ -74,6 +74,13 @@ final class RunStore {
     }
   }
 
+  /** Takes the run's lock for this transaction, and waits for the delivery that has it. */
+  static void waitLock(Connection conn, String run) throws SQLException {
+    try (PreparedStatement ps = prepare(conn, "SELECT pg_advisory_xact_lock(hashtext(?))", "fw_wf:" + run)) {
+      ps.execute();
+    }
+  }
+
   // ---- the run ------------------------------------------------------------------------------
 
   /** Reads a run of {@code client}, or of any client when that is null. */

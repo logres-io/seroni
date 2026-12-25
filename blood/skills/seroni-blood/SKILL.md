@@ -270,6 +270,7 @@ branches, use a workflow.
 - What the service does when a client arrives, is suspended or returns is a `seroni.clients.Hook`, as in `examples/orders/clients.blood`. Read
   and write by `cx.client` only, in batches with `not_yet`, and so that a second run is harmless. Without hooks provide `Hooks.None`.
 - Data of a client in a new table goes into a hook of `.Export` too (`finished(n).with_file(..)`), by `cx.client` only. Never a secret, a token or a hash of one.
+- With workflows, the hooks of `seroni.clients.workflows` come first in `Hooks.all`.
 - And into a hook of `.Purge`: delete by `cx.client` only, in batches with `not_yet`, and what belongs to a row in an object store with it.
   Never call a purge from a route of a client's own users, and never write one beside it. What the law says must stay is `.kept(..)`.
 - In tests provide `seroni.logres.Admission.Everyone`, and `seroni.clients.Registry.Fixed([("acme", .Active)])` where states matter.
