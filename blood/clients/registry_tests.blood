@@ -177,13 +177,14 @@ test "a client that is only missing from a list stays, one that the platform los
             assert only_active(pool, ["beta", "acme", "none"])? == ["acme"]
             // It is not asked about again, and nothing is deleted.
             assert reconcile(pool)? == Reconciled {}
-            Told.put("beta", active_one("clt_2", 2))
+            // Nothing changed on the platform but that this service may ask about it again.
+            Told.put("beta", active_one("clt_2", 1))
             assert reconcile(pool)? == Reconciled { listed: 1, differences: 1 }
-            assert text_of(pool, ROWS)? == "acme ACTIVE ACTIVE 1 1|beta ACTIVE ACTIVE 2 3"
+            assert text_of(pool, ROWS)? == "acme ACTIVE ACTIVE 1 1|beta ACTIVE ACTIVE 1 3"
             // Its code for another client is refused: the first one's data is still here.
             Told.put("beta", active_one("clt_3", 1))
             assert reconcile(pool)? == Reconciled { listed: 1 }
-            assert text_of(pool, ROWS)? == "acme ACTIVE ACTIVE 1 1|beta ACTIVE ACTIVE 2 3"
+            assert text_of(pool, ROWS)? == "acme ACTIVE ACTIVE 1 1|beta ACTIVE ACTIVE 1 3"
             assert Lines.all().contains("failure=IDENTIFIER_REUSED")
         }
     } } }

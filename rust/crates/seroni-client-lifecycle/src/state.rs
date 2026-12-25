@@ -199,7 +199,21 @@ pub struct Client {
     pub updated_at: Timestamp,
 }
 
+/// Whether the platform's answer says more than the row does. The same revision does so only for a
+/// client recorded as gone: the platform knows it again, and raises no revision for that.
+pub(crate) fn is_newer(revision: i64, known: i64, platform_status: &str) -> bool {
+    revision > known || (revision == known && platform_status == PLATFORM_GONE)
+}
+
 impl Client {
+    /// The platform knows the client: it is no longer one that went without an offboarding.
+    pub(crate) fn forget_gone(&mut self) {
+        if self.failure_code.as_deref() == Some(FAILURE_GONE_WITHOUT_OFFBOARDING) {
+            self.failure_code = None;
+            self.failure_at = None;
+        }
+    }
+
     /// Reports whether what the platform last said is "serve".
     #[must_use]
     pub fn serves(&self) -> bool {
@@ -355,7 +369,7 @@ pub fn decide(
         };
     }
 
-    if found && answer.revision <= row.revision {
+    if found && !is_newer(answer.revision, row.revision, &row.platform_status) {
         return TransitionDecision {
             stale: true,
             ..TransitionDecision::default()

@@ -2177,6 +2177,28 @@ async fn reconcile_confirms_with_one_before_marking_client_gone() {
     );
 }
 
+/// By reconcile and by announcement, at the revision the client had.
+#[tokio::test]
+async fn a_client_the_platform_finds_again_is_served_again() {
+    let mut rig = start_rig(RigOptions::default()).await;
+    let acme = cid("acme");
+    rig.platform.serve(&acme);
+    rig.platform.run().await.unwrap();
+    for announced in [false, true] {
+        rig.platform.delete(&acme);
+        rig.platform.run().await.unwrap();
+        rig.platform.restore(&acme);
+        if !announced {
+            rig.platform.drop_announcements();
+            rig.registry.reconcile().await.unwrap();
+        }
+        rig.platform.run().await.unwrap();
+        let row = rig.registry.state(&acme).await.unwrap().unwrap();
+        assert_eq!(row.state, ClientState::Active, "announced: {announced}");
+        assert_eq!(row.failure_code, None);
+    }
+}
+
 /// Builds the lifecycle module with or without the protection module declared, with or without
 /// the protector, and in static-clients mode or not; returns the start-up error text, if any.
 async fn build_with_protection(

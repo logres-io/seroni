@@ -68,7 +68,7 @@ func (r *Registry) Reconcile(ctx context.Context) (Reconciled, error) {
 		}
 		seen[a.Client] = true
 		row, known := byCode[a.Client]
-		if known && row.PlatformID == a.PlatformID && a.Revision <= row.PlatformRevision {
+		if known && row.PlatformID == a.PlatformID && !newer(a.Revision, row.PlatformRevision, row.PlatformStatus) {
 			continue
 		}
 		changed, err := r.apply(ctx, base(), a.Client, a, true, "reconcile")

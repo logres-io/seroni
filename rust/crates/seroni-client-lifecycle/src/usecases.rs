@@ -104,6 +104,7 @@ fn take_platform(c: &mut Client, answer: &PlatformState, found: bool, now: Times
     c.platform_status.clone_from(&answer.status);
     c.platform_entitled = answer.enabled;
     c.platform_revision = answer.revision;
+    c.forget_gone();
 }
 
 fn hook_point_of(transition: &str) -> Option<HookPoint> {

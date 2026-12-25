@@ -51,7 +51,7 @@ test "what the platform's word does, by the shared vectors" {
             assert "$name: ${shown(decide(known, answer, c.field("adopt")?.as_bool()?))}" == "$name: ${wanted(c.field("expect")?)?}"
             n += 1
         }
-        assert n == 34
+        assert n == 36
     }
 }
 

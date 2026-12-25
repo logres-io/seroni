@@ -15,7 +15,7 @@ use crate::module::{ClientRegistry, LifecycleError};
 use crate::source::{PLATFORM_GONE, PlatformState};
 use crate::state::{
     Client, ClientState, FAILURE_CLAIM_REFUSED, FAILURE_DATE_TOO_NEAR, FAILURE_EXPORT_NOT_DONE,
-    FAILURE_GONE_WITHOUT_OFFBOARDING,
+    FAILURE_GONE_WITHOUT_OFFBOARDING, is_newer,
 };
 use crate::store::{read_all, read_unreported_proof_ids};
 
@@ -102,7 +102,11 @@ impl ClientRegistry {
             seen.insert(code.clone());
             if let Some(existing) = by_code.get(code)
                 && existing.platform_id == answer.platform_id
-                && answer.revision <= existing.platform_revision
+                && !is_newer(
+                    answer.revision,
+                    existing.platform_revision,
+                    &existing.platform_status,
+                )
             {
                 continue;
             }

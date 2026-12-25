@@ -161,6 +161,7 @@ impl ClientRegistry {
                 c.platform_status.clone_from(&answer.status);
                 c.platform_entitled = answer.enabled;
                 c.platform_revision = answer.revision;
+                c.forget_gone();
             }
             if !found
                 && before != PLATFORM_GONE

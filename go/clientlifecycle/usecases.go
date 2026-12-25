@@ -192,6 +192,9 @@ func takePlatform(c *Client, a PlatformState, found bool, now time.Time) {
 		return
 	}
 	c.PlatformID, c.PlatformStatus, c.PlatformEntitled, c.PlatformRevision = a.PlatformID, a.Status, a.Enabled, a.Revision
+	if c.FailureCode == FailureGoneWithoutOffboarding {
+		c.FailureCode, c.FailureAt = "", time.Time{}
+	}
 }
 
 // hookPointOf is the hook point a transition's run calls first.

@@ -147,5 +147,9 @@ final class Draft {
     platformStatus = a.status();
     platformEntitled = a.enabled();
     platformRevision = a.revision();
+    if (Transitions.FAILURE_GONE_WITHOUT_OFFBOARDING.equals(failureCode)) {
+      failureCode = null;
+      failureAt = null;
+    }
   }
 }

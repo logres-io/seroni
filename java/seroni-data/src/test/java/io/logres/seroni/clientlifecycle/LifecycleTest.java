@@ -353,6 +353,28 @@ class LifecycleTest {
   }
 
   @Test
+  void aClientThePlatformFindsAgainIsServedAgain() throws Exception {
+    try (Rig r = rig()) {
+      r.platform().serve(ACME);
+      r.run();
+      for (boolean announced : new boolean[] {true, false}) {
+        r.platform().delete(ACME);
+        r.run();
+        r.wantState(ACME, ClientState.SUSPENDED);
+        r.platform().restore(ACME);
+        if (!announced) {
+          r.platform().dropAnnouncements();
+          r.registry.reconcile();
+        }
+        r.run();
+        Client row = r.wantState(ACME, ClientState.ACTIVE);
+        assertThat(row.failureCode()).isNull();
+        assertThat(row.platformStatus()).isEqualTo(PlatformState.ACTIVE);
+      }
+    }
+  }
+
+  @Test
   void theReconcileFindsWhatAnAnnouncementWouldHaveSaid() throws Exception {
     try (Rig r = rig()) {
       r.platform().serve(ACME);

@@ -105,12 +105,12 @@ pub fn reconcile(pool: sql.pg.Pool, trace: Option<seroni.Trace> = .None) -> Reco
     let rows = every(pool) catch { e => { outcome("failed"); fail e } }
     let list = Source.list(cx, LIST_MS) catch { e => { outcome("unavailable"); fail seroni.Error { kind: .Unavailable, code: "PLATFORM_UNAVAILABLE", message: "The platform's clients could not be listed.", cause: e.why } } }
     let out = Reconciled { listed: list.len() }
-    let (by_code, seen): (Map<str, (str, i64)>, Map<str, bool>) = (Map.new(), Map.new())
-    for c in rows { by_code.insert(c.code.clone(), (c.platform_id.clone(), c.revision)) }
+    let (by_code, seen): (Map<str, (str, i64, str)>, Map<str, bool>) = (Map.new(), Map.new())
+    for c in rows { by_code.insert(c.code.clone(), (c.platform_id.clone(), c.revision, c.status.clone())) }
     for a in list {
         seen.insert(a.client.clone(), true)
         let known = by_code.lookup(a.client)
-        if known is .Some(k) && k.0 == a.answer.platform_id && a.answer.revision <= k.1 { continue }
+        if known is .Some(k) && k.0 == a.answer.platform_id && !newer(a.answer.revision, k.1, k.2) { continue }
         settle_one(mut out, pool, cx, a.client, .Some(a.answer.clone()), false)
     }
     for c in rows {

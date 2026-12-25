@@ -55,6 +55,7 @@ import {
   FAILURE_CLAIM_REFUSED,
   FAILURE_DATE_TOO_NEAR,
   FAILURE_EXPORT_NOT_DONE,
+  FAILURE_GONE_WITHOUT_OFFBOARDING,
   FAILURE_IDENTIFIER_REUSED,
   TRANSITION_ONBOARD,
   TRANSITION_PURGE,
@@ -186,6 +187,7 @@ export function takePlatform(c: ClientDraft, answer: PlatformState, found: boole
   c.platformStatus = answer.status;
   c.platformEntitled = answer.enabled;
   c.platformRevision = answer.revision;
+  if (c.failureCode === FAILURE_GONE_WITHOUT_OFFBOARDING) clearFailure(c);
 }
 
 function clearFailure(c: ClientDraft): void {

@@ -148,7 +148,7 @@ final class Transitions {
       }
       return new Decision(false, null, null, null, false, false, false, false, FAILURE_IDENTIFIER_REUSED, true, false);
     }
-    if (found && a.revision() <= row.revision()) {
+    if (found && !newer(a.revision(), row.revision(), row.platformStatus())) {
       return Decision.STALE;
     }
     if (!found && PlatformState.GONE.equals(row.platformStatus())) {
@@ -207,5 +207,13 @@ final class Transitions {
       return Decision.NONE.withFailure(FAILURE_GONE_WITHOUT_OFFBOARDING);
     }
     return Decision.NONE;
+  }
+
+  /**
+   * Whether the platform's answer says more than the row does. The same revision does so only for a client recorded as gone: the
+   * platform knows it again, and raises no revision for that.
+   */
+  static boolean newer(long revision, long known, String platformStatus) {
+    return revision > known || (revision == known && PlatformState.GONE.equals(platformStatus));
   }
 }

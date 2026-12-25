@@ -162,6 +162,12 @@ type decision struct {
 	stale bool
 }
 
+// newer says whether the platform's answer says more than the row does. The same revision does so only
+// for a client recorded as gone: the platform knows it again, and raises no revision for that.
+func newer(revision, known int64, platformStatus string) bool {
+	return revision > known || revision == known && platformStatus == PlatformGone
+}
+
 // rowFacts is what the decision reads of a row.
 type rowFacts struct {
 	state          State
@@ -205,7 +211,7 @@ func decide(row *rowFacts, a PlatformState, found, adopt bool) decision {
 		}
 		return decision{refused: true, failure: FailureIdentifierReused}
 	}
-	if found && a.Revision <= row.revision {
+	if found && !newer(a.Revision, row.revision, row.platformStatus) {
 		return decision{stale: true}
 	}
 	if !found && row.platformStatus == PlatformGone {

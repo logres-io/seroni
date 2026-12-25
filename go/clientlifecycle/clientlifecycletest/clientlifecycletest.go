@@ -169,6 +169,19 @@ func (p *Platform) Delete(code fw.ClientID) {
 	p.announce = append(p.announce, c.state.PlatformID)
 }
 
+// Restore undoes Delete: the platform knows the client again, under its id and at the revision it had.
+// So it is when the application's service account could not reach the client for a while.
+func (p *Platform) Restore(code fw.ClientID) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	c, ok := p.clients[code]
+	if !ok || !c.gone {
+		return
+	}
+	c.gone = false
+	p.announce = append(p.announce, c.state.PlatformID)
+}
+
 // Offboard announces the client's offboarding for the application with the date given, and returns
 // its id (cof_...). The platform's minimum notice is not enforced: a test chooses its dates.
 func (p *Platform) Offboard(code fw.ClientID, date time.Time) string {

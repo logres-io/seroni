@@ -124,9 +124,9 @@ pub fn decide(row: Option<Facts>, answer: Option<Answer>, adopt: bool) -> Decisi
     if answer is .Some(a) {
         // The same code for another client is only right when the first one's data is gone.
         let returns = known.state == .Purged && says is .Serve && after(a.entitled, known.purged)
-        if returns && (a.platform_id != known.platform_id || a.revision > known.revision) { arrives.fresh = true; return .Change(arrives) }
+        if returns && (a.platform_id != known.platform_id || newer(a.revision, known.revision, known.status)) { arrives.fresh = true; return .Change(arrives) }
         if a.platform_id != known.platform_id { return .Refuse { failure: IDENTIFIER_REUSED } }
-        if a.revision <= known.revision { return .Stale }
+        if !newer(a.revision, known.revision, known.status) { return .Stale }
     } else if known.status == GONE { return .Stale }
     let gone = answer.is_none()
     let lost = if gone { GONE_WITHOUT_OFFBOARDING } else { "" }
@@ -164,3 +164,7 @@ pub fn decide(row: Option<Facts>, answer: Option<Answer>, adopt: bool) -> Decisi
 priv fn after(a: Option<std.time.Timestamp>, b: Option<std.time.Timestamp>) -> bool {
     if a is .Some(x) && b is .Some(y) { x.ns > y.ns } else { false }
 }
+
+/// Whether the platform's answer says more than the row does. The same revision does so only for a client recorded as gone:
+/// the platform knows it again, and raises no revision for that.
+priv fn newer(revision: i64, known: i64, status: str) -> bool { revision > known || revision == known && status == GONE }

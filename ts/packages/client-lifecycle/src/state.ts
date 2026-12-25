@@ -295,7 +295,7 @@ export function decide(
     });
   }
 
-  if (found && answer.revision <= row.revision) {
+  if (found && !isNewer(answer.revision, row.revision, row.platformStatus)) {
     return defaultDecision({ stale: true });
   }
 
@@ -463,4 +463,12 @@ export function serializeLifecycleEventData(ev: LifecycleEvent): JsonObject {
     at: formatRfc3339(ev.at),
   };
   return data;
+}
+
+/**
+ * Whether the platform's answer says more than the row does. The same revision does so only for a client recorded as gone: the
+ * platform knows it again, and raises no revision for that.
+ */
+export function isNewer(revision: number, known: number, platformStatus: string): boolean {
+  return revision > known || (revision === known && platformStatus === PLATFORM_GONE);
 }

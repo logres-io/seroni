@@ -1240,7 +1240,9 @@ public final class ClientRegistry {
     for (PlatformState a : list) {
       seen.add(a.client());
       Client row = byCode.get(a.client());
-      if (row != null && row.platformId().equals(a.platformId()) && a.revision() <= row.platformRevision()) {
+      if (row != null
+          && row.platformId().equals(a.platformId())
+          && !Transitions.newer(a.revision(), row.platformRevision(), row.platformStatus())) {
         continue;
       }
       try {

@@ -265,6 +265,26 @@ public final class ClientLifecycleTestPlatform {
   }
 
   /**
+   * Undoes {@link #delete}: the platform knows the client again, under its id and at the revision it had. So it is when the
+   * application's service account could not reach the client for a while.
+   *
+   * @param code the client
+   */
+  public void restore(ClientId code) {
+    lock.lock();
+    try {
+      Held c = clients.get(code);
+      if (c == null || !c.gone) {
+        return;
+      }
+      c.gone = false;
+      announce.add(c.platformId);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /**
    * Announces the client's offboarding with the date given. The platform's minimum notice is not
    * enforced: a test chooses its dates.
    *

@@ -298,6 +298,17 @@ export class ClientLifecycleTestPlatform {
     this.#announce.push(entry.state.platformId);
   }
 
+  /**
+   * Undoes `delete`: the platform knows the client again, under its id and at the revision it had. So it is when the application's
+   * service account could not reach the client for a while.
+   */
+  restore(code: ClientId): void {
+    const entry = this.#clients.get(code);
+    if (!entry?.gone) return;
+    entry.gone = false;
+    this.#announce.push(entry.state.platformId);
+  }
+
   offboard(code: ClientId, offboardDate: Instant): string {
     let offId = "";
     this.#change(code, (entry) => {

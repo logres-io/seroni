@@ -397,6 +397,21 @@ impl ClientLifecycleTestPlatform {
         guard.announce.push_back(pid);
     }
 
+    /// Undoes [`Self::delete`]: the platform knows the client again, under its id and at the revision
+    /// it had. So it is when the application's service account could not reach the client for a while.
+    pub fn restore(&self, code: &ClientId) {
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(entry) = guard.clients.get_mut(code) else {
+            return;
+        };
+        if !entry.gone {
+            return;
+        }
+        entry.gone = false;
+        let pid = entry.state.platform_id.clone();
+        guard.announce.push_back(pid);
+    }
+
     /// Announces an offboarding for `code` with deadline `offboard_date`, returning its `cof_...` id.
     pub fn offboard(&self, code: &ClientId, offboard_date: Timestamp) -> String {
         let mut off_id = String::new();

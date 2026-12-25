@@ -392,6 +392,29 @@ func TestAClientTheplatformDeletesWithoutOffboardingIsHeld(t *testing.T) {
 	}
 }
 
+func TestAClientThePlatformFindsAgainIsServedAgain(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	r.platform.Serve(acme)
+	r.run()
+	for _, announced := range []bool{true, false} {
+		r.platform.Delete(acme)
+		r.run()
+		r.wantState(acme, clientlifecycle.Suspended)
+		r.platform.Restore(acme)
+		if !announced {
+			r.platform.DropAnnouncements()
+			if _, err := r.registry.Reconcile(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.run()
+		row := r.wantState(acme, clientlifecycle.Active)
+		if row.FailureCode != "" || row.PlatformStatus != clientlifecycle.PlatformActive {
+			t.Fatalf("announced %v: %+v", announced, row)
+		}
+	}
+}
+
 func TestTheReconcileFindsWhatAnAnnouncementWouldHaveSaid(t *testing.T) {
 	r := newRig(t, rigOptions{})
 	ctx := t.Context()

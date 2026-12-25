@@ -142,6 +142,7 @@ import {
   FAILURE_EXPORT_NOT_DONE,
   FAILURE_GONE_WITHOUT_OFFBOARDING,
   FAILURE_IDENTIFIER_REUSED,
+  isNewer,
   TRANSITION_ONBOARD,
   type Client,
   type ClientState,
@@ -1207,7 +1208,7 @@ export class ClientRegistry implements ClientGateChecker {
       if (
         existing !== undefined &&
         existing.platformId === answer.platformId &&
-        answer.revision <= existing.platformRevision
+        !isNewer(answer.revision, existing.platformRevision, existing.platformStatus)
       ) {
         continue;
       }

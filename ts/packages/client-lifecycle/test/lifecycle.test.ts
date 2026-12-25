@@ -703,6 +703,22 @@ describe("client-lifecycle live PostgreSQL 18 integration", () => {
     assert.equal(stGone.value?.state, ClientStates.SUSPENDED);
     assert.equal(stGone.value?.failureCode, FAILURE_GONE_WITHOUT_OFFBOARDING);
 
+    // 2b) The platform finds it again at the same revision -> served again, by announcement and by reconcile
+    for (const announced of [true, false]) {
+      platform.delete(cAdopt);
+      assert.ok((await platform.run()).ok);
+      platform.restore(cAdopt);
+      if (!announced) {
+        platform.dropAnnouncements();
+        assert.ok((await reg.reconcile()).ok);
+      }
+      assert.ok((await platform.run()).ok);
+      const stBack = await reg.state(cAdopt);
+      assert.ok(stBack.ok);
+      assert.equal(stBack.value?.state, ClientStates.ACTIVE);
+      assert.equal(stBack.value?.failureCode, undefined);
+    }
+
     // 3) Unknown client recheck via HTTP gate & dispatch admit
     const cHidden = ClientId.of("hidden");
     platform.serve(cHidden);

@@ -250,7 +250,10 @@ the platform is applied, and applying it twice changes nothing.
   runs the use case `apply-platform-state`.
 - **Applying an answer** is a use case on the registry row. The answer carries a revision that the
   platform raises on every change to that client's state for this application. An answer whose
-  revision is not higher than `platform_revision` is `NoChange`. Two replicas that apply at once
+  revision is not higher than `platform_revision` is `NoChange`, with one exception (2026-12-25): for a
+  client recorded as `GONE`, the same revision counts as new. The platform also answers "not found"
+  while the application's service account may not reach the client, and raises no revision when it may
+  again. Any answer that finds the client clears `GONE_WITHOUT_OFFBOARDING`. Two replicas that apply at once
   are settled by the row's version: the loser loads again and finds nothing to do.
 - **A client's code never comes from an event.** It comes from the platform's answer. An answer
   that gives a known code a different platform id is refused (`IDENTIFIER_REUSED`, logged at
@@ -858,7 +861,7 @@ process, and a purge hook written wrongly in a way its counts do not show.
 `clientlifecycletest` gives an application's tests a platform to drive in process (as built):
 
 - `clientlifecycletest.New(registry, runs, db, clock, application)` connects a `Source` whose
-  state the test sets: `Serve(client)`, `Suspend`, `Deactivate`, `Disable`, `Delete`,
+  state the test sets: `Serve(client)`, `Suspend`, `Deactivate`, `Disable`, `Delete`, `Restore`,
   `Offboard(client, date)` (answers the offboarding's id), `CancelOffboarding`; each queues the
   announcement, which `Announce(ctx)` delivers. `DropAnnouncements()` loses them (to prove the
   reconcile, `registry.Reconcile(ctx)`), and `Unreachable(true)` makes every call fail;
