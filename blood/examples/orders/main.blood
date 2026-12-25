@@ -172,7 +172,9 @@ priv fn start(args: [str]) -> u8 needs {
         } } }
     }
 
-    let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url.reveal()) catch { _ => fail not_started("database.instances.main.url is not a PostgreSQL URL") })
+    // The changes of flags are listened for on a connection beside the pool.
+    let listener = pg.Config.from_url(url.reveal()) catch { _ => fail not_started("database.instances.main.url is not a PostgreSQL URL") }
+    let config = sql.pg.PoolConfig.from_pg(listener.clone())
     let times = seroni.logres.JobTimes {}
     // A request holds one connection at a time; a job may need a second one to keep its lock. One is for the repair of workflows, and two each for the partitions, the repair of long runs, the refused usage and the clients, whose locks take one.
     config.max_size = workers + 2 * times.workers + 9
@@ -219,7 +221,8 @@ priv fn start(args: [str]) -> u8 needs {
                             scope {
                                 let sending = fork { seroni.trace.export.keep_sending(tracing.target, stop) }
                                 let cleaner = fork { seroni.objectstore.keep_cleaning(cleaning, stop) }
-                                let flagging = fork { seroni.flags.keep_fresh(FLAGS_EVERY_MS, stop) }
+                                let flagging = fork { seroni.flags.keep_fresh(seroni.flags.EVERY_MS, stop) }
+                                let hearing = fork { seroni.flags.database.keep_listening(listener, stop) }
                                 let cutting = fork { seroni.partitions.keep(pool, cut(), seroni.partitions.EVERY_MS, stop) }
                                 let mending = fork { seroni.longrun.keep_repairing(runs, pool, run_repairs, stop) }
                                 let counting = fork { seroni.metering.keep_counting(meters, pool, stop) }
@@ -229,6 +232,7 @@ priv fn start(args: [str]) -> u8 needs {
                                 std.tasks.Task.join_ok(move sending)
                                 std.tasks.Task.join_ok(move cleaner)
                                 std.tasks.Task.join_ok(move flagging)
+                                std.tasks.Task.join_ok(move hearing)
                                 std.tasks.Task.join_ok(move cutting)
                                 std.tasks.Task.join_ok(move mending)
                                 std.tasks.Task.join_ok(move counting)
@@ -253,8 +257,6 @@ priv fn start(args: [str]) -> u8 needs {
 pub fn photos_wanted() -> seroni.flags.Flag {
     seroni.flags.toggle("orders.parcel-photos", true).about("Photos of parcels can be added to orders.").for_clients_to_manage().expose()
 }
-/// A change by an operator holds within this time.
-priv const FLAGS_EVERY_MS: i64 = 5000
 
 /// What the service measures: Seroni's own, and orders by how many pieces they are for.
 priv fn families() -> Vec<seroni.metrics.Family> {

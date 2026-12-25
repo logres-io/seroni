@@ -301,7 +301,7 @@ branches, use a workflow.
 - Operators change it at `/api/admin/flags` (`seroni.flags.WithAdmin`, with `seroni.flags.database.Changes(pool)` or `seroni.redis.FlagChanges(server, prefix)`). Use `for_clients_to_manage()` only where a client may decide for itself, and give
   `manage` to no role that clients manage.
 - They are kept in the database unless the service provides `seroni.redis.FlagSource` or `seroni.logres.FlagSource`, each with its own
-  `sync_flags`. Use one source, not two.
+  `sync_flags`. Use one source, not two. Fork `keep_fresh` and the `keep_listening` of the same store.
 - Test both ways with `seroni.flags.Flags.Pinned([("key", .On(true))])`.
 
 ## Traces

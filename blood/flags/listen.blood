@@ -1,0 +1,18 @@
+/// Waking up when a flag changes. Reading again now and then (`keep_fresh`) stays necessary: a notice can be lost.
+namespace seroni.flags
+
+/// How often a listener looks for a notice, and how long it waits before it connects again.
+pub const LOOK_MS: i64 = 250
+pub const AGAIN_MS: i64 = 5000
+
+/// Somebody said that a flag changed.
+pub fn woken() needs { Flags } {
+    // `keep_fresh` says it in the log when the flags cannot be read.
+    let _ = try Flags.refresh()
+}
+/// Says once that a listener lost its connection, and once that it has it again.
+pub fn listening(mut down: bool, why: Option<str>) needs { seroni.http.RequestLog } {
+    if why is .Some(w) && !down { seroni.http.RequestLog.line("warning changes of the feature flags are not announced, and hold at the next reading: $w") }
+    if why is .None && down { seroni.http.RequestLog.line("changes of the feature flags are announced again") }
+    down = why is .Some(_)
+}

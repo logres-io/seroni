@@ -1105,7 +1105,9 @@ or an app the flags that were declared with `expose()`, without their rules.
 
 `main` checks `seroni.flags.problems(seroni.flags.all_of([..]))` and provides `seroni.flags.database.Source(pool)`,
 `seroni.flags.Flags.Live(flags)` and `seroni.flags.FlagsCheck`. After the migrations it calls `seroni.flags.database.sync`, which
-never changes what operators set, and `Flags.refresh()`; it forks `keep_fresh(every_ms, stop)` beside the server. Flags are
+never changes what operators set, and `Flags.refresh()`; it forks `keep_fresh(every_ms, stop)` beside the server, and
+`seroni.flags.database.keep_listening(pg_config, stop)` or `seroni.redis.keep_listening(server, prefix, stop)`, which reads the flags again within about a second
+of a change. Each listener has a connection of its own; the one to PostgreSQL must not go through a pooler that shares sessions. Flags are
 answered from memory. While the database is down they stay as they were; before the first read they are what the code says. A test
 provides `Flags.Pinned([("orders.parcel-photos", .On(false))])`.
 
@@ -1121,8 +1123,8 @@ The flags can also be kept elsewhere: provide another source, and call its `sync
 permissions of `admin_permission(application, action)`. Whoever has `manage` and is an operator of the platform changes everything.
 Whoever has `manage-client` changes the flags declared with `for_clients_to_manage()`, for their own client and until an operator
 locks it. A role that clients manage must not have `manage`; `sync` refuses it. Each change is a line in the log, and in
-PostgreSQL an audit row too. It holds at once in the copy that made it, and in the others when they read again. Whoever changes the tables by SQL must raise
-`fw_feature_flag_revisions.revision` too, or nobody reads it.
+PostgreSQL an audit row too. It holds at once in the copy that made it, and in the others when they hear of it or read again. Whoever changes the tables by SQL must raise
+`fw_feature_flag_revisions.revision` too, or nobody reads it, and `NOTIFY fw_flags_changed`, or nobody hears of it.
 
 ## Metrics
 
@@ -1289,8 +1291,7 @@ A test provides `seroni.trace.Spans.None`.
   other languages wait for it. With `platform` both work.
 - **Of tracing, these are not built:** the `OTEL_*` variables as a second source of settings, and the server's address and name on a statement's span. The
   collector must speak plain HTTP or TLS 1.3.
-- **A changed flag holds after the next reading** in the other copies of the service, 30 seconds unless you say otherwise: Blood does not listen for the
-  notice that PostgreSQL and Redis send. Flags that the platform keeps are changed in its console only.
+- **Flags that the platform keeps** are changed in its console only, and a change holds at the next reading.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **Of pages, these are not built:** streams that the service holds itself, Brotli (Blood has only a decoder), and

@@ -1,0 +1,41 @@
+/// Waking up at the notice that every change of the flags in Redis sends.
+namespace seroni.redis
+
+/// How often it asks for notices.
+priv const ASK_MS: u64 = 1000
+
+/// Reads the flags again when one changes, within about a second, until `stop`. Fork it beside `seroni.flags.keep_fresh`. `prefix` is that of
+/// the `FlagSource`. It has a connection of its own, which speaks RESP3: Redis 6 or later, or Valkey.
+pub fn keep_listening(server: Server, prefix: str, stop: std.sync.WaitFlag) needs {
+    seroni.flags.Flags, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let config = server.config.clone()
+    config.protocol = .Resp3
+    let down = false
+    loop {
+        match (try redis.Client.connect(config)) {
+            .Ok(c) => {
+                let ended = try listen(mut c, rev_key(prefix, "changed"), mut down, stop)
+                c.close()
+                match ended { .Ok(_) => return, .Err(e) => seroni.flags.listening(mut down, .Some("Redis: ${said(e)}")) }
+            }
+            .Err(e) => seroni.flags.listening(mut down, .Some("Redis: ${said(e)}"))
+        }
+        if stop.wait_timeout(seroni.flags.AGAIN_MS.to_u64() * 1000000) { return }
+    }
+}
+priv fn listen(mut c: redis.Client, channel: str, mut down: bool, stop: std.sync.WaitFlag) needs {
+    seroni.flags.Flags, seroni.http.RequestLog, std.sys.Net, std.sys.Poll, std.sys.Clock
+} fails { redis.Error } {
+    let _ = c.subscribe([channel.clone()])?
+    seroni.flags.listening(mut down, .None)
+    // What changed before it listened.
+    seroni.flags.woken()
+    while !stop.wait_timeout(ASK_MS * 1000000) {
+        // A read that waits in vain closes the connection, so the notices are fetched with an answer. This finds a dead connection too.
+        c.ping()?
+        let told = false
+        while c.pop_push() is .Some(_) { told = true }
+        if told { seroni.flags.woken() }
+    }
+}

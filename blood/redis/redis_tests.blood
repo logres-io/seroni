@@ -273,3 +273,46 @@ priv fn own_word(client: str) -> seroni.flags.Change {
     c.value = word("fast")
     c
 }
+
+test "a change in Redis is heard, also after the connection was lost" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.metrics.Metrics.None, seroni.http.RequestLog.Quiet } {
+        let server = seroni.redis.Server.open(url())?
+        defer seroni.redis.Server.close(move server)
+        let admin = redis.Client.connect_url(url())?
+        defer admin.close()
+        let prefix = "${fresh()}flags:"
+        let route = seroni.flags.choice("route", ["short", "fast"], "short")
+        let who = seroni.flags.Who { client: "clt_1" }
+        let stop = std.sync.WaitFlag.new()
+        defer std.sync.WaitFlag.close(move stop)
+        seroni.redis.sync_flags(server, prefix, [route.clone()])?
+        provide { seroni.redis.FlagSource(server, prefix.clone()), seroni.redis.FlagChanges(server, prefix.clone()) } { provide { seroni.flags.Flags.Live([route.clone()]) } {
+            scope {
+                let hearing = fork { seroni.redis.keep_listening(server, prefix, stop) }
+                let all = asks(.Update, "route", true)
+                all.value = word("fast")
+                // The first reading, when it begins to listen, is before the change.
+                let began = heard(who, route, "short", 1)
+                let first = made(all)
+                let one = heard(who, route, "fast", 6000)
+                // Its own connection is cut; it comes back after 5 seconds and reads what it missed.
+                let cut = try admin.cmd_strs(["CLIENT", "KILL", "TYPE", "pubsub"])
+                all.value = word("short")
+                let second = made(all)
+                let two = heard(who, route, "short", 12000)
+                stop.notify_all()
+                std.tasks.Task.join_ok(move hearing)
+                assert began && first == "ok" && one && cut is .Ok(_) && second == "ok" && two
+            }
+        } }
+    }
+}
+/// Whether the flag gets this word within so many milliseconds, by itself.
+priv fn heard(who: seroni.flags.Who, flag: seroni.flags.Flag, want: str, ms: i64) -> bool needs { seroni.flags.Flags, std.sys.Clock } {
+    let end = std.sys.Clock.now() + ms.to_u64() * 1000000
+    loop {
+        if seroni.flags.Flags.revision() != "" && seroni.flags.chosen_for(who, flag) == want { return true }
+        if std.sys.Clock.now() > end { return ms == 1 }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}

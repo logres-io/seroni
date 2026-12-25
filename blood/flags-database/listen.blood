@@ -1,0 +1,37 @@
+/// Waking up at the notice that every change of the flags sends.
+namespace seroni.flags.database
+
+/// The channel of every language.
+priv const CHANNEL: str = "fw_flags_changed"
+
+/// Reads the flags again as soon as one changes, until `stop`. Fork it beside `keep_fresh`. It has a connection of its own, which must go
+/// to PostgreSQL itself: a pooler that shares sessions passes no notices on.
+pub fn keep_listening(server: pg.Config, stop: std.sync.WaitFlag) needs {
+    seroni.flags.Flags, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    let down = false
+    loop {
+        match (try pg.connect(server)) {
+            .Ok(c) => {
+                let ended = try listen(mut c, mut down, stop)
+                c.close()
+                match ended { .Ok(_) => return, .Err(e) => seroni.flags.listening(mut down, .Some(reason(e))) }
+            }
+            .Err(e) => seroni.flags.listening(mut down, .Some(reason(e)))
+        }
+        if stop.wait_timeout(seroni.flags.AGAIN_MS.to_u64() * 1000000) { return }
+    }
+}
+priv fn listen(mut c: pg.Conn, mut down: bool, stop: std.sync.WaitFlag) needs { seroni.flags.Flags, seroni.http.RequestLog, std.sys.Net, std.sys.Poll } fails { pg.Error } {
+    c.listen(CHANNEL)?
+    seroni.flags.listening(mut down, .None)
+    // What changed before it listened.
+    seroni.flags.woken()
+    while !stop.wait_timeout(seroni.flags.LOOK_MS.to_u64() * 1000000) {
+        let told = false
+        while c.poll_notification()? is .Some(_) { told = true }
+        if told { seroni.flags.woken() }
+    }
+}
+/// Never the URL.
+priv fn reason(e: pg.Error) -> str { match e { .Server(x) => "PostgreSQL answered ${x.code}", _ => "no connection to PostgreSQL" } }

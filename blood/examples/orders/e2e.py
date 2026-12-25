@@ -535,12 +535,19 @@ try:
     check("one that it no longer has goes", (flags("DELETE", "/orders.old", None, boss), flags(path="/orders.old", bearer=boss)[0]), ((204, None), 404))
     check("an operator watches a client", flags("PUT", f"{CAPTURE}/clients/{hers_is}", {"value": True, "setValue": True}, boss)[0], 200)
     check("a client's own value goes again", [len(flags(m, PHOTOS + "/clients/clt_gone", b, boss)[1]["clientOverrides"]) for m, b in (("PUT", {"value": False, "setValue": True}), ("DELETE", None))], [2, 1])
-    # What another service on the database changes is read within seconds.
-    rows(f"DELETE FROM fw_feature_flag_overrides WHERE flag_key = 'orders.parcel-photos'; UPDATE fw_feature_flag_revisions SET revision = revision + 1")
+    # What another service on the database changes is heard: without the notice it would hold after 30 seconds.
+    changed_at = time.monotonic()
+    rows(f"DELETE FROM fw_feature_flag_overrides WHERE flag_key = 'orders.parcel-photos'; UPDATE fw_feature_flag_revisions SET revision = revision + 1; SELECT pg_notify('fw_flags_changed', '')")
     for _ in range(100):
         if photo(1, bearer=watched, order=hers).status == 201: break
         time.sleep(0.1)
-    check("a change by another service is read", photo(1, bearer=watched, order=hers).status, 201)
+    check("a change by another service is heard", (photo(1, bearer=watched, order=hers).status, time.monotonic() - changed_at < 5), (201, True))
+    rows("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE 'LISTEN%' AND pid <> pg_backend_pid()")
+    def in_log(text): return text in open(log.name).read()
+    for _ in range(100):
+        if in_log("flags are announced again"): break
+        time.sleep(0.1)
+    check("a listener that lost its connection says so, and comes back", (in_log("changes of the feature flags are not announced"), in_log("flags are announced again")), (True, True))
     told = [json.loads(x) for x in rows("SELECT payload FROM outbox_messages WHERE type = 'AUDIT_LOG' AND payload::jsonb->>'entityType' = 'FeatureFlag' ORDER BY id").splitlines()]
     check("every change has its audit row", (told[0]["operation"], told[0]["entityId"], told[0]["principalId"], told[0]["applicationCode"], json.loads(told[0]["operationData"]), {t["operation"] for t in told}),
           ("SetFeatureFlagClientOverride", "orders.parcel-photos", "prn_flags", "orders", {"clientId": hers_is, "value": False}, {"SetFeatureFlagClientOverride", "DeleteFeatureFlagClientOverride", "UpdateFeatureFlag", "DeleteFeatureFlag"}))
