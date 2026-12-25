@@ -86,7 +86,7 @@ enough, the framework's own build fails.
 `seroni-logres` (and `seroni-data`) depend on `io.logres:logres-sdk` at `seroni-bom`'s
 `logres-sdk.version`. The platform repository (`logres-io/logres`) publishes the SDK, on a
 `java-sdk/vX.Y.Z` tag, to Maven Central and to its GitHub Packages registry; Maven Central has it
-from 0.9.1. The BOM pins 0.9.1, so an application from Maven Central resolves the SDK with no extra
+from 0.9.1. The BOM pins 0.9.2, so an application from Maven Central resolves the SDK with no extra
 repository. The publish workflow still builds the SDK from the platform repository's tag to compile
 the framework (it needs no registry for that) and does not publish it.
 

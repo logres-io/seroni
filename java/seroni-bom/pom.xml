@@ -67,7 +67,7 @@
     <!-- seroni-filesign-pgp: optional OpenPGP verification module -->
     <bouncycastle.version>1.80</bouncycastle.version>
     <jackson.version>3.3.0</jackson.version>
-    <logres-sdk.version>0.9.1</logres-sdk.version>
+    <logres-sdk.version>0.9.2</logres-sdk.version>
     <vertx.version>5.2.3</vertx.version>
     <!-- seroni-ui (optional, M-UI): precompiled templates; 3.2.4 released 2026-04-29 -->
     <jte.version>3.2.5</jte.version>
