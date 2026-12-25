@@ -80,7 +80,19 @@ the answers that must be refused.
 
 ## Use it in a project of your own
 
-There is no release yet, so name a commit of `main`. `path` is the package's folder, and `caps` what it may do:
+`seroni new` writes a service that works: sample items with three use cases, a review that the platform delivers later, sign-in, roles, `sync`,
+OpenAPI, tests and CI. Its `package.blood` has every package and grant.
+
+```sh
+go run seroni.logres.io/go/fwcli/cmd/seroni@latest new shop --lang blood --app shop --title "Shop" --aggregate order --plural orders
+```
+
+This needs the first `fwcli` release after v0.21.0. Until then run it from a clone of this repository, in `go/fwcli`: `go run ./cmd/seroni new
+<directory> --lang blood ..`. The template is `go/fwcli/_template/blood-service`, and `make -C go blood-template-check` makes three services from
+it with the packages of the commit that is checked out. When a package that it uses changes, put the new commit in the template's `package.blood`
+and `package.lock`.
+
+To add the packages to a project that you have: there is no release yet, so name a commit of `main`. `path` is the package's folder, and `caps` what it may do:
 
 ```blood
 Package {

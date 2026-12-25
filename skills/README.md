@@ -18,7 +18,8 @@ Copy the folders into the application's repository, in both places agents look:
 - `.claude/skills/<name>/SKILL.md` (Claude Code)
 
 A skill describes the framework at the commit it sits in, including what is built and not yet in a
-release. `seroni new` writes every skill into both places, and `seroni skills update` (or
+release. `seroni new` writes every skill into both places (a service on the experimental Blood port gets
+`blood/skills/seroni-blood` instead), and `seroni skills update` (or
 `seroni skills install` in a repository that has none) replaces the `flowcatalyst-*` folders with
 those of the `seroni` version run; it refuses when the application's `go.mod` requires another
 version of the framework. `seroni` embeds the skills of the commit it is built from:

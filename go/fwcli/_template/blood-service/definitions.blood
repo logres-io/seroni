@@ -1,0 +1,26 @@
+/// What the service tells the platform about itself: `sync` sends it. An event type that is not here is refused there.
+namespace sample_app
+
+/// What each role may do. The sign-in reads it, and `sync` sends it, so a role is written once.
+fn grants() -> Map<str, Vec<str>> {
+    let table: Map<str, Vec<str>> = Map.new()
+    table.insert("sample-app:viewer", [READ])
+    table.insert("sample-app:editor", [READ, MANAGE])
+    table
+}
+
+fn definitions() -> seroni.logres.Definitions {
+    seroni.logres.Definitions {
+        roles: [role("viewer", "Viewer", "Reads sample items"), role("editor", "Editor", "Opens and closes sample items")],
+        event_types: [
+            seroni.logres.EventTypeDef { code: OPENED, name: "Sample item opened" },
+            seroni.logres.EventTypeDef { code: CLOSED, name: "Sample item closed" },
+            seroni.logres.EventTypeDef { code: FLAGGED, name: "Sample item flagged" },
+        ],
+        connections: [seroni.logres.ConnectionDef { code: "self", name: "Sample Title" }],
+    }
+}
+
+priv fn role(name: str, shown: str, about: str) -> seroni.logres.RoleDef {
+    seroni.logres.RoleDef { name: name.clone(), display_name: .Some(shown.clone()), description: .Some(about.clone()), permissions: grants().lookup("sample-app:$name") ?? [] }
+}

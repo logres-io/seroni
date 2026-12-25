@@ -1,0 +1,99 @@
+/// The HTTP API, and the handler of the review's job.
+namespace sample_app
+
+@derive(std.Json, seroni.http.Described)
+priv struct NewSampleItem { @seroni.http.Described(not_blank: true, max_length: 200) title: str = "" }
+@derive(std.Json, seroni.http.Described)
+priv struct SampleItemView {
+    id: str, version: i64, title: str,
+    @seroni.http.Described(one_of: "OPEN,CLOSED") status: str,
+    /// It was still open when its review was due.
+    flagged: bool,
+}
+@derive(std.Json, seroni.http.Described)
+priv struct SampleItemList { items: Vec<SampleItemView> }
+
+/// The service's own routes. `web/openapi.json` is written from them, without starting anything.
+fn routes() -> Vec<seroni.http.Route> {
+    let all = seroni.http.group("/api/sample-items", .Permission(READ)).tag("sample-items")
+    let one = all.group("/{id}").error(404, "SAMPLE_ITEM_NOT_FOUND", "there is no such sample item")
+    [
+        all.get("listSampleItems", "").describe("List sample items, the newest first")
+            .query(seroni.http.int32("limit").or("100")).answers(200, seroni.http.model<SampleItemList>()),
+        all.post("openSampleItem", "", .Permission(MANAGE)).describe("Open a sample item")
+            .takes(seroni.http.model<NewSampleItem>()).answers(201, seroni.http.model<SampleItemView>()).once(),
+        one.get("getSampleItem", "").describe("Read a sample item").answers(200, seroni.http.model<SampleItemView>()),
+        one.post("closeSampleItem", "/close", .Permission(MANAGE)).describe("Close a sample item")
+            .answers(200, seroni.http.model<SampleItemView>()),
+    ]
+}
+
+priv fn view_of(s: SampleItem) -> SampleItemView {
+    SampleItemView { id: s.id.clone(), version: s.version, title: s.title.clone(), status: s.status.clone(), flagged: s.flagged }
+}
+priv const TRIES: u64 = 3
+
+pub layer SampleItemsApi(pool: sql.pg.Pool, review: Review): seroni.http.Api needs {
+    seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn routes() -> Vec<seroni.http.Route> { routes() }
+
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        // The client is the caller's own, never one that a request names.
+        let cx = call.caller()?
+        let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+        defer seroni.data.give(pool, move lease)
+        match call.route {
+            "listSampleItems" => {
+                let rows = seroni.data.query_in(mut lease.conn, cx, list(cx.client, call.query_int("limit") ?? 100)) catch { e => fail seroni.internal("DATABASE", "$e") }
+                let items: Vec<SampleItemView> = []
+                for r in rows { items.push(view_of(sample_item_of(r) catch { e => fail seroni.data.bad_column(e) })) }
+                http.Response.json(200, SampleItemList { items })
+            }
+            "openSampleItem" => {
+                let body: NewSampleItem = call.json()?
+                let id = seroni.new_id("itm")
+                let due = std.time.Timestamp { ns: std.sys.Clock.wall().ns + review.after_ns }
+                let _ = seroni.data.run<(), OpenSampleItem>(mut lease.conn, cx, OpenSampleItem { id: id.clone(), title: body.title.clone(), review_at: due, review_target: review.target.clone() }, seroni.data.ConflictPolicy.fail_fast())?
+                http.Response.json(201, view_of(read(mut lease.conn, id, cx)?)).with_header("Location", "/api/sample-items/$id")
+            }
+            "closeSampleItem" => {
+                let id = call.param("id")?
+                let _ = seroni.data.run<SampleItem, CloseSampleItem>(mut lease.conn, cx, CloseSampleItem { id: id.clone() }, seroni.data.ConflictPolicy.retry(TRIES, 20))?
+                http.Response.json(200, view_of(read(mut lease.conn, id, cx)?))
+            }
+            _ => http.Response.json(200, view_of(read(mut lease.conn, call.param("id")?, cx)?))
+        }
+    }
+}
+
+priv fn read(mut db: pg.Conn, id: str, cx: seroni.Context) -> SampleItem needs { std.sys.Net, std.sys.Poll, std.sys.Clock, seroni.metrics.Metrics, seroni.trace.Spans } fails { seroni.Error } {
+    let rows = seroni.data.query_in(mut db, cx, find(id, cx.client)) catch { e => fail seroni.internal("DATABASE", "$e") }
+    if rows.is_empty() { fail seroni.not_found("SAMPLE_ITEM_NOT_FOUND", "There is no such sample item.") }
+    sample_item_of(rows[0]) catch { e => fail seroni.data.bad_column(e) }
+}
+
+/// When a sample item is looked at again, and where the platform sends the job.
+pub struct Review { pub after_ns: i64, pub target: str }
+
+/// What the platform delivers. A job may come more than once: `run_once` makes that harmless.
+pub layer Reviews(pool: sql.pg.Pool): seroni.logres.Handlers needs {
+    seroni.Ids, seroni.data.Phases, seroni.data.Modules, seroni.mail.Mailer, seroni.metrics.Metrics, seroni.trace.Spans,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn patterns() -> Vec<str> { [REVIEW] }
+
+    fn receive(cx: seroni.Context, d: seroni.logres.Delivery) -> seroni.logres.Outcome fails { seroni.Error, seroni.logres.Reject } {
+        let due: ReviewDue = d.json()?
+        let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+        defer seroni.data.give(pool, move lease)
+        let ran = try seroni.logres.run_once<SampleItem, FlagSampleItem>(mut lease.conn, "flag-sample-item", d, cx, FlagSampleItem { id: due.sampleItemId.clone() }, seroni.data.ConflictPolicy.retry(TRIES, 20))
+        match ran {
+            .Ok(_) => .Done
+            // It will not be there next time either. Any other failure may pass, and the platform tries again.
+            .Err(e) if e.kind == .NotFound => fail seroni.logres.reject(e.message)
+            .Err(e) => fail e.clone()
+        }
+    }
+}

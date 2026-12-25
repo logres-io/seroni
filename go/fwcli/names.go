@@ -13,15 +13,16 @@ import (
 
 // Supported service languages for seroni new --lang.
 const (
-	LangGo   = "go"
-	LangJava = "java"
-	LangRust = "rust"
-	LangTS   = "ts"
+	LangGo    = "go"
+	LangJava  = "java"
+	LangRust  = "rust"
+	LangTS    = "ts"
+	LangBlood = "blood"
 )
 
 // Answers are what seroni new is asked (contract section 4.1). Every one is a flag.
 type Answers struct {
-	// Lang is the service language: "go" (or empty, the default), "java", "rust" or "ts".
+	// Lang is the service language: "go" (or empty, the default), "java", "rust", "ts" or "blood".
 	Lang string `json:"lang,omitempty"`
 	// Module is the Go module path of the new service (Go only).
 	Module string `json:"module,omitempty"`
@@ -40,9 +41,10 @@ type Answers struct {
 	Port int `json:"port"`
 }
 
-func (a Answers) isJava() bool { return a.Lang == LangJava }
-func (a Answers) isRust() bool { return a.Lang == LangRust }
-func (a Answers) isTS() bool   { return a.Lang == LangTS }
+func (a Answers) isJava() bool  { return a.Lang == LangJava }
+func (a Answers) isRust() bool  { return a.Lang == LangRust }
+func (a Answers) isTS() bool    { return a.Lang == LangTS }
+func (a Answers) isBlood() bool { return a.Lang == LangBlood }
 
 func defaultJavaGroup(app string) string {
 	return "com.example." + strings.ReplaceAll(app, "-", "")
@@ -85,6 +87,16 @@ var sampleRust = Answers{
 
 var sampleTS = Answers{
 	Lang:      LangTS,
+	App:       "sample-app",
+	Title:     "Sample Title",
+	Aggregate: "sample-item",
+	Plural:    "sample-items",
+	Subdomain: "sample-domain",
+	Port:      18091,
+}
+
+var sampleBlood = Answers{
+	Lang:      LangBlood,
 	App:       "sample-app",
 	Title:     "Sample Title",
 	Aggregate: "sample-item",
@@ -211,6 +223,8 @@ func tokens(a Answers) []literal {
 		base = sampleRust
 	case a.isTS():
 		base = sampleTS
+	case a.isBlood():
+		base = sampleBlood
 	}
 	s, t := formsOf(base), formsOf(a)
 	out := []literal{
@@ -242,7 +256,7 @@ func tokens(a Answers) []literal {
 			literal{"group_path", strings.ReplaceAll(s.answers.Group, ".", "/"), strings.ReplaceAll(t.answers.Group, ".", "/")},
 			literal{"PLURAL_UPPER", s.plUpper, t.plUpper},
 		)
-	case a.isRust(), a.isTS():
+	case a.isRust(), a.isTS(), a.isBlood():
 		out = append(out, literal{"PLURAL_UPPER", s.plUpper, t.plUpper})
 	default:
 		out = append(out, literal{"module", s.answers.Module, t.answers.Module})
@@ -281,7 +295,7 @@ func (a Answers) Check(templateNames []string) error {
 		if err := checkGroup(a.Group); err != nil {
 			bad("--group: %v", err)
 		}
-	case LangRust, LangTS:
+	case LangRust, LangTS, LangBlood:
 		if a.Module != "" {
 			bad("--module is only used with --lang go")
 		}
@@ -289,7 +303,7 @@ func (a Answers) Check(templateNames []string) error {
 			bad("--group is only used with --lang java")
 		}
 	default:
-		bad("--lang %q: must be go, java, rust or ts", a.Lang)
+		bad("--lang %q: must be go, java, rust, ts or blood", a.Lang)
 	}
 	switch {
 	case !appCode.MatchString(a.App):
@@ -345,6 +359,8 @@ func (a Answers) checkNames(templateNames []string) []string {
 		}
 	case a.isTS():
 		problems = append(problems, a.checkTSNames()...)
+	case a.isBlood():
+		problems = append(problems, a.checkBloodNames()...)
 	default:
 		if slices.Contains(reservedPackages, f.aggJoined) {
 			problems = append(problems, fmt.Sprintf("--aggregate %q: its package would be named %s, which the service already uses", a.Aggregate, f.aggJoined))

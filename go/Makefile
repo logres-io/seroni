@@ -55,6 +55,10 @@
 #                    or FW_TEST_DATABASE_URL; needs bun, node and the packages installed in ts/). It is the
 #                    TypeScript release check too
 #   ts-template-release-check  the same with the template as written: the release its package.json names
+#   blood-template-check  generate the application template of the experimental Blood port (`seroni new --lang
+#                    blood`) with three answer sets, take the packages from this checkout's commit, and run the
+#                    service's own `make check` (needs blood, and Docker or SERONI_TEST_DATABASE_URL)
+#   blood-template-release-check  the same with the template as written: the commit its package.blood names
 #   release-ts       tag a release of the TypeScript framework (ts/) and create the GitHub release with its
 #                    tarballs: BUMP=patch|minor|major|X.Y.Z (tag ts-vX.Y.Z; the first release needs BUMP=0.1.0;
 #                    writes the version when the packages do not say it yet and stops; then checks a clean
@@ -116,7 +120,7 @@ TEMPLATE_ANSWERS = --module example.com/sample/service --app sample-app --title 
 LINT := $(CURDIR)/bin/golangci-lint
 NILAWAY := $(CURDIR)/bin/nilaway
 
-.PHONY: release-ts ts-template-check ts-template-release-check release-go release-go-ui release-go-logres release-go-fwui release-go-fwcli release-rust rust-template-check rust-template-git-check rust-template-release-check template-check template-release-check template-edit template-save e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
+.PHONY: release-ts blood-template-check blood-template-release-check ts-template-check ts-template-release-check release-go release-go-ui release-go-logres release-go-fwui release-go-fwcli release-rust rust-template-check rust-template-git-check rust-template-release-check template-check template-release-check template-edit template-save e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
 
 go-check: fc-modfile fmt-check lint vet nilaway test sql-check ui-verify ui-copy-check template-check
 
@@ -196,6 +200,13 @@ rust-template-release-check:
 
 ts-template-check:
 	$(FWCLI) FW_TEMPLATE_CHECK=worktree $(GO) test -count=1 -timeout 30m -run TestTSTemplateCheck .
+
+# With the packages of this checkout's commit: commit first.
+blood-template-check:
+	$(FWCLI) FW_TEMPLATE_CHECK=worktree $(GO) test -count=1 -timeout 30m -run TestBloodTemplateCheck .
+
+blood-template-release-check:
+	$(FWCLI) FW_TEMPLATE_CHECK=release $(GO) test -count=1 -timeout 30m -run TestBloodTemplateCheck .
 
 ts-template-release-check:
 	$(FWCLI) FW_TEMPLATE_CHECK=release $(GO) test -count=1 -timeout 30m -run TestTSTemplateCheck .

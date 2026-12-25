@@ -1,0 +1,366 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "ansi"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:ca8979b581d13d5e4d6900207460d408e7194457461a60f725422cf2900d4e9d"
+      path: "pkg/ansi"
+    }
+    LockedDep {
+      name: "http"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.22"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:8d0f58c94baea36e66b64c931426f3673f28a199db947d452310556f4c67a2ed"
+      path: "pkg/http"
+      deps: ["schedule", "tls", "tls.io"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    }
+    LockedDep {
+      name: "md"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.22"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:6ef07239abec8ef0f61b3758f3237dd961d7af187ddbb21c6513c8d036ef195d"
+      path: "pkg/md"
+      deps: ["ansi"]
+    }
+    LockedDep {
+      name: "pg"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.22"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:568c969bb056ddaeb9901a0496c9a06cf9650f3bd04904c35b6c67b163cbe776"
+      path: "pkg/pg"
+      deps: ["tls", "tls.io"]
+      caps: [.Clock, .Fs, .Net, .Random]
+    }
+    LockedDep {
+      name: "pool"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:8bf96649a7c0dd84efb280bc3f5b8a3cfc7f1a64b8c5008d9975e89c57204ed7"
+      path: "pkg/pool"
+    }
+    LockedDep {
+      name: "regex"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.22"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:14f10015cc60b0571aab3d6ad581a14a88347a122ba13e1e3426c3dc47bdcd93"
+      path: "pkg/regex"
+    }
+    LockedDep {
+      name: "schedule"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:be58b0059f69df33adeb0fc3751e03c27b0e687d43dd29049095d7ae8fe3979d"
+      path: "pkg/schedule"
+      caps: [.Clock]
+    }
+    LockedDep {
+      name: "seroni"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:d3a3c1806091ee4afe3fadb66f16dee3ad6188b78b379aaf86fdc2c4001d5fa1"
+      path: "blood/core"
+      caps: [.Clock, .Random]
+    }
+    LockedDep {
+      name: "seroni.auth"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:c805feaf20804f2ec572a2cffb31811351f628ed11c847f5d8e5dbd1c1460c50"
+      path: "blood/auth"
+      deps: ["http", "seroni", "seroni.http", "seroni.metrics", "seroni.trace", "tls"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.auth.database"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:29f7a812879dc8e917bf7fae86189c4040375acca79aceeb2b0ebed96ca192cb"
+      path: "blood/auth-database"
+      deps: ["pg", "seroni", "seroni.auth", "seroni.data", "seroni.http", "seroni.metrics", "sql.pg"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.background"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:9cab633d39ad255520d3bc2579ac6f6680e1ad64184d81b3afc0fa4ecd7d2882"
+      path: "blood/background"
+      deps: ["seroni", "seroni.metrics"]
+      caps: [.Clock, .Random]
+    }
+    LockedDep {
+      name: "seroni.config"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:d718cc6cb460065b2e0888cfe67377c8720e4ee178bcba718b7a315e38d26299"
+      path: "blood/config"
+      caps: [.Env, .Fs]
+    }
+    LockedDep {
+      name: "seroni.data"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:967eed4e8bfd6de9577c2d939af21a72901a1731919547d3b531e1b29522cb8e"
+      path: "blood/data"
+      deps: ["pg", "seroni", "seroni.mail", "seroni.metrics", "seroni.trace", "sql", "sql.pg"]
+      caps: [.Clock, .Fs, .Net, .Random]
+    }
+    LockedDep {
+      name: "seroni.data.settings"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:55f59abdd3e96233122b450b498cee4422ebf540c895ff93225bd9c935c985d1"
+      path: "blood/data-settings"
+      deps: ["pg", "seroni.config", "sql", "sql.pg"]
+      caps: [.Clock, .Env, .Fs, .Net, .Random]
+    }
+    LockedDep {
+      name: "seroni.flags"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:9d86c5650801c3fa2e7a9ef7c7a36fcbc9eee148e5ba7ffc5f17683824b6af22"
+      path: "blood/flags"
+      deps: ["http", "seroni", "seroni.http", "seroni.metrics", "seroni.trace"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.http"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:e2fa6e554bc59a5986f71dfef46aa19875a95f8f54bf0d495a7b01061d6bfe1e"
+      path: "blood/http"
+      deps: ["http", "regex", "seroni", "seroni.metrics", "seroni.trace"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.http.settings"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:15fe39a34dd1e5e89b8a17b35342576f15493f1965da64a2425eba6e51737c99"
+      path: "blood/http-settings"
+      deps: ["seroni.config", "seroni.http"]
+      caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.i18n"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:e968dd00590608f1e9451534eef69a0f5fcb58f583a6315b6f0da44c4ab6f53b"
+      path: "blood/i18n"
+      deps: ["http", "seroni", "seroni.http", "seroni.metrics", "seroni.trace"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.idempotency.database"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:1a85afd55667094b317e62ae139b2f45d27332e1fba078ae26f603e07cdb03a0"
+      path: "blood/idempotency-database"
+      deps: ["pg", "seroni", "seroni.data", "seroni.http", "seroni.metrics", "sql.pg"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.kit"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:eed8dae686783b17f77c9c54d35731c8db5b2237695672ec17d3a647bf7b41aa"
+      path: "blood/kit"
+      deps: ["http", "md", "regex", "seroni", "seroni.http", "seroni.i18n", "seroni.metrics", "seroni.pages", "seroni.trace"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.locks"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:643b7cd1b7c54d38f5cc4d9ae14390a035ec1523a6c82c13480b560542d1ef9a"
+      path: "blood/locks"
+      caps: [.Clock, .Random]
+    }
+    LockedDep {
+      name: "seroni.logres"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:5950ad74f64183cc229a0b3ba74fc9dc05b41b902f9a59e083064d4b967b6f9b"
+      path: "blood/logres"
+      deps: ["http", "pg", "regex", "seroni", "seroni.auth", "seroni.data", "seroni.flags", "seroni.http", "seroni.locks", "seroni.metering", "seroni.metrics", "seroni.process", "seroni.trace"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.logres.settings"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:46e6097008756bde0281c399c9dfae21e0f7f54d66a4f1c7160667d76038cd31"
+      path: "blood/logres-settings"
+      deps: ["seroni.config", "seroni.logres", "seroni.logres.workflows", "seroni.metering", "seroni.workflow"]
+      caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.logres.workflows"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:27bba690b14fef6dbb99895348905d66d0b8d33d9ef2a9ace93029fe76e57dfd"
+      path: "blood/logres-workflows"
+      deps: ["http", "pg", "seroni", "seroni.background", "seroni.data", "seroni.http", "seroni.i18n", "seroni.kit", "seroni.locks", "seroni.logres", "seroni.metrics", "seroni.pages", "seroni.partitions", "seroni.trace", "seroni.workflow", "sql.pg"]
+      caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.mail"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:4896cb95902b40badd2077c4a5da915603b9d9663bd0c0f48c5d7b7bd64b76a3"
+      path: "blood/mail"
+      deps: ["seroni", "seroni.metrics"]
+      caps: [.Clock, .Random]
+    }
+    LockedDep {
+      name: "seroni.metering"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:b3d7ab3c29a207d0f54eeeb0c143704b49059c55ac44b10ee98a5d23fbdec7aa"
+      path: "blood/metering"
+      deps: ["http", "pg", "seroni", "seroni.background", "seroni.data", "seroni.http", "seroni.locks", "seroni.mail", "seroni.metrics", "seroni.trace", "sql.pg"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.metrics"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:bc5dffc13c5ea8e3c8ca32f715f0c016b3ef96fb9c6f0b619bfa89e60d5bf224"
+      path: "blood/metrics"
+    }
+    LockedDep {
+      name: "seroni.objectstore"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:d7f0db78fb647329416ba5168545d9f8cdcacda52d700f71fc9a5ead388031ec"
+      path: "blood/objectstore"
+      deps: ["http", "seroni", "seroni.background", "seroni.config", "seroni.http", "seroni.metrics", "seroni.trace"]
+      caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.pages"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:1ea1ed82258784b595e4e04cde0442b3abc62f9ac2c65e59f30c01ae8df08c68"
+      path: "blood/pages"
+      deps: ["http", "regex", "seroni", "seroni.http", "seroni.i18n", "seroni.metrics", "seroni.trace"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.partitions"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:e92dc5501b137b46d2c8493fc2a6cf0b1e6d62d6a1a16398e3a5758fa94bdd41"
+      path: "blood/partitions"
+      deps: ["http", "pg", "seroni", "seroni.background", "seroni.data", "seroni.http", "seroni.locks", "seroni.metrics", "seroni.objectstore", "seroni.trace", "sql.pg"]
+      caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "seroni.process"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:e2b784d962b0acc32ac79589c927b0d6a59ef02cb8153c3bd935ae32ffd5295b"
+      path: "blood/process"
+      deps: ["seroni"]
+      caps: [.Clock, .Random]
+    }
+    LockedDep {
+      name: "seroni.trace"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:39a063204aa30afc53238488937df62b8f0a88108971fed4b6a79bf30dd51447"
+      path: "blood/trace"
+      deps: ["seroni", "seroni.metrics"]
+      caps: [.Clock, .Random]
+    }
+    LockedDep {
+      name: "seroni.workflow"
+      url: "https://github.com/logres-io/seroni.git"
+      version: "0.1.0"
+      commit: "2d1881a2307d8a8d28ab4ec813671a32bc341118"
+      hash: "blake3:c3bc46c5f0802ac66274a71d24a9d80e9def6f855c4f526c7e49a4821313814f"
+      path: "blood/workflow"
+      deps: ["pg", "seroni", "seroni.data", "seroni.mail", "seroni.metrics", "seroni.partitions", "seroni.trace", "sql.pg"]
+      caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "sql"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.22"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:a9fa9e13da57c215826337ef6240afb095e05a616d049089b4f262dce2f7bcc2"
+      path: "pkg/sql"
+      caps: [.Clock]
+    }
+    LockedDep {
+      name: "sql.pg"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.22"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:46a1c0e8afc99fb8c5e7c34b337b8f7d8f43b08d56c1af62b61a5817a627ee24"
+      path: "pkg/sql/pg"
+      deps: ["pg", "pool", "sql", "tls"]
+      caps: [.Clock, .Fs, .Net, .Random]
+    }
+    LockedDep {
+      name: "tls"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.22"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:db457f8da8459849adaf68b9cf0b01a1ccba421094795c0dd6b8e22b614e0be9"
+      path: "pkg/tls"
+      caps: [.Fs]
+    }
+    LockedDep {
+      name: "tls.io"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:5b889cde0120ac9d0461bdd60bffd7ac3787cf22d3fb78521d266d775a959403"
+      path: "pkg/tls/io"
+      deps: ["tls"]
+      caps: [.Fs, .Net]
+    }
+  ]
+}

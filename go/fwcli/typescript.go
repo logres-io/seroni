@@ -56,7 +56,7 @@ func renderTS(a Answers) ([]file, error) {
 	if err != nil {
 		return nil, err
 	}
-	skills, err := skillFiles()
+	skills, err := skillFiles(frameworkSkillSet)
 	if err != nil {
 		return nil, err
 	}

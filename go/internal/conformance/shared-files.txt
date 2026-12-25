@@ -58,3 +58,4 @@ skills/flowcatalyst-use-case/SKILL.md fwcli/skills/flowcatalyst-use-case/SKILL.m
 skills/flowcatalyst-workflow/SKILL.md fwcli/skills/flowcatalyst-workflow/SKILL.md
 skills/flowcatalyst-application-layout/SKILL.md fwcli/skills/flowcatalyst-application-layout/SKILL.md
 skills/flowcatalyst-ingestion/SKILL.md fwcli/skills/flowcatalyst-ingestion/SKILL.md
+blood/skills/seroni-blood/SKILL.md fwcli/blood-skills/seroni-blood/SKILL.md

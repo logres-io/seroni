@@ -1,0 +1,155 @@
+/// Start-up: the settings, the database and its migrations, then the server.
+///
+///     serve              the service (also without an argument)
+///     openapi --out F    writes the OpenAPI document; needs no settings and no database
+///     sync [--dry-run]   sends the definitions to the platform
+namespace sample_app
+
+priv const APPLICATION: str = "sample-app"
+
+fn settings() -> Vec<seroni.config.Declared> {
+    let all: Vec<seroni.config.Declared> = [
+        seroni.config.Declared { module: "http", setting: seroni.config.int("http.port", "The port the service listens on.").or(.Int(18091)) },
+        seroni.config.Declared { module: "http", setting: seroni.config.int("http.workers", "How many requests are handled at once.").or(.Int(4)) },
+        seroni.config.Declared { module: "http", setting: seroni.config.flag("http.public", "Listen on every interface, as in a container.").or(.Flag(false)) },
+        seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.issuer", "The platform that signs people in.").must() },
+        seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.client-id", "The login client.").must() },
+        seroni.config.Declared { module: "auth", setting: seroni.config.secret("auth.client-secret", "Its secret, for a confidential client.") },
+        seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.public-base-url", "The service's origin as the browser sees it.").must() },
+        seroni.config.Declared { module: "auth", setting: seroni.config.int("auth.proxies", "How many proxies add to X-Forwarded-For.").or(.Int(0)) },
+        seroni.config.Declared { module: "sample-items", setting: seroni.config.duration("sample-items.review-after", "How long after a sample item was opened its review is due.").or(.Duration(259200000000000)) },
+    ]
+    for d in seroni.data.settings.database() { all.push(d.clone()) }
+    for d in seroni.logres.settings.logres() { all.push(d.clone()) }
+    for d in seroni.http.settings.metrics() { all.push(d.clone()) }
+    for d in seroni.http.settings.health() { all.push(d.clone()) }
+    all
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.http.RequestLog.Stderr } {
+        let args = std.os.args()
+        let all = seroni.auth.routes()
+        for r in routes() { all.push(r.clone()) }
+        let serving = args.is_empty() || (args.len() == 1 && args[0] == "serve")
+        let syncing = !args.is_empty() && args[0] == "sync" && (args.len() == 1 || (args.len() == 2 && args[1] == "--dry-run"))
+        if !serving && !syncing {
+            if args[0] == "openapi" && seroni.http.openapi_command(args, "Sample Title", "1", all, seroni.auth.schemes()) is .Some(code) { return code }
+            std.sys.Stdio.eprintln("usage: [serve | openapi [--out FILE] | sync [--dry-run]]")
+            return 2
+        }
+        start(syncing, args.len() == 2) catch { e => {
+            std.sys.Stdio.eprintln("sample-app could not start: ${e.why}")
+            1
+        } }
+    }
+}
+
+@derive(Eq, Show)
+priv struct NotStarted { why: str }
+priv fn not_started(why: str) -> NotStarted { NotStarted { why: why.clone() } }
+priv fn all_of(problems: Vec<str>) -> NotStarted { not_started(std.text.join(problems, "\n  ")) }
+
+/// Runs the service, or sends the definitions. The exit code.
+priv fn start(syncing: bool, dry_run: bool) -> u8 needs {
+    std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Signals,
+    std.sys.Stdio, std.tasks.Tasks, seroni.Ids, seroni.data.Phases, seroni.http.RequestLog
+} fails { NotStarted } {
+    let values = seroni.config.read(".", Map.new(), settings(), seroni.logres.settings.rules()) catch { p => fail all_of([x.text() for x in p.list]) }
+    for w in values.warnings { seroni.http.RequestLog.line("warning $w") }
+    let local = values.environment == "local" || values.environment == "test"
+    let issuer = values.text("auth.issuer") catch { e => fail not_started("$e") }
+    let sign_in = seroni.auth.SignIn {
+        issuer: issuer.clone(),
+        client_id: values.text("auth.client-id") catch { e => fail not_started("$e") },
+        client_secret: match (try values.secret("auth.client-secret")) { .Ok(s) => .Some(s.reveal()), .Err(_) => .None },
+        base_url: values.text("auth.public-base-url") catch { e => fail not_started("$e") },
+        proxies: (values.int("auth.proxies") ?? 0).to_u64(),
+    }
+    let receivers = seroni.logres.settings.receivers_of(values, APPLICATION, [REVIEW_ENDPOINT])
+    let base = values.text("logres.subscription-target-base-url") catch { e => fail not_started("$e") }
+    let reach = seroni.logres.Reach { base: .Some(base.clone()) }
+    let review = Review { after_ns: values.duration("sample-items.review-after") ?? 0, target: "$base/fc/dispatch/$REVIEW_ENDPOINT" }
+
+    // Everything that is wrong is said at once.
+    let problems = sign_in.problems(local)
+    for p in seroni.logres.settings.problems_of(values, APPLICATION) { problems.push(p.clone()) }
+    for p in receivers.problems([REVIEW]) { problems.push(p.clone()) }
+    for p in definitions().problems(APPLICATION, reach) { problems.push(p.clone()) }
+    for p in seroni.metrics.problems(families()) { problems.push(p.clone()) }
+    if review.after_ns <= 0 { problems.push("sample-items.review-after must be more than 0") }
+    let shown = try seroni.http.settings.metrics_of(values)
+    if shown is .Err(e) { for p in e.problems { problems.push(p.clone()) } }
+    if !problems.is_empty() { fail all_of(problems) }
+    let .Ok(metrics) = move shown else { fail not_started("the metrics settings are wrong") }
+
+    let own_id = values.text("logres.client-id") catch { e => fail not_started("$e") }
+    let own_secret = (values.secret("logres.client-secret") catch { e => fail not_started("$e") }).reveal()
+    let platform = seroni.logres.settings.platform_of(values)
+    let client = http.ClientFetchConfig.default()
+    client.allow_http = local
+    client.allow_private_ips = local
+    if syncing || (values.flag("logres.sync.on-boot") ?? false) {
+        let code: u8 = 0
+        provide { http.DnsLookup } { provide { http.ClientFetch(client) } { provide { seroni.auth.Platform.Remote(issuer.clone()) } {
+            provide { seroni.logres.ServiceAccount.Remote(own_id.clone(), own_secret.clone()) } { code = seroni.logres.sync(platform, definitions(), APPLICATION, reach, dry_run) }
+        } } }
+        if syncing { return code }
+        // The platform may be away for a while: the service still starts.
+        if code != 0 { seroni.http.RequestLog.line("warning not every definition was sent: run `sync` again") }
+    }
+
+    let workers = (values.int("http.workers") ?? 4).to_u64()
+    let port = (values.int("http.port") ?? 18091).to_u16()
+    let listen = seroni.http.Listen { port, workers, public: values.flag("http.public") ?? false, health: seroni.http.settings.health_of(values) }
+    // A request holds one connection, and the health check another.
+    let config = seroni.data.settings.pool_of(values, workers + 1) catch { e => fail all_of(e.problems) }
+    let pool = sql.pg.Pool.open(config) catch { e => fail not_started("the database: $e") }
+    defer sql.pg.Pool.close(move pool)
+    if seroni.data.settings.migrates(values) { migrate_all(pool)? }
+
+    // What the service is made of. A layer finds what it needs in those around it.
+    provide { seroni.metrics.Metrics.Memory(families(), metrics.max_series), seroni.trace.Spans.None, seroni.data.Modules.None, seroni.logres.Admission.Everyone, seroni.mail.Mailer.None, http.DnsLookup, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(100000) } {
+        provide { http.ClientFetch(client), seroni.auth.database.Store(pool), seroni.idempotency.database.Store(pool, seroni.http.KeyTimes {}), seroni.auth.Permissions.ByRole(grants()), Reviews(pool) } {
+            provide { seroni.auth.Platform.Remote(issuer.clone()) } {
+                provide { seroni.auth.Keys.Remote, seroni.logres.ServiceAccount.Remote(own_id, own_secret) } {
+                    provide { SampleItemsApi(pool, review), seroni.auth.Browser(sign_in, APPLICATION.clone()) } {
+                        provide { seroni.logres.WithReceivers(receivers), seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics.path, metrics.token) } {
+                            provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)) } {
+                                seroni.http.serve(listen) catch {
+                                    seroni.http.NoDocument { problems } => fail all_of(problems)
+                                    std.sys.IoError { kind, path } => fail not_started("port $port: ${std.text.show(std.sys.io(kind, path))}")
+                                    _ => fail not_started("two routes have one address")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    0
+}
+
+/// What the service measures. Add your own with `seroni.metrics.counter`.
+priv fn families() -> Vec<seroni.metrics.Family> {
+    let all = seroni.http.metrics()
+    for f in seroni.data.metrics() { all.push(f.clone()) }
+    all
+}
+
+/// The framework's tables, and then the service's own.
+fn all_migrations() -> Vec<seroni.data.Migration> {
+    let all = seroni.data.outbox_migrations()
+    for m in seroni.auth.database.migrations() { all.push(m.clone()) }
+    for m in seroni.idempotency.database.migrations() { all.push(m.clone()) }
+    for m in seroni.logres.migrations() { all.push(m.clone()) }
+    for m in migrations() { all.push(m.clone()) }
+    all
+}
+priv fn migrate_all(pool: sql.pg.Pool) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.http.RequestLog } fails { NotStarted } {
+    let lease = pool.acquire() catch { e => fail not_started("the database cannot be reached: $e") }
+    defer sql.pg.Pool.release(pool, move lease)
+    let count = seroni.data.migrate(mut lease.conn, all_migrations()) catch { e => fail all_of(e.problems) }
+    seroni.http.RequestLog.line("migrations applied=$count")
+}

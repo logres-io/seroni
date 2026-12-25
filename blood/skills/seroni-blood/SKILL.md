@@ -8,7 +8,8 @@ description: Use when writing or changing a service on the experimental Blood po
 The port is an experiment on Blood 0.0.22, a pre-alpha. Do not start a production service on it. What it has, what it
 lacks and how it differs from Go, Java, Rust and TypeScript is in `blood/README.md`; read "Known gaps" first.
 
-Copy the orders example (`blood/examples/orders`): it has one of each thing below.
+Start a service with `seroni new <directory> --lang blood --app .. --title .. --aggregate .. --plural ..`. For anything that it does not have,
+copy the orders example, which has one of each thing below. Paths here are those of <https://github.com/logres-io/seroni>, under `blood/`.
 
 | Task | Look at |
 |---|---|

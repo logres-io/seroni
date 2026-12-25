@@ -37,6 +37,9 @@ var lintFS embed.FS
 //go:embed all:skills
 var skillsFS embed.FS
 
+//go:embed all:blood-skills
+var bloodSkillsFS embed.FS
+
 const (
 	templateRoot     = "_template/go-service"
 	javaTemplateRoot = "_template/java-service"
@@ -73,6 +76,9 @@ func render(a Answers) ([]file, error) {
 	}
 	if a.isTS() {
 		return renderTS(a)
+	}
+	if a.isBlood() {
+		return renderBlood(a)
 	}
 	rep := replacer(a)
 	var out []file
@@ -118,7 +124,7 @@ func render(a Answers) ([]file, error) {
 		return nil, err
 	}
 	out = append(out, lint...)
-	skills, err := skillFiles()
+	skills, err := skillFiles(frameworkSkillSet)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +174,7 @@ func renderJava(a Answers) ([]file, error) {
 	if err != nil {
 		return nil, err
 	}
-	skills, err := skillFiles()
+	skills, err := skillFiles(frameworkSkillSet)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +227,7 @@ func renderRust(a Answers) ([]file, error) {
 	if err != nil {
 		return nil, err
 	}
-	skills, err := skillFiles()
+	skills, err := skillFiles(frameworkSkillSet)
 	if err != nil {
 		return nil, err
 	}
@@ -288,27 +294,27 @@ func lintFiles(a Answers) ([]file, error) {
 	}, nil
 }
 
-// skillFiles are every embedded skill, in both places agents look.
-func skillFiles() ([]file, error) {
+// skillFiles are every skill of a set, in both places agents look.
+func skillFiles(set skillSet) ([]file, error) {
 	var out []file
-	err := fs.WalkDir(skillsFS, "skills", func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(set.files, set.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		data, err := skillsFS.ReadFile(p)
+		data, err := set.files.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		rel := strings.TrimPrefix(p, "skills/")
+		rel := strings.TrimPrefix(p, set.root+"/")
 		out = append(out, file{".agents/skills/" + rel, data, 0o644}, file{".claude/skills/" + rel, data, 0o644})
 		return nil
 	})
 	return out, err
 }
 
-// skillNames are the embedded skills' folders.
-func skillNames() ([]string, error) {
-	entries, err := skillsFS.ReadDir("skills")
+// skillNames are the folders of a set's skills.
+func skillNames(set skillSet) ([]string, error) {
+	entries, err := set.files.ReadDir(set.root)
 	if err != nil {
 		return nil, err
 	}
@@ -401,6 +407,8 @@ func Generate(dir string, a Answers) error {
 		names = rustTemplateNames()
 	case a.isTS():
 		// checkTSNames compares every identifier of the template
+	case a.isBlood():
+		// checkBloodNames does the same
 	default:
 		var err error
 		names, err = templateNames()

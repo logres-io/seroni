@@ -22,18 +22,19 @@ func Version() string {
 
 const usage = `seroni is the Seroni framework's tool.
 
-  seroni new <directory> [--lang go|java|rust|ts] [--module <go module path>|--group <maven groupId>]
+  seroni new <directory> [--lang go|java|rust|ts|blood] [--module <go module path>|--group <maven groupId>]
          --app <application code> --title "<display name>"
          --aggregate <singular> --plural <plural> [--subdomain <segment>] [--port <n>]
-      Write a new Go (default), Java, Rust or TypeScript service into a new or empty directory.
+      Write a new Go (default), Java, Rust, TypeScript or Blood service into a new or empty directory.
       For --lang go, --module is required.
       For --lang java, --group is optional (defaults to com.example.<app>).
       For --lang rust, --app names the Cargo package (and its snake_case crate).
       For --lang ts, --app names the package; the service runs on Bun (default) and on Node 24.
+      For --lang blood, --app names the package. Blood is a pre-alpha: an experiment, not for production.
 
   seroni skills update [--dir <repository>]
       Replace the framework's skills (.agents/skills and .claude/skills, flowcatalyst-*) with
-      this seroni's; other skills are left alone.
+      this seroni's; other skills are left alone. A Blood service has one, seroni-blood.
 
   seroni skills install [--dir <repository>]
       The same, for a repository that has none yet.
@@ -102,6 +103,10 @@ func printVersion(w io.Writer) {
 	for _, m := range slices.Sorted(maps.Keys(tsSet)) {
 		fmt.Fprintf(w, "  %s %s\n", m, tsSet[m])
 	}
+	bloodSet := bloodModuleSet()
+	for _, m := range slices.Sorted(maps.Keys(bloodSet)) {
+		fmt.Fprintf(w, "  %s (Blood) %s\n", m, bloodSet[m])
+	}
 }
 
 func runNew(args []string, stdout, stderr io.Writer) error {
@@ -109,7 +114,7 @@ func runNew(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	var a Answers
 	var phoneApp string
-	fs.StringVar(&a.Lang, "lang", "", "the service language: go (default), java, rust or ts")
+	fs.StringVar(&a.Lang, "lang", "", "the service language: go (default), java, rust, ts or blood")
 	fs.StringVar(&a.Module, "module", "", "the Go module path of the service (with --lang go)")
 	fs.StringVar(&a.Group, "group", "", "the Maven groupId and Java package prefix (with --lang java; default: com.example.<app>)")
 	fs.StringVar(&a.App, "app", "", "the application's code on the platform")
@@ -121,7 +126,7 @@ func runNew(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&phoneApp, "phone-app", "", "not built yet")
 	// the directory comes first; flags follow it
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return usageError{errors.New("seroni new <directory> [--lang go|java|rust|ts] ... : the directory comes first")}
+		return usageError{errors.New("seroni new <directory> [--lang go|java|rust|ts|blood] ... : the directory comes first")}
 	}
 	dir := args[0]
 	if err := fs.Parse(args[1:]); err != nil {
@@ -203,6 +208,32 @@ and every deploy runs '%[3]s sync'. README.md links the docs pages.
 Next, in %[1]s:
   git init && git add . && git commit -m "seroni new"   (seroni runs no git command)
   make check                     what CI runs: rustfmt, clippy (-D warnings), tests, OpenAPI
+  logres start                   a local platform on :8080, its PostgreSQL on :15432
+  logres init --framework --code %[2]s --name "%[3]s" --app-url http://localhost:%[4]d
+                                 the application, its service account, its login client and its
+                                 database %[5]s; writes .env.local (git-ignored)
+  make run                       the service on http://localhost:%[4]d
+  make sync                      the event types and roles, once the platform is up
+
+On a platform environment, an anchor administrator creates:
+  - %-44[6]s -> LOGRES_APPLICATION (or the application's defaults)
+  - its service account                          -> LOGRES_CLIENT_ID, LOGRES_CLIENT_SECRET,
+                                                    LOGRES_RECEIVERS_SIGNING_SECRET,
+                                                    LOGRES_RECEIVERS_BEARER_TOKEN
+  - its login client, a public client with {public base URL}/auth/callback
+                                                 -> AUTH_CLIENT_ID (AUTH_ISSUER, AUTH_PUBLIC_BASE_URL)
+  - the outbox relay pointed at the service's database
+and every deploy runs '%[2]s sync'. README.md links the docs pages.
+`, dir, a.App, a.Title, a.Port, db, "the application "+a.App)
+		return
+	}
+	if a.isBlood() {
+		fmt.Fprintf(w, `Wrote %[1]s (%[2]s, Blood, application %[2]s). Blood is a pre-alpha: an
+experiment, not for production.
+
+Next, in %[1]s:
+  git init && git add . && git commit -m "seroni new"   (seroni runs no git command)
+  make check                     what CI runs: blood check, the tests (PostgreSQL in Docker)
   logres start                   a local platform on :8080, its PostgreSQL on :15432
   logres init --framework --code %[2]s --name "%[3]s" --app-url http://localhost:%[4]d
                                  the application, its service account, its login client and its

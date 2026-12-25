@@ -1,0 +1,54 @@
+/// The rules, without a database.
+namespace sample_app.rules
+
+priv fn editor() -> seroni.Context { seroni.Context { client: "acme", correlation: "c1", permissions: [sample_app.MANAGE] } }
+priv fn an_item(status: str) -> sample_app.SampleItem { sample_app.SampleItem { id: "itm_1", version: 3, title: "First", status: status.clone(), flagged: false } }
+priv fn opening(title: str) -> sample_app.OpenSampleItem {
+    sample_app.OpenSampleItem { id: "itm_1", title: title.clone(), review_at: std.time.Timestamp { ns: 1000000000 }, review_target: "http://localhost:18091/fc/dispatch/sample-items-review" }
+}
+
+test "opening writes the sample item for the caller's client, says so, and asks for a review" {
+    let cmd = opening(" First ")
+    seroni.data.Command.validate(cmd)?
+    seroni.data.Command.authorize(cmd, editor())?
+    let .Commit(plan) = seroni.data.UseCase.execute(cmd, editor(), ())? else { assert false; return }
+    assert plan.writes[0].client == "acme"
+    assert plan.events[0].kind == "sample-app:sample-domain:sample-item:opened"
+    assert plan.events[0].data == "{\"sampleItemId\":\"itm_1\",\"title\":\"First\"}"
+    assert plan.jobs[0].scheduled_for == .Some(std.time.Timestamp { ns: 1000000000 }) && plan.jobs[0].problem() is .None
+}
+
+test "a title is needed, and is not too long" {
+    assert (try seroni.data.Command.validate(opening("  "))) is .Err(_)
+    assert (try seroni.data.Command.validate(opening("x".repeat(201)))) is .Err(_)
+}
+
+test "nobody without the permission opens or closes a sample item" {
+    let cx = editor()
+    cx.permissions = [sample_app.READ]
+    assert (try seroni.data.Command.authorize(opening("First"), cx)) is .Err(_)
+    assert (try seroni.data.Command.authorize(sample_app.CloseSampleItem { id: "itm_1" }, cx)) is .Err(_)
+}
+
+test "closing guards the version, and a closed one stays as it is" {
+    let cmd = sample_app.CloseSampleItem { id: "itm_1" }
+    let .Commit(plan) = seroni.data.UseCase.execute(cmd, editor(), an_item("OPEN"))? else { assert false; return }
+    assert plan.writes[0].statement.params[4] == .Some("3")
+    assert seroni.data.UseCase.execute(cmd, editor(), an_item("CLOSED"))? is .NoChange
+}
+
+test "only the platform flags one, and only while it is open" {
+    let cmd = sample_app.FlagSampleItem { id: "itm_1" }
+    let cx = editor()
+    assert (try seroni.data.Command.authorize(cmd, cx)) is .Err(_)
+    cx.kind = "SERVICE"
+    seroni.data.Command.authorize(cmd, cx)?
+    assert seroni.data.UseCase.execute(cmd, cx, an_item("OPEN"))? is .Commit(_)
+    assert seroni.data.UseCase.execute(cmd, cx, an_item("CLOSED"))? is .NoChange
+}
+
+test "the platform accepts the definitions, and they have every event and permission" {
+    let d = sample_app.definitions()
+    assert d.problems("sample-app", seroni.logres.Reach { base: .Some("http://localhost:18091") }) == []
+    assert d.ungranted() == []
+}

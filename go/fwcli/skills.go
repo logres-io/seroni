@@ -1,6 +1,7 @@
 package fwcli
 
 import (
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,8 +15,32 @@ import (
 // skillHomes are the two places agents look for skills (skills/README.md).
 var skillHomes = []string{".agents/skills", ".claude/skills"}
 
-// skillPrefix marks the framework's skills; any other folder is the application's.
-const skillPrefix = "flowcatalyst-"
+// skillSet is the skills that one kind of repository gets.
+type skillSet struct {
+	files embed.FS
+	root  string
+	// prefix marks the framework's skills; any other folder is the application's.
+	prefix string
+}
+
+var (
+	// frameworkSkillSet describes the framework in Go, Java, Rust and TypeScript.
+	frameworkSkillSet = skillSet{skillsFS, "skills", "flowcatalyst-"}
+	// bloodSkills describes the experimental Blood port, which the other skills do not cover.
+	bloodSkills = skillSet{bloodSkillsFS, "blood-skills", "seroni-blood"}
+)
+
+// skillSetOf is the set for the repository in dir: a Blood package at its top gets the Blood one.
+func skillSetOf(dir string) (skillSet, error) {
+	switch _, err := os.Stat(filepath.Join(dir, bloodManifest)); {
+	case err == nil:
+		return bloodSkills, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return frameworkSkillSet, nil
+	default:
+		return skillSet{}, err
+	}
+}
 
 // ErrVersionMismatch is returned by the skills commands when the repository's go.mod requires a
 // framework version other than the one this fw carries skills for.
@@ -32,19 +57,24 @@ type SkillsResult struct {
 // true it refuses a repository that has framework skills already. It refuses when go.mod requires
 // another version of the framework's core module than this fw's set, so that a skill never
 // describes an API the application's framework does not have. It never touches code, AGENTS.md
-// or CLAUDE.md; it updates .fw/template.json when there is one.
+// or CLAUDE.md; it updates .fw/template.json when there is one. A repository with a package.blood gets
+// the Blood skill instead, in the same way.
 func UpdateSkills(dir string, install bool) (SkillsResult, error) {
 	var res SkillsResult
 	if err := checkFrameworkVersion(dir); err != nil {
 		return res, err
 	}
-	names, err := skillNames()
+	set, err := skillSetOf(dir)
+	if err != nil {
+		return res, err
+	}
+	names, err := skillNames(set)
 	if err != nil {
 		return res, err
 	}
 	if install {
 		for _, home := range skillHomes {
-			have, err := frameworkSkills(filepath.Join(dir, home))
+			have, err := frameworkSkills(filepath.Join(dir, home), set)
 			if err != nil {
 				return res, err
 			}
@@ -53,12 +83,12 @@ func UpdateSkills(dir string, install bool) (SkillsResult, error) {
 			}
 		}
 	}
-	files, err := skillFiles()
+	files, err := skillFiles(set)
 	if err != nil {
 		return res, err
 	}
 	for _, home := range skillHomes {
-		have, err := frameworkSkills(filepath.Join(dir, home))
+		have, err := frameworkSkills(filepath.Join(dir, home), set)
 		if err != nil {
 			return res, err
 		}
@@ -84,8 +114,8 @@ func UpdateSkills(dir string, install bool) (SkillsResult, error) {
 	return res, updateRecord(dir)
 }
 
-// frameworkSkills are the flowcatalyst-* folders in one home.
-func frameworkSkills(home string) ([]string, error) {
+// frameworkSkills are the folders in one home that a set's prefix marks.
+func frameworkSkills(home string, set skillSet) ([]string, error) {
 	entries, err := os.ReadDir(home)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -95,7 +125,7 @@ func frameworkSkills(home string) ([]string, error) {
 	}
 	var out []string
 	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), skillPrefix) {
+		if e.IsDir() && strings.HasPrefix(e.Name(), set.prefix) {
 			out = append(out, e.Name())
 		}
 	}

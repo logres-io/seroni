@@ -1,0 +1,133 @@
+/// Sample items and what can be done to them. Nothing here touches a database or a clock: a use case only says what to write.
+namespace sample_app
+
+pub const READ: str = "sample-app:sample-domain:sample-item:read"
+pub const MANAGE: str = "sample-app:sample-domain:sample-item:manage"
+
+const OPENED: str = "sample-app:sample-domain:sample-item:opened"
+const CLOSED: str = "sample-app:sample-domain:sample-item:closed"
+const FLAGGED: str = "sample-app:sample-domain:sample-item:flagged"
+
+/// The job that asks, some time after a sample item was opened, whether it is still open.
+const REVIEW: str = "sample-app:sample-domain:sample-item:review"
+const REVIEW_ENDPOINT: str = "sample-items-review"
+
+@derive(Eq, Show)
+pub struct SampleItem { pub id: str, pub version: i64, pub title: str, pub status: str, pub flagged: bool }
+
+/// What an event says. It names the record, so that a reader can ask for the rest.
+@derive(std.Json)
+priv struct SampleItemSaid { sampleItemId: str, title: str }
+/// What the review's job carries.
+@derive(std.Json)
+struct ReviewDue { sampleItemId: str }
+
+/// The sample item of a row of `find` or `list`.
+fn sample_item_of(r: seroni.data.Row) -> SampleItem fails { seroni.data.BadColumn } {
+    SampleItem { id: r.text(0)?, version: r.i64(1)?, title: r.text(2)?, status: r.text(3)?, flagged: r.bool(4)? }
+}
+/// Every statement on the table names the client.
+fn find(id: str, client: str) -> seroni.data.Statement {
+    seroni.data.Statement.new(r"SELECT id, version, title, status, flagged FROM sample_items WHERE id = $1 AND client_id = $2").bind(id).bind(client)
+}
+/// The newest first, at most 1000.
+fn list(client: str, limit: i64) -> seroni.data.Statement {
+    seroni.data.Statement.new(r"SELECT id, version, title, status, flagged FROM sample_items WHERE client_id = $1 ORDER BY id DESC LIMIT $2").bind(client).bind(std.num.max(1i64, std.num.min(limit, 1000i64)))
+}
+/// A change holds for the version that was read. When another change came first, the use case runs again on what is there now.
+priv fn change(s: SampleItem, client: str, status: str, flagged: bool) -> seroni.data.Statement {
+    seroni.data.Statement.new(r"UPDATE sample_items SET version = version + 1, status = $1, flagged = $2 WHERE id = $3 AND client_id = $4 AND version = $5")
+        .bind(status).bind(flagged).bind(s.id).bind(client).bind(s.version)
+}
+priv fn one_of(rows: [Vec<seroni.data.Row>]) -> SampleItem fails { seroni.Error } {
+    if rows[0].is_empty() { fail seroni.not_found("SAMPLE_ITEM_NOT_FOUND", "There is no such sample item.") }
+    sample_item_of(rows[0][0]) catch { e => fail seroni.data.bad_column(e) }
+}
+priv fn said(kind: str, s: SampleItem) -> seroni.data.Event {
+    seroni.data.Event.new(kind, s.id, SampleItemSaid { sampleItemId: s.id.clone(), title: s.title.clone() })
+}
+
+/// Opens a sample item. The caller makes the id and says when the review is due, so running the command again changes nothing.
+pub struct OpenSampleItem {
+    pub id: str,
+    pub title: str,
+    pub review_at: std.time.Timestamp,
+    /// Where the platform reaches the review's endpoint.
+    pub review_target: str,
+}
+impl seroni.data.Command for OpenSampleItem {
+    fn name(cmd: Self) -> str { "open-sample-item" }
+    fn validate(cmd: Self) fails { seroni.Error } {
+        if cmd.title.trim().is_empty() { fail seroni.validation("TITLE_REQUIRED", "A sample item needs a title.") }
+        if cmd.title.char_count() > 200 { fail seroni.validation("TITLE_TOO_LONG", "A title has at most 200 characters.") }
+    }
+    fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error } { cx.require(MANAGE)? }
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [] }
+    fn audit_data(cmd: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<()> for OpenSampleItem {
+    fn loaded(cmd: Self, rows: [Vec<seroni.data.Row>]) -> () fails { seroni.Error } {}
+    fn authorize_loaded(cmd: Self, cx: seroni.Context, record: ()) fails { seroni.Error } {}
+    fn execute(cmd: Self, cx: seroni.Context, record: ()) -> seroni.data.Decision fails { seroni.Error } {
+        let s = SampleItem { id: cmd.id.clone(), version: 1, title: cmd.title.trim(), status: "OPEN", flagged: false }
+        // A durable timer: the platform keeps it, so it also comes when this service was restarted meanwhile.
+        let review = seroni.data.DispatchJob.new(REVIEW, cmd.review_target, ReviewDue { sampleItemId: cmd.id.clone() })
+        review.scheduled_for = .Some(cmd.review_at)
+        review.connection_code = .Some("self")
+        .Commit(seroni.data.Plan.new(said(OPENED, s)).insert("SampleItem", s.id, cx.client,
+            seroni.data.Statement.new(r"INSERT INTO sample_items (id, client_id, version, title, status, flagged) VALUES ($1, $2, 1, $3, $4, false)")
+                .bind(s.id).bind(cx.client).bind(s.title).bind(s.status)).dispatch(review))
+    }
+}
+
+/// Closes a sample item. Closing a closed one changes nothing.
+pub struct CloseSampleItem { pub id: str }
+impl seroni.data.Command for CloseSampleItem {
+    fn name(cmd: Self) -> str { "close-sample-item" }
+    fn validate(cmd: Self) fails { seroni.Error } {}
+    fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error } { cx.require(MANAGE)? }
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [find(cmd.id, cx.client)] }
+    fn audit_data(cmd: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<SampleItem> for CloseSampleItem {
+    fn loaded(cmd: Self, rows: [Vec<seroni.data.Row>]) -> SampleItem fails { seroni.Error } { one_of(rows)? }
+    fn authorize_loaded(cmd: Self, cx: seroni.Context, record: SampleItem) fails { seroni.Error } {}
+    fn execute(cmd: Self, cx: seroni.Context, record: SampleItem) -> seroni.data.Decision fails { seroni.Error } {
+        if record.status == "CLOSED" { return .NoChange }
+        .Commit(seroni.data.Plan.new(said(CLOSED, record)).update("SampleItem", cmd.id, cx.client, change(record, cx.client, "CLOSED", false)))
+    }
+}
+
+/// Flags a sample item that is still open when its review is due. Only a delivery of the platform does this.
+pub struct FlagSampleItem { pub id: str }
+impl seroni.data.Command for FlagSampleItem {
+    fn name(cmd: Self) -> str { "flag-sample-item" }
+    fn validate(cmd: Self) fails { seroni.Error } {}
+    fn authorize(cmd: Self, cx: seroni.Context) fails { seroni.Error } { cx.require_service()? }
+    fn load(cmd: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [find(cmd.id, cx.client)] }
+    fn audit_data(cmd: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<SampleItem> for FlagSampleItem {
+    fn loaded(cmd: Self, rows: [Vec<seroni.data.Row>]) -> SampleItem fails { seroni.Error } { one_of(rows)? }
+    fn authorize_loaded(cmd: Self, cx: seroni.Context, record: SampleItem) fails { seroni.Error } {}
+    fn execute(cmd: Self, cx: seroni.Context, record: SampleItem) -> seroni.data.Decision fails { seroni.Error } {
+        // A timer cannot be taken back, so it decides from what it finds.
+        if record.status == "CLOSED" || record.flagged { return .NoChange }
+        .Commit(seroni.data.Plan.new(said(FLAGGED, record)).update("SampleItem", cmd.id, cx.client, change(record, cx.client, record.status, true)))
+    }
+}
+
+/// Never change a migration that ran somewhere: add the next one.
+fn migrations() -> Vec<seroni.data.Migration> {
+    [seroni.data.Migration { module: "sample-app", file: "V0001__create_sample_items.sql", sql: r"CREATE TABLE sample_items (
+    id         text        PRIMARY KEY,
+    client_id  text        NOT NULL,
+    version    bigint      NOT NULL,
+    title      text        NOT NULL,
+    status     text        NOT NULL CHECK (status IN ('OPEN', 'CLOSED')),
+    flagged    boolean     NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX sample_items_by_client ON sample_items (client_id, id);
+" }]
+}

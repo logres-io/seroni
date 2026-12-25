@@ -1,0 +1,22 @@
+# seroni new --lang blood files for twoWordsBlood (blood_test.go), and the tokens each template file holds.
+.env	PLURAL_UPPER,aggregate words,app,app_snake,plural,port,title
+.env.example	PLURAL_UPPER,aggregate words,app,plural,port
+.github/workflows/ci.yml	
+.gitignore	
+AGENTS.md	aggregate words,app,plural_snake,port,title
+Makefile	app,app_snake,title
+README.md	app,app_snake,plural,plural words,port,title
+api.blood	AGGREGATE_UPPER,Aggregate,Plural,aggregate,aggregate words,aggregateCamel,aggregate_snake,app_snake,plural,plural words
+definitions.blood	Aggregate words,app,app_snake,plural words,title
+main.blood	Plural,aggregate words,app,app_snake,plural,port,title
+package.blood	app,app_snake,title
+package.lock	
+repair_people.blood	AGGREGATE_UPPER,Aggregate,Plural words,aggregate,aggregate words,aggregateCamel,aggregate_snake,app,app_snake,plural,plural_snake,subdomain
+repair_people_tests.blood	Aggregate,aggregate,aggregate words,aggregateCamel,app,app_snake,plural,port,subdomain
+service_tests.blood	Plural,aggregate words,aggregateCamel,app,app_snake,plural,port,title
+web/openapi.json	AGGREGATE_UPPER,Aggregate,Plural,aggregate,aggregate words,app,plural,plural words,subdomain,title
+# and from elsewhere
+.agents/skills/seroni-blood/SKILL.md
+.claude/skills/seroni-blood/SKILL.md
+.fw/template.json
+CLAUDE.md

@@ -5,9 +5,9 @@ name: blood
 on:
   push:
     branches: [main, "experiment/blood"]
-    paths: ["blood/**", "workspace.blood", "conformance/**", "ui-kit/fixtures/**", "go/ui/assets/files/**", ".github/workflows/blood.yml"]
+    paths: ["blood/**", "workspace.blood", "conformance/**", "ui-kit/fixtures/**", "go/ui/assets/files/**", "go/fwcli/**", ".github/workflows/blood.yml"]
   pull_request:
-    paths: ["blood/**", "workspace.blood", "conformance/**", "ui-kit/fixtures/**", "go/ui/assets/files/**", ".github/workflows/blood.yml"]
+    paths: ["blood/**", "workspace.blood", "conformance/**", "ui-kit/fixtures/**", "go/ui/assets/files/**", "go/fwcli/**", ".github/workflows/blood.yml"]
 
 permissions:
   contents: read
@@ -75,3 +75,40 @@ jobs:
         run: |
           git config --global --add safe.directory '*'
           python3 tools/outside.py
+
+  # What `seroni new --lang blood` writes, with three names: once with the packages of this commit, and once as it is, with the
+  # commit that the template names.
+  template:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: debian:trixie-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        packages: [blood-template-check, blood-template-release-check]
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres -h 127.0.0.1" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      SERONI_TEST_DATABASE_URL: postgres://postgres:postgres@postgres:5432/postgres?sslmode=disable
+    steps:
+      - working-directory: /
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl diffutils git libc6-dev lld make
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.4"
+          # go/fwcli has no dependencies, so there is no go.sum to key a cache on.
+          cache: false
+      - name: Install Blood
+        run: |
+          version="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' workspace.blood)"
+          curl -fsSL -o /tmp/install.sh "https://raw.githubusercontent.com/anomalyco/blood/v${version}/tools/install/install.sh"
+          sh /tmp/install.sh --version "${version}"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: git config --global --add safe.directory '*'
+      - run: make -C ../go ${{ matrix.packages }}

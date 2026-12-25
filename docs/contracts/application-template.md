@@ -5,7 +5,8 @@ questions of section 16 ruled by the owner that day). The Go service is built (2
 `go/fwcli`); the phone app type (section 9) is not, because what section 9.5 lists does not exist
 yet; Java is later (section 10). The TypeScript service is built too (2026-12-17, `seroni new --lang ts`;
 the template is `go/fwcli/_template/ts-service/`, checked by `make -C go ts-template-check`), the service
-of section 4 with TypeScript names, as the Rust one of section 10a is with Rust names.** The sections below were rewritten with the build where it
+of section 4 with TypeScript names, as the Rust one of section 10a is with Rust names. One for the
+experimental Blood port is in section 10b.** The sections below were rewritten with the build where it
 differed from the text; each such place says "As built". The owner's rulings at the top of section 15
 (decisions 5 and 11) are in the text now.
 
@@ -609,6 +610,29 @@ It is checked as section 11 says, by `TestRustTemplateCheck`: `make -C go rust-t
 (against this checkout, in the `rust` workflow's `template` job), `rust-template-git-check REV=..`
 (against a commit as a git dependency; the release script runs it) and
 `rust-template-release-check` (as written, against the released tag).
+
+## 10b. Blood
+
+**Built** (2026-12-25, `seroni new --lang blood`; the template is `go/fwcli/_template/blood-service/`, written and filled as section 4.2 says,
+with the same sample tokens). It is for the experimental port in `blood/` and says so where a person looks first: in its README, its `AGENTS.md`
+and the command's own output. It is not for production.
+
+It is the service of section 4 with Blood's names, in one package: the aggregate with Open, Close and Flag, the review timer on the endpoint
+`<plural>-review`, the definitions and roles with `sync [--dry-run]`, `web/openapi.json` compared by a test, browser sign-in, the settings as
+`logres init --framework` writes them, rule tests without a database and a test of the API and the review on PostgreSQL.
+
+Where it differs from the others:
+
+- It has no pages and no admin area, and its SQL is not checked against a database: only the tests run it.
+- The port has no releases. `package.blood` names one commit of this repository in every line, and `package.lock` is in the template with it. A
+  test compares the two. The manifest also has the finished list of grants, which say what each package may do.
+- It gets one skill, `seroni-blood`, and not those of section 7, which describe the other four languages. `seroni skills update` does the same
+  in every repository with a `package.blood` at its top, and compares no version there.
+- The application's code is the namespace of every file, so `--app` may not be a keyword of Blood, a package of Blood, or a variable of the
+  template.
+
+It is checked as section 11 says, by `TestBloodTemplateCheck`: `make -C go blood-template-check` (the packages of the commit that is checked out)
+and `make -C go blood-template-release-check` (as written, from GitHub). Both run in the `blood` workflow.
 
 ## 11. Staying in step with the framework
 

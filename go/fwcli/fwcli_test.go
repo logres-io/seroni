@@ -117,7 +117,7 @@ func TestTheGeneratedFilesMatchTheListing(t *testing.T) {
 			b.WriteString(p + "\n")
 		}
 	}
-	names, err := skillNames()
+	names, err := skillNames(frameworkSkillSet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +616,7 @@ func TestNewJavaService(t *testing.T) {
 			"new", filepath.Join(t.TempDir(), "bad"), "--lang", "python",
 			"--app", "orders", "--title", "Orders", "--aggregate", "order", "--plural", "orders",
 		}
-		if code := Main(badArgs, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "must be go, java, rust or ts") {
+		if code := Main(badArgs, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "must be go, java, rust, ts or blood") {
 			t.Errorf("unknown --lang: code=%d stderr=%s", code, stderr.String())
 		}
 	})
@@ -717,7 +717,7 @@ func TestTheGeneratedRustFilesMatchTheListing(t *testing.T) {
 			b.WriteString(p + "\n")
 		}
 	}
-	names, err := skillNames()
+	names, err := skillNames(frameworkSkillSet)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,4 @@
+/.blood/
+/bin/
+# Secrets: written by `logres init --framework`, never committed.
+.env.local

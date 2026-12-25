@@ -1,0 +1,86 @@
+/// The API and the review on a real PostgreSQL: `SERONI_TEST_DATABASE_URL`. Every test has a schema of its own, and drops it.
+namespace sample_app.service
+
+/// The caller says who they are: `client permission`. Signing in is the framework's, and tested there.
+priv layer Said: seroni.http.Callers {
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        let said = (head.header("authorization") ?? "").split(" ")
+        if said.len() != 2 { fail seroni.http.unauthenticated("no credentials") }
+        seroni.http.Caller { context: seroni.Context { client: said[0].clone(), correlation: "c1", principal: .Some("prn_1"), permissions: [said[1].clone()] } }
+    }
+    fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
+}
+
+priv const REVIEW_PATH: str = "/fc/dispatch/sample-items-review"
+
+priv fn request(method: str, path: str, who: str, body: str) -> seroni.http.Answer needs {
+    seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock
+} fails { http.RouteConflict } {
+    let more = if body.is_empty() { "" } else { "Content-Type: application/json\r\nContent-Length: ${body.len()}\r\n" }
+    let from = if who.is_empty() { "" } else { "Authorization: $who\r\n" }
+    seroni.http.read_answer(seroni.http.send("$method $path HTTP/1.1\r\nHost: localhost\r\n$from$more\r\n$body")?)
+}
+
+test "a sample item from its opening to its review" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.http.RequestLog.Quiet, seroni.metrics.Metrics.None, seroni.data.Modules.None, seroni.mail.Mailer.None } {
+        let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://postgres:postgres@127.0.0.1:55432/postgres?sslmode=disable"
+        let schema = "test_${std.text.ascii_lower_str(seroni.Ids.next())}"
+        let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url)?)
+        let admin = pg.connect(config.pg)?
+        defer admin.close()
+        let _ = admin.simple_query("CREATE SCHEMA $schema")?
+        defer { let _ = try admin.simple_query("DROP SCHEMA $schema CASCADE") }
+        config.pg.options = "-c search_path=$schema -c client_min_messages=warning"
+        config.max_size = 2
+        let pool = sql.pg.Pool.open(config)?
+        defer sql.pg.Pool.close(move pool)
+        let lease = pool.acquire()?
+        defer sql.pg.Pool.release(pool, move lease)
+        let _ = seroni.data.migrate(mut lease.conn, sample_app.all_migrations())?
+
+        let review = sample_app.Review { after_ns: 60000000000, target: "http://localhost:18091$REVIEW_PATH" }
+        // Without a signature: that is the framework's too.
+        let receivers = seroni.logres.Receivers { application: "sample-app", signing: seroni.logres.Signing { secret: "", required: false }, endpoints: [sample_app.REVIEW_ENDPOINT] }
+        provide { seroni.trace.Spans.None, seroni.logres.Admission.Everyone, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(100), seroni.http.KeptAnswers.Memory(seroni.http.KeyTimes {}), Said, seroni.logres.ServiceAccount.Fixed("prn_service") } {
+            provide { sample_app.Reviews(pool), sample_app.SampleItemsApi(pool, review) } { provide { seroni.logres.WithReceivers(receivers) } {
+                let editor = "acme ${sample_app.MANAGE}"
+                let viewer = "acme ${sample_app.READ}"
+                assert request("GET", "/api/sample-items", "", "")?.status == 401
+                assert request("POST", "/api/sample-items", viewer, "{\"title\":\"First\"}")?.status == 403
+                assert request("POST", "/api/sample-items", editor, "{\"title\":\" \"}")?.status == 400
+
+                let opened = request("POST", "/api/sample-items", editor, "{\"title\":\"First\"}")?
+                assert opened.status == 201
+                let path = opened.header("location")
+                assert request("GET", path, viewer, "")?.body.contains("\"title\":\"First\"")
+                assert request("GET", "/api/sample-items", viewer, "")?.body.contains("\"title\":\"First\"")
+                // Another client does not see it, nor learn that it exists.
+                assert request("GET", path, "other ${sample_app.READ}", "")?.status == 404
+
+                // The platform delivers the review, twice.
+                let id = path["/api/sample-items/".len()..].clone()
+                let due = "{\"sampleItemId\":\"$id\"}"
+                let job = "X-Dispatch-Job-Id: job-1\r\nX-Event-Type: ${sample_app.REVIEW}\r\nX-Logres-Client: 1:acme\r\n"
+                let wire = "POST $REVIEW_PATH HTTP/1.1\r\nHost: localhost\r\n${job}Content-Type: application/json\r\nContent-Length: ${due.len()}\r\n\r\n$due"
+                for _ in 0..2 { assert seroni.http.read_answer(seroni.http.send(wire)?).status == 200 }
+                let flagged = request("GET", path, viewer, "")?.body
+                assert flagged.contains("\"flagged\":true") && flagged.contains("\"version\":2")
+
+                assert request("POST", "$path/close", editor, "")?.body.contains("\"status\":\"CLOSED\"")
+                assert request("POST", "$path/close", editor, "")?.body.contains("\"version\":3")
+                // Three events, their audit rows and the review's job, each written with its change.
+                let written = seroni.data.query(mut lease.conn, seroni.data.Statement.new("SELECT string_agg(type || ' ' || n, ', ' ORDER BY type) FROM (SELECT type, count(*) AS n FROM outbox_messages GROUP BY type) t"))?
+                assert written[0].text(0)? == "AUDIT_LOG 3, DISPATCH_JOB 1, EVENT 3"
+            } }
+        }
+    }
+}
+
+test "web/openapi.json is what the routes say" {
+    provide { std.sys.Host } {
+        let all = seroni.auth.routes()
+        for r in sample_app.routes() { all.push(r.clone()) }
+        assert std.sys.Fs.read_text("web/openapi.json")?.trim() == seroni.http.document("Sample Title", "1", all, seroni.auth.schemes())?.trim()
+    }
+}

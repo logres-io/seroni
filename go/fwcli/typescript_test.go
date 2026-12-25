@@ -101,7 +101,7 @@ func TestTheGeneratedTSFilesMatchTheListing(t *testing.T) {
 			b.WriteString(p + "\n")
 		}
 	}
-	names, err := skillNames()
+	names, err := skillNames(frameworkSkillSet)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,6 +27,8 @@ const (
 	rustTemplateDir = goRoot + "/fwcli/_template/rust-service"
 	// tsTemplateDir is the TypeScript application template's files (go/fwcli).
 	tsTemplateDir = goRoot + "/fwcli/_template/ts-service"
+	// bloodTemplateDir is the application template of the experimental Blood port (go/fwcli).
+	bloodTemplateDir = goRoot + "/fwcli/_template/blood-service"
 	// embeddedSkills is the copy of the skills fw embeds.
 	embeddedSkills = goRoot + "/fwcli/skills"
 	// docsPages is the docs site's sources, a sibling repository. The link check is skipped when
@@ -430,7 +432,7 @@ func receiverName(expr ast.Expr) string {
 
 // The application template's AGENTS.md and README.md are read as a skill is (contract
 // application-template.md section 6): they name only APIs that exist, link only pages the docs site
-// has, and AGENTS.md lists every skill, since fw new copies them all. fw embeds a copy of every skill.
+// has, and AGENTS.md lists every skill that seroni new copies: all of them, or the one of the Blood port. fw embeds a copy of every skill.
 func TestTheTemplatesRulesFileAndReadmeNameOnlyWhatExists(t *testing.T) {
 	entries, err := os.ReadDir(skillsDir)
 	if err != nil {
@@ -446,11 +448,15 @@ func TestTheTemplatesRulesFileAndReadmeNameOnlyWhatExists(t *testing.T) {
 	javaTypes := readJavaTypes(t)
 	rust := readRustAPI(t)
 	_, statErr := os.Stat(docsPages)
-	for _, tpl := range []struct{ name, dir string }{
-		{"go-service", templateDir},
-		{"java-service", javaTemplateDir},
-		{"rust-service", rustTemplateDir},
-		{"ts-service", tsTemplateDir},
+	for _, tpl := range []struct {
+		name, dir string
+		skills    []string
+	}{
+		{"go-service", templateDir, names},
+		{"java-service", javaTemplateDir, names},
+		{"rust-service", rustTemplateDir, names},
+		{"ts-service", tsTemplateDir, names},
+		{"blood-service", bloodTemplateDir, []string{"seroni-blood"}},
 	} {
 		for _, f := range []string{"AGENTS.md", "README.md"} {
 			t.Run(tpl.name+"/"+f, func(t *testing.T) {
@@ -474,8 +480,8 @@ func TestTheTemplatesRulesFileAndReadmeNameOnlyWhatExists(t *testing.T) {
 					if n := strings.Count(text, "\n"); n > 80 {
 						t.Errorf("%d lines: the rules file is read on every task, keep it under about 80", n)
 					}
-					for _, name := range names {
-						if !strings.Contains(text, "`"+name+"`") {
+					for _, name := range tpl.skills {
+						if !strings.Contains(text, "`"+name+"`") && !strings.Contains(text, "/skills/"+name+"`") {
 							t.Errorf("does not list the skill %s, which fw new copies into the service", name)
 						}
 					}
