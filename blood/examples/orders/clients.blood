@@ -1,5 +1,5 @@
 /// What this service does with a client itself. When one is suspended, the links that it mailed for the client stop working, also when
-/// it returns. When one leaves, or its administrator asks, its orders are exported.
+/// it returns. When one leaves, or its administrator asks, its orders are exported, and in the end they are deleted.
 namespace orders
 
 /// Who may take everything that the service has of their client with them.
@@ -8,11 +8,14 @@ priv const A_BATCH: i64 = 500
 @derive(std.Json)
 priv struct Closed { links: i64 }
 @derive(std.Json)
+priv struct Deleted { orders: i64 }
+@derive(std.Json)
 priv struct Written { after: str, files: i64, orders: i64 }
 
-pub layer ClientWork: seroni.clients.Hooks needs { std.sys.Net, std.sys.Poll } {
-    fn all() -> Vec<seroni.clients.Hook> { [seroni.clients.Hook { at: .Suspension, name: "close-links" }, seroni.clients.Hook { at: .Export, name: "orders" }] }
+pub layer ClientWork: seroni.clients.Hooks needs { seroni.objectstore.Stores, std.sys.Net, std.sys.Poll } {
+    fn all() -> Vec<seroni.clients.Hook> { [seroni.clients.Hook { at: .Suspension, name: "close-links" }, seroni.clients.Hook { at: .Export, name: "orders" }, seroni.clients.Hook { at: .Purge, name: "orders" }] }
     fn step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.clients.HookStep) -> seroni.clients.Did fails { seroni.longrun.Failed, seroni.Error } {
+        if s.at == .Purge { return delete_orders(mut tx, cx, s)? }
         if s.at == .Export { return orders_file(mut tx, cx, s)? }
         let before = (s.checkpoint<Closed>()? ?? Closed { links: 0 }).links
         let some = seroni.data.Statement.new("DELETE FROM fw_document_links WHERE id IN (SELECT id FROM fw_document_links WHERE client_id = $$1 ORDER BY id LIMIT $A_BATCH) RETURNING id").bind(cx.client)
@@ -20,6 +23,20 @@ pub layer ClientWork: seroni.clients.Hooks needs { std.sys.Net, std.sys.Poll } {
         if gone == A_BATCH { return seroni.clients.not_yet(Closed { links: before + gone }) }
         seroni.clients.finished(before + gone)
     }
+}
+
+/// Some orders in each step, with their photos: whoever deletes the row is the last to know the photo's key.
+priv fn delete_orders(mut tx: pg.Conn, cx: seroni.Context, s: seroni.clients.HookStep) -> seroni.clients.Did needs { seroni.objectstore.Stores, std.sys.Net, std.sys.Poll } fails { seroni.longrun.Failed, seroni.Error } {
+    let before = (s.checkpoint<Deleted>()? ?? Deleted { orders: 0 }).orders
+    let some = seroni.data.Statement.new("DELETE FROM orders WHERE id IN (SELECT id FROM orders WHERE client_id = $$1 ORDER BY id LIMIT $A_BATCH) RETURNING id").bind(cx.client)
+    let gone = seroni.data.query(mut tx, some) catch { e => fail seroni.internal("DATABASE", "$e") }
+    for r in gone {
+        let id = r.text(0) catch { e => fail seroni.data.bad_column(e) }
+        seroni.objectstore.Stores.delete("photos", photo_of(id)) catch { e => fail e.error() }
+    }
+    let n = gone.len().to_i64()
+    if n == A_BATCH { return seroni.clients.not_yet(Deleted { orders: before + n }) }
+    seroni.clients.finished(before + n)
 }
 
 /// Some orders in each step, each step with a file of its own.

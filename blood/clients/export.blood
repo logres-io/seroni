@@ -29,10 +29,9 @@ priv struct ExportedTo { hook: i64 = 0, @std.Json(omit_empty: true) inner: Optio
 @derive(std.Json)
 priv struct Exported { manifest: str, files: i64, bytes: i64 }
 
-/// Before all exports of a client. A code with anything odd in it would reach the files of others.
+/// Before all exports of a client.
 priv fn exports_of(client: str) -> str fails { seroni.Error } {
-    if !seroni.is_client_id(client) || client == seroni.PLATFORM_CLIENT || client.contains("/") || client.starts_with(".") { fail seroni.internal("CLIENT_PREFIX", "this is no client whose files can be told from those of others") }
-    "clients/$client/exports/"
+    "clients/${part_of_key(client)?}/exports/"
 }
 priv fn manifest_key(client: str, run: str) -> str fails { seroni.Error } { "${exports_of(client)?}$run/manifest.json" }
 /// `[A-Za-z0-9][A-Za-z0-9._-]{0,99}`

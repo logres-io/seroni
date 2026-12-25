@@ -1,0 +1,460 @@
+/// The end of an offboarding (client lifecycle contract sections 9.3 to 9.6): the timer, the claim at the platform, the purge
+/// itself, its proof and the report. **What is destroyed here cannot be brought back**, so every way in asks the row again.
+namespace seroni.clients
+
+/// How long the platform's backups may still have a key that was destroyed.
+priv const KEY_ERASURE_MS: i64 = 2592000000
+/// How many rows one step deletes.
+priv const A_BATCH: i64 = 1000
+priv const AGAIN_MS: i64 = 60000
+priv const PURGE: str = "purge"
+
+/// Keys of an object store that belong to one client, for the purge to delete.
+@derive(Eq, Show)
+pub struct PurgePrefix {
+    pub store: str,
+    /// Such as `clients/{client}/`. The code of the client is a whole part of it, and it ends with `/`.
+    pub prefix: str,
+}
+/// What is wrong with it, if anything.
+pub fn PurgePrefix.problem(p: PurgePrefix) -> Option<str> needs { seroni.objectstore.Stores } {
+    if !seroni.objectstore.Stores.names().contains(p.store) { return .Some("the store '${p.store}' of the purge prefix '${p.prefix}' is not among the object stores") }
+    if !"/${p.prefix}".contains("/{client}/") || !p.prefix.ends_with("/") { return .Some("the purge prefix '${p.prefix}' must have {client} as a whole part and end with '/': clients/c1 also begins clients/c10/x") }
+    .None
+}
+/// The client's code as a part of a key. One with anything odd in it would reach the values of others.
+priv fn part_of_key(client: str) -> str fails { seroni.Error } {
+    if !seroni.is_client_id(client) || client == seroni.PLATFORM_CLIENT || client.contains("/") || client.starts_with(".") { fail seroni.internal("CLIENT_PREFIX", "this is no client whose files can be told from those of others") }
+    client.clone()
+}
+
+/// What one unit of a purge did, as its proof has it.
+@derive(std.Json, Eq, Show, seroni.http.Described)
+pub struct HookCount {
+    pub name: str, pub point: str,
+    pub count: i64 = 0,
+    /// Rows that the law says must be kept, on what ground and until when.
+    @std.Json(omit_empty: true) pub kept: Option<i64> = .None,
+    @std.Json(omit_empty: true) pub basis: Option<str> = .None,
+    @std.Json(omit_empty: true) pub until: Option<str> = .None,
+    /// What was still there afterwards.
+    @std.Json(omit_empty: true) pub remaining: Option<i64> = .None,
+}
+
+// ---- what a purge does ----
+
+priv enum Work {
+    Own(Hook),
+    Key,
+    RunObjects,
+    RunPrefix { store: str },
+    Table { name: str, sql: str },
+    Objects { store: str, prefix: str },
+}
+/// The name and the point, which no two units of a purge share. A checkpoint has these and no numbers, so that a version of the
+/// service with other hooks that takes over leaves none of them out.
+priv fn Work.known_as(w: Work) -> (str, str) {
+    match w {
+        .Own(h) => (h.name.clone(), point_of(h.at))
+        .Key => ("data-key", "key")
+        .RunObjects => ("fw_long_runs:objects", "framework")
+        .RunPrefix { store } => ("long-runs:$store", "objects")
+        .Table { name, sql: _ } => (name.clone(), "framework")
+        .Objects { store, prefix } => ("objects:$store:$prefix", "objects")
+    }
+}
+
+/// The tables of Seroni whose rows of a client the purge deletes, in this order, when they are there. `$1` is the client and `$2` the
+/// purge's own run.
+priv fn tables() -> Vec<(str, str)> {
+    [
+        ("fw_long_runs", "DELETE FROM fw_long_runs WHERE id IN (SELECT id FROM fw_long_runs WHERE client_id = $$1 AND id <> $$2 LIMIT $A_BATCH)"),
+        ("fw_client_settings", "DELETE FROM fw_client_settings WHERE client_id = $$1 AND $$2 <> ''"),
+        ("fw_feature_flag_overrides", "DELETE FROM fw_feature_flag_overrides WHERE ctid IN (SELECT ctid FROM fw_feature_flag_overrides WHERE client_id = $$1 AND $$2 <> '' LIMIT $A_BATCH)"),
+        ("fw_document_links", "DELETE FROM fw_document_links WHERE id IN (SELECT id FROM fw_document_links WHERE client_id = $$1 AND $$2 <> '' LIMIT $A_BATCH)"),
+        ("fw_idempotency_keys", "DELETE FROM fw_idempotency_keys WHERE ctid IN (SELECT ctid FROM fw_idempotency_keys WHERE client_id = $$1 AND $$2 <> '' LIMIT $A_BATCH)"),
+    ]
+}
+
+/// Everything that a purge does, in its order. The key goes before the rows: from then on nobody can read what was protected, in
+/// no copy of the database either, however long the rest takes.
+priv fn purge_work(l: Lifecycle, hooks: Vec<Hook>, has_key: bool, stores: Vec<str>) -> Vec<Work> {
+    let all: Vec<Work> = [Work.Own(h.clone()) for h in hooks if h.at == .BeforeErase]
+    if has_key { all.push(Work.Key) }
+    let own: Vec<Hook> = [h.clone() for h in hooks if h.at == .Purge]
+    // What was declared last is what the others may rest on, so it goes first.
+    for i in 0..own.len() { all.push(Work.Own(own[own.len() - 1 - i].clone())) }
+    all.push(Work.RunObjects)
+    for s in stores { all.push(Work.RunPrefix { store: s.clone() }) }
+    for (name, sql) in tables() { all.push(Work.Table { name: name.clone(), sql: sql.clone() }) }
+    for p in l.purge_prefixes { all.push(Work.Objects { store: p.store.clone(), prefix: p.prefix.clone() }) }
+    if l.export_store is .Some(s) { all.push(Work.Objects { store: s.clone(), prefix: "clients/{client}/exports/" }) }
+    all
+}
+
+@derive(std.Json)
+priv struct Purging {
+    done: Vec<HookCount> = [],
+    /// The unit under way: its point and name.
+    at: str = "",
+    @std.Json(omit_empty: true) inner: Option<std.json.Value> = .None,
+    counted: i64 = 0,
+    after: str = "",
+    @std.Json(omit_empty: true) keyDestroyedAt: Option<str> = .None,
+}
+priv fn Purging.has(p: Purging, w: Work) -> bool {
+    let (name, point) = w.known_as()
+    for d in p.done { if d.name == name && d.point == point { return true } }
+    false
+}
+
+priv fn purge_step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step, c: Client, asked: Asked) -> seroni.longrun.Next needs {
+    Hooks, Registry, seroni.protect.Protection, seroni.objectstore.Stores, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock
+} fails { seroni.longrun.Failed, seroni.Error } {
+    // The run was started together with this state. Nothing is deleted when they do not agree.
+    if c.state != .Purging || asked.offboardingId.is_none() || leaving_id(c) != asked.offboardingId { return seroni.longrun.stop("NOT_PURGING", "The client's data was not deleted: it is not being purged under this offboarding.") }
+    let code = part_of_key(cx.client)?
+    let work = purge_work(Registry.rules(), Hooks.all(), seroni.protect.Protection.holds(), seroni.objectstore.Stores.names())
+    let p = s.checkpoint<Purging>()? ?? Purging {}
+    let total = work.len().to_i64()
+    let next: Option<Work> = .None
+    for w in work { if next.is_none() && !p.has(w) { next = .Some(w.clone()) } }
+    let w = match next { .Some(x) => x.clone(), .None => {
+        let key: Option<std.time.Timestamp> = match p.keyDestroyedAt { .Some(t) => .Some(std.time.parse_rfc3339(t) catch { _ => fail seroni.longrun.failed("the moment of the key's end is not readable: $t") }), .None => .None }
+        finish(mut tx, cx, c, s.run, .Purge, p.done, key)?
+        return seroni.longrun.done(Ran { hooks: p.done })
+    } }
+    let (name, point) = w.known_as()
+    if p.at != "$point $name" { p.at = "$point $name"; p.inner = .None; p.counted = 0; p.after = "" }
+    let did = HookCount { name: name.clone(), point: point.clone() }
+    match w {
+        .Own(h) => {
+            let inner: Option<str> = if p.inner is .Some(v) { .Some(std.json.encode(v)) } else { .None }
+            let d = Hooks.step(mut tx, cx, HookStep { at: h.at, name: h.name.clone(), client: c.clone(), raw_checkpoint: inner, run: s.run.clone(), number: s.number })?
+            if !d.files.is_empty() || (h.at != .Purge && d.left.is_some()) { return outcome_invalid() }
+            match d.way {
+                .More { checkpoint } => {
+                    p.inner = .Some(std.json.decode<std.json.Value>(checkpoint) catch { e => fail seroni.longrun.failed("the checkpoint of the hook ${h.name} is no JSON: $e") })
+                    return seroni.longrun.go_on(p, p.done.len().to_i64(), total)
+                }
+                .GaveUp { code, message } => return gave_up(code, message)
+                .Finished { count } => {
+                    did.count = count
+                    if d.left is .Some(l) {
+                        if l.kept < 0 || l.remaining < 0 || (l.kept > 0 && l.basis.trim().is_empty()) { return outcome_invalid() }
+                        if l.remaining > l.kept { return seroni.longrun.stop("PURGE_INCOMPLETE", "A purge hook left rows it did not account for as kept.") }
+                        if l.kept > 0 { did.kept = .Some(l.kept); did.basis = .Some(l.basis.clone()); did.until = time_cell(l.until) }
+                        if l.remaining > 0 { did.remaining = .Some(l.remaining) }
+                    }
+                    if count < 0 { return outcome_invalid() }
+                }
+            }
+        }
+        .Key => {
+            let d = seroni.protect.Protection.destroy(cx.client) catch { e => fail seroni.longrun.failed("the client's key was not destroyed: $e") }
+            p.keyDestroyedAt = .Some(seroni.instant_text(d.at))
+            did.count = 1
+        }
+        .RunObjects => {
+            let some = asked_in(mut tx, seroni.data.Statement.new("SELECT id, result_store, result_key FROM fw_long_runs WHERE client_id = $$1 AND id <> $$2 AND result_key IS NOT NULL ORDER BY id LIMIT 100").bind(cx.client).bind(s.run))?
+            for r in some {
+                let (id, store, key) = try { (r.text(0)?, r.text(1)?, r.text(2)?) } catch { e => fail seroni.data.bad_column(e) }
+                seroni.objectstore.Stores.delete(store, key) catch { e => fail seroni.longrun.failed("a result was not deleted: $e") }
+                let _ = asked_in(mut tx, seroni.data.Statement.new("DELETE FROM fw_long_runs WHERE client_id = $$1 AND id = $$2 RETURNING id").bind(cx.client).bind(id))?
+            }
+            p.counted += some.len().to_i64()
+            if some.len() == 100 { return seroni.longrun.go_on(p, p.done.len().to_i64(), total) }
+            did.count = p.counted
+        }
+        .RunPrefix { store } => {
+            // Results whose record went with an old partition.
+            let before = seroni.longrun.object_prefix(code)
+            match (try delete_page(store, before, p.after)) {
+                .Ok((n, more)) => {
+                    p.counted += n
+                    if more is .Some(m) { p.after = m.clone(); return seroni.longrun.go_on(p, p.done.len().to_i64(), total) }
+                    did.count = p.counted
+                }
+                // Those of a store that has no list were found by their records only.
+                .Err(.Unsupported { .. }) => {}
+                .Err(e) => fail seroni.longrun.failed("the results were not deleted: $e")
+            }
+        }
+        .Table { name: table, sql } => {
+            let there = asked_in(mut tx, seroni.data.Statement.new("SELECT 1 WHERE to_regclass($$1) IS NOT NULL").bind(table))?
+            if !there.is_empty() {
+                let n = asked_in(mut tx, seroni.data.Statement.new("$sql RETURNING 1").bind(cx.client).bind(s.run))?.len().to_i64()
+                p.counted += n
+                if n >= A_BATCH { return seroni.longrun.go_on(p, p.done.len().to_i64(), total) }
+                did.count = p.counted
+            }
+        }
+        .Objects { store, prefix } => {
+            let (n, more) = delete_page(store, std.text.replace(prefix, "{client}", code), p.after) catch { e => fail seroni.longrun.failed("the client's values were not deleted: $e") }
+            p.counted += n
+            if more is .Some(m) { p.after = m.clone(); return seroni.longrun.go_on(p, p.done.len().to_i64(), total) }
+            did.count = p.counted
+        }
+    }
+    p.done.push(did)
+    seroni.longrun.go_on(p, p.done.len().to_i64(), total)
+}
+priv fn asked_in(mut tx: pg.Conn, s: seroni.data.Statement) -> Vec<seroni.data.Row> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    seroni.data.query(mut tx, s) catch { e => fail seroni.internal("CLIENTS_UNREAD", "$e") }
+}
+
+// ---- its end ----
+
+/// What shows that a client's data is gone. It has nothing of the client's but its code, and is kept for ever.
+@derive(std.Json, Eq, Show, seroni.http.Described)
+pub struct PurgeRecord {
+    pub id: str, pub client: str, pub platformId: str, pub offboardingId: str, pub announcedAt: str, pub offboardDate: str,
+    @std.Json(omit_empty: true) pub exportRunId: Option<str> = .None,
+    @std.Json(omit_empty: true) pub exportedAt: Option<str> = .None,
+    pub purgeRunId: str, pub purgeStartedAt: str,
+    @std.Json(omit_empty: true) pub keyDestroyedAt: Option<str> = .None,
+    pub purgedAt: str,
+    /// After this no backup has the rows or the key.
+    pub noCopyAfter: str,
+    pub hooks: Vec<HookCount>,
+    /// The operator who let it begin without an export, or confirmed a near date.
+    @std.Json(omit_empty: true) pub forcedBy: Option<str> = .None,
+    /// When the platform took the report.
+    @std.Json(omit_empty: true) pub reportedAt: Option<str> = .None,
+}
+
+/// The plan of the last step: the proof, the state, the event and the report belong together.
+priv fn purged_plan(cmd: EndTransition, was: Client) -> seroni.data.Plan fails { seroni.Error } {
+    let o = was.leaving ?? fail seroni.internal("NOT_PURGING", "a purge without an offboarding")
+    let c = was.clone()
+    c.state = .Purged
+    c.run = .None; c.pending_transition = .None; c.updated = cmd.now
+    c.failure = .None; c.failed = .None; c.failures = 0
+    c.purged = .Some(cmd.now)
+    c.key_destroyed = cmd.key
+    let gone = cmd.now.ns + cmd.l.backup_ms * 1000000
+    if cmd.key is .Some(k) { gone = std.num.max(gone, k.ns + KEY_ERASURE_MS * 1000000) }
+    let forced: Option<str> = match c.purge_forced_by { .Some(x) => .Some(x.clone()), .None => c.date_confirmed_by.clone() }
+    let proof = seroni.data.Statement.new("INSERT INTO fw_client_purges (id, client_id, platform_id, offboarding_id, announced_at, offboard_date, export_run_id, exported_at, purge_run_id, purge_started_at, key_destroyed_at, purged_at, no_copy_after, hooks, forced_by, created_at) VALUES ($$1, $$2, $$3, $$4, $$5, $$6, $$7, $$8, $$9, $$10, $$11, $$12, $$13, $$14::jsonb, $$15, $$12)")
+        .bind(cmd.proof).bind(c.code).bind(c.platform_id).bind(o.id).bind_opt(time_cell(.Some(o.announced))).bind_opt(time_cell(.Some(o.date))).bind_opt(c.export_run).bind_opt(time_cell(c.exported))
+        .bind(cmd.run).bind_opt(time_cell(c.purge_started)).bind_opt(time_cell(c.key_destroyed)).bind_opt(time_cell(c.purged)).bind_opt(time_cell(.Some(std.time.Timestamp { ns: gone })))
+        .bind(std.json.encode(cmd.counts)).bind_opt(forced)
+    let plan = planned(told_with(cmd.l.application, c, .Some(was.state), "purged", cmd.now, .Some(cmd.proof.clone())), c, .None).append(proof)
+    if cmd.l.target_url.is_empty() { return plan }
+    let j = job(cmd.l, Job { kind: REPORT.clone(), offboardingId: .Some(o.id.clone()), proofId: .Some(cmd.proof.clone()) })
+    j.idempotency_key = .Some("client-lifecycle:report:${cmd.proof}")
+    plan.dispatch(j)
+}
+
+priv const PROOF: str = r"SELECT id, client_id, platform_id, offboarding_id, (extract(epoch FROM announced_at) * 1000000)::bigint, (extract(epoch FROM offboard_date) * 1000000)::bigint, export_run_id,
+    (extract(epoch FROM exported_at) * 1000000)::bigint, purge_run_id, (extract(epoch FROM purge_started_at) * 1000000)::bigint, (extract(epoch FROM key_destroyed_at) * 1000000)::bigint,
+    (extract(epoch FROM purged_at) * 1000000)::bigint, (extract(epoch FROM no_copy_after) * 1000000)::bigint, hooks::text, forced_by, (extract(epoch FROM reported_at) * 1000000)::bigint FROM fw_client_purges"
+priv fn proof_of(r: seroni.data.Row) -> PurgeRecord fails { seroni.data.BadColumn } {
+    PurgeRecord {
+        id: r.text(0)?, client: r.text(1)?, platformId: r.text(2)?, offboardingId: r.text(3)?, announcedAt: seroni.instant_text(sure(r, 4)?), offboardDate: seroni.instant_text(sure(r, 5)?),
+        exportRunId: r.opt_text(6)?, exportedAt: time_cell(moment(r, 7)?), purgeRunId: r.text(8)?, purgeStartedAt: seroni.instant_text(sure(r, 9)?), keyDestroyedAt: time_cell(moment(r, 10)?),
+        purgedAt: seroni.instant_text(sure(r, 11)?), noCopyAfter: seroni.instant_text(sure(r, 12)?),
+        hooks: std.json.decode<Vec<HookCount>>(r.text(13)?) catch { _ => fail seroni.data.BadColumn { column: 13, wanted: "the units of a purge" } },
+        forcedBy: r.opt_text(14)?, reportedAt: time_cell(moment(r, 15)?),
+    }
+}
+priv fn proofs_by(pool: sql.pg.Pool, s: seroni.data.Statement) -> Vec<PurgeRecord> needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let out: Vec<PurgeRecord> = []
+    for r in asked(pool, s)? { out.push(proof_of(r) catch { e => fail seroni.data.bad_column(e) }) }
+    out
+}
+/// The proofs of the purges of a client, the newest first.
+pub fn proofs(pool: sql.pg.Pool, client: str) -> Vec<PurgeRecord> needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    proofs_by(pool, seroni.data.Statement.new("$PROOF WHERE client_id = $$1 ORDER BY id DESC").bind(client))?
+}
+
+/// Tells the platform that a purge is complete. `false` when it has to be told again later.
+priv fn reported(pool: sql.pg.Pool, cx: seroni.Context, proof: str) -> bool needs {
+    Source, seroni.http.RequestLog, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let found = proofs_by(pool, seroni.data.Statement.new("$PROOF WHERE id = $$1").bind(proof))?
+    if found.is_empty() || found[0].reportedAt.is_some() { return true }
+    let p = found[0].clone()
+    let at = Source.report(cx, p.offboardingId, p) catch { e => {
+        seroni.http.RequestLog.line("warning the report of a purge did not reach the platform; it is repeated: client=${p.client} proof=$proof why=${e.why}")
+        return false
+    } }
+    let _ = asked(pool, seroni.data.Statement.new("UPDATE fw_client_purges SET reported_at = $$2 WHERE id = $$1 AND reported_at IS NULL RETURNING id").bind(proof).bind(seroni.instant_text(at)))?
+    seroni.http.RequestLog.line("info the purge was reported to the platform: client=${p.client} proof=$proof")
+    true
+}
+priv fn unreported(pool: sql.pg.Pool) -> Vec<PurgeRecord> needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    proofs_by(pool, seroni.data.Statement.new("$PROOF WHERE reported_at IS NULL ORDER BY id LIMIT 100"))?
+}
+
+// ---- its beginning ----
+
+/// The durable timer. It cannot be taken back, so whoever gets it asks the row.
+priv fn purge_timer(l: Lifecycle, c: Client, suffix: str) -> Option<seroni.data.DispatchJob> {
+    let o = c.leaving.clone() ?? return .None
+    let at = c.purge_at ?? return .None
+    if l.target_url.is_empty() { return .None }
+    let j = job(l, Job { kind: PURGE.clone(), offboardingId: .Some(o.id.clone()) })
+    j.idempotency_key = .Some("client-lifecycle:purge:${o.id}$suffix")
+    j.scheduled_for = .Some(at)
+    j.external_id = .Some(o.id.clone())
+    .Some(j)
+}
+
+/// Whether a person of the application has to confirm the date first. It is computed again, because another trouble may have
+/// taken the place of `DATE_TOO_NEAR` in the row.
+priv fn unconfirmed(l: Lifecycle, c: Client) -> bool {
+    if c.date_confirmed_by.is_some() { return false }
+    if c.failure == .Some(DATE_TOO_NEAR.clone()) { return true }
+    match c.leaving { .Some(o) => { let (_, near) = purge_at(l, o); near }, .None => true }
+}
+
+@derive(Copy, Eq, Show)
+priv enum Began { Started, NotNow, Later }
+
+/// Begins the purge of an offboarding when everything about it is right: for the timer, for the comparison with the platform and
+/// for an operator. Only when the platform has given its word that the offboarding is not cancelled any more, anything changes.
+priv fn begin_purge(pool: sql.pg.Pool, cx: seroni.Context, client: str, offboarding: str, cause: str) -> Began needs {
+    Registry, Hooks, seroni.data.Modules, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let l = Registry.rules()
+    let c = find(pool, client)? ?? return .NotNow
+    if c.state != .Offboarding || leaving_id(c) != .Some(offboarding.clone()) { return .NotNow }
+    let due = c.purge_at ?? return .NotNow
+    let at = now()
+    if due.ns > at.ns { return .NotNow }
+    if c.run.is_some() { return .Later }
+    if unconfirmed(l, c) { mark(pool, c, DATE_TOO_NEAR, "the purge is due and nobody has confirmed its near date")?; return .NotNow }
+    if c.exported.is_none() && c.purge_forced_by.is_none() { mark(pool, c, EXPORT_NOT_DONE, "the purge is due and the client's export has not succeeded")?; return .NotNow }
+    let said = Source.claim(cx, offboarding) catch { e => {
+        seroni.http.RequestLog.line("warning the platform could not be asked whether a purge may begin: client=$client why=${e.why}")
+        return .Later
+    } }
+    if said != .Accepted {
+        mark(pool, c, CLAIM_REFUSED, "the platform does not let the purge begin")?
+        // It was cancelled, and the announcement of that did not come.
+        if !c.platform_id.is_empty() {
+            let direct = Source.one(cx, c.platform_id) catch { _ => return .NotNow }
+            let answer: Option<Answer> = if direct is .Some(a) { .Some(a.answer.clone()) } else { .None }
+            let _ = apply(pool, cx, client, answer, "claim")?
+        }
+        return .NotNow
+    }
+    let inner = cx.clone()
+    inner.client = client.clone()
+    let cmd = StartPurge { application: l.application.clone(), leaving: offboarding.clone(), run: seroni.longrun.new_run(), now: at }
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("CLIENTS_UNREAD", "$e") }
+    defer seroni.data.give(pool, move lease)
+    let event = provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None } { seroni.data.run<Option<Client>, StartPurge>(mut lease.conn, inner, cmd, seroni.data.ConflictPolicy.retry(3, 20))? }
+    Registry.forget(client)
+    match event { .Some(e) => { say(client, e, cause); .Started }, .None => .NotNow }
+}
+/// Writes why a purge waits for an operator, once.
+priv fn mark(pool: sql.pg.Pool, c: Client, code: str, why: str) needs {
+    Registry, seroni.http.RequestLog, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    if c.failure == .Some(code.clone()) { return }
+    let next = c.clone()
+    next.updated = now()
+    trouble(mut next, code, next.updated)
+    if asked(pool, returning(updating(next)))?.is_empty() { return }
+    Registry.forget(c.code)
+    seroni.http.RequestLog.line("error $why; it waits for an operator: client=${c.code} failure=$code")
+}
+
+/// `start-client-purge`, after the platform's word.
+priv struct StartPurge { application: str, leaving: str, run: str, now: std.time.Timestamp }
+impl seroni.data.Command for StartPurge {
+    fn name(_c: Self) -> str { "start-client-purge" }
+    fn validate(_c: Self) fails { seroni.Error } {}
+    fn authorize(_c: Self, _cx: seroni.Context) fails { seroni.Error } {}
+    fn load(_c: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [one_row(cx.client)] }
+    fn audit_data(_c: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<Option<Client>> for StartPurge {
+    fn loaded(_c: Self, rows: [Vec<seroni.data.Row>]) -> Option<Client> fails { seroni.Error } { first_of(rows[0])? }
+    fn authorize_loaded(_c: Self, _cx: seroni.Context, _row: Option<Client>) fails { seroni.Error } {}
+    fn execute(cmd: Self, _cx: seroni.Context, row: Option<Client>) -> seroni.data.Decision fails { seroni.Error } {
+        let c = row ?? return .NoChange
+        if c.state != .Offboarding || leaving_id(c) != .Some(cmd.leaving.clone()) { return .NoChange }
+        if c.run.is_some() { fail seroni.conflict("TRANSITION_RUNNING", "A transition of the client is under way.") }
+        c.state = .Purging
+        c.purge_started = .Some(cmd.now); c.updated = cmd.now
+        c.failure = .None; c.failed = .None; c.failures = 0
+        let step = start_purge_run(mut c, cmd.run)
+        .Commit(planned(told(cmd.application, c, .Some(.Offboarding), "purge-started", cmd.now), c, .Some(step)))
+    }
+}
+priv fn start_purge_run(mut c: Client, run: str) -> seroni.data.ModuleStep {
+    c.pending_transition = .None
+    c.run = .Some(run.clone())
+    c.run_transition = .Some(PURGE.clone())
+    seroni.longrun.start(TRANSITION, run, Asked { transition: PURGE.clone(), offboardingId: leaving_id(c) })
+}
+
+// ---- what an operator of the application does ----
+
+@derive(Copy, Eq, Show)
+priv enum Act { ConfirmDate, WithoutExport }
+priv struct Decide { l: Lifecycle, client: str, act: Act, by: str, now: std.time.Timestamp }
+impl seroni.data.Command for Decide {
+    fn name(c: Self) -> str { match c.act { .ConfirmDate => "confirm-client-purge-date", .WithoutExport => "force-client-purge" } }
+    fn validate(_c: Self) fails { seroni.Error } {}
+    fn authorize(_c: Self, cx: seroni.Context) fails { seroni.Error } { if cx.tier != .Some("ANCHOR") { fail seroni.authorization("OPERATORS_ONLY", "Only an operator may do this.") } }
+    fn load(c: Self, _cx: seroni.Context) -> Vec<seroni.data.Statement> { [one_row(c.client)] }
+    fn audit_data(_c: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<Option<Client>> for Decide {
+    fn loaded(_c: Self, rows: [Vec<seroni.data.Row>]) -> Option<Client> fails { seroni.Error } { first_of(rows[0])? }
+    fn authorize_loaded(_c: Self, _cx: seroni.Context, _row: Option<Client>) fails { seroni.Error } {}
+    fn execute(cmd: Self, _cx: seroni.Context, row: Option<Client>) -> seroni.data.Decision fails { seroni.Error } {
+        let c = row ?? fail seroni.not_found("CLIENT_NOT_FOUND", "There is no such client.")
+        c.updated = cmd.now
+        match cmd.act {
+            .ConfirmDate => {
+                let o = c.leaving ?? fail nothing_to_confirm()
+                if c.state != .Offboarding || !unconfirmed(cmd.l, c) { fail nothing_to_confirm() }
+                c.date_confirmed_by = .Some(cmd.by.clone())
+                settle(mut c, [DATE_TOO_NEAR])
+                c.purge_at = .Some(std.time.Timestamp { ns: std.num.max(o.date.ns - cmd.l.purge_lead_ms * 1000000, cmd.now.ns) })
+                let plan = planned(told(cmd.l.application, c, .Some(c.state), "purge-date-confirmed", cmd.now), c, .None)
+                if purge_timer(cmd.l, c, ":confirmed") is .Some(j) { plan = plan.dispatch(j.clone()) }
+                .Commit(plan)
+            }
+            .WithoutExport => {
+                if c.state != .Offboarding || c.exported.is_some() { fail seroni.business_rule("NOTHING_TO_FORCE", "The client is not offboarding without an export.") }
+                c.purge_forced_by = .Some(cmd.by.clone())
+                settle(mut c, [EXPORT_NOT_DONE])
+                .Commit(planned(told(cmd.l.application, c, .Some(c.state), "purge-forced", cmd.now), c, .None))
+            }
+        }
+    }
+}
+priv fn nothing_to_confirm() -> seroni.Error { seroni.business_rule("NOTHING_TO_CONFIRM", "No offboarding date waits for a confirmation.") }
+priv fn acted(pool: sql.pg.Pool, cx: seroni.Context, client: str, act: Act) -> Option<seroni.data.Event> needs {
+    Registry, seroni.data.Modules, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let inner = cx.clone()
+    inner.client = client.clone()
+    let cmd = Decide { l: Registry.rules(), client: client.clone(), act, by: cx.principal.clone() ?? "", now: now() }
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("CLIENTS_UNREAD", "$e") }
+    defer seroni.data.give(pool, move lease)
+    let event = provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None } { seroni.data.run<Option<Client>, Decide>(mut lease.conn, inner, cmd, seroni.data.ConflictPolicy.fail_fast())? }
+    Registry.forget(client)
+    event
+}
+
+/// Lets a purge begin although the platform's date is nearer than `client-lifecycle.min-wait`. Only an operator may: `cx` is theirs.
+pub fn confirm_purge_date(pool: sql.pg.Pool, cx: seroni.Context, client: str) needs {
+    Registry, seroni.data.Modules, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } { let _ = acted(pool, cx, client, .ConfirmDate)? }
+
+/// Lets a purge begin although the client never got its export. Its proof names who did this. `typed` is the code of the client as the
+/// operator typed it, and is compared.
+pub fn purge_without_export(pool: sql.pg.Pool, cx: seroni.Context, client: str, typed: str) needs {
+    Registry, Hooks, seroni.data.Modules, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    if typed != client { fail seroni.validation("CONFIRMATION_MISMATCH", "Type the client's code to confirm.") }
+    let _ = acted(pool, cx, client, .WithoutExport)?
+    if find(pool, client)? is .Some(c) && leaving_id(c) is .Some(id) { let _ = begin_purge(pool, cx, client, id, "operator")? }
+}

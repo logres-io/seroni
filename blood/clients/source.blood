@@ -15,10 +15,21 @@ pub shareable service Source {
     fn list(cx: seroni.Context, wait_ms: i64) -> Vec<Listed> fails { Unanswered }
     /// The client with the platform's id. `.None` when the platform does not know it any more, or never put this application on for it.
     fn one(cx: seroni.Context, platform_id: str) -> Option<Listed> fails { Unanswered }
+    /// Tells it that the purge of an offboarding is about to begin. After `.Accepted` it is not cancelled any more.
+    fn claim(cx: seroni.Context, offboarding: str) -> Claim fails { Unanswered }
+    /// Tells it that the purge is complete, and gives when it recorded that.
+    fn report(cx: seroni.Context, offboarding: str, proof: PurgeRecord) -> std.time.Timestamp fails { Unanswered }
+    /// Whether it may ever announce that a client leaves.
+    fn announces() -> bool
 }
+@derive(Copy, Eq, Show)
+pub enum Claim { Accepted, Cancelled, Unknown }
 
 /// Clients that are named in code, for a service without the platform. They are never suspended and never leave.
 pub layer Source.Named(clients: Vec<str>): Source {
     fn list(_cx: seroni.Context, _wait_ms: i64) -> Vec<Listed> fails { Unanswered } { [Listed { client: c.clone(), answer: Answer { platform_id: "", status: "ACTIVE", enabled: true, revision: 1 } } for c in clients] }
     fn one(_cx: seroni.Context, _platform_id: str) -> Option<Listed> fails { Unanswered } { .None }
+    fn claim(_cx: seroni.Context, _offboarding: str) -> Claim fails { Unanswered } { .Unknown }
+    fn report(_cx: seroni.Context, _offboarding: str, _proof: PurgeRecord) -> std.time.Timestamp fails { Unanswered } { fail Unanswered { why: "the clients are named in code" } }
+    fn announces() -> bool { false }
 }

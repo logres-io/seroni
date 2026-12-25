@@ -31,6 +31,7 @@ pub struct Changed {
     @std.Json(omit_empty: true) pub run_id: Option<str> = .None,
     @std.Json(omit_empty: true) pub export_run_id: Option<str> = .None,
     @std.Json(omit_empty: true) pub failure_code: Option<str> = .None,
+    @std.Json(omit_empty: true) pub proof_id: Option<str> = .None,
     pub at: str = "",
 }
 
@@ -58,6 +59,7 @@ impl seroni.data.UseCase<Option<Client>> for ApplyState {
         let plan = seroni.data.Plan.new(told(c.l.application, next, from, happened[0], c.at))
         if step is .Some(s) { plan = plan.step(s.clone()) }
         if d.event == "offboarding-cancelled" && c.l.export_store.is_some() && !c.l.target_url.is_empty() { plan = plan.dispatch(job(c.l, Job { kind: CLEANUP })) }
+        if d.leave && purge_timer(c.l, next, "") is .Some(j) { plan = plan.dispatch(j.clone()) }
         for what in happened[1..] { plan = plan.emit(told(c.l.application, next, from, what, c.at)) }
         .Commit(if row.is_none() { plan.insert("Client", next.code, next.code, inserting(next)) } else { plan.update("Client", next.code, next.code, updating(next)) })
     }
@@ -74,11 +76,12 @@ priv fn planned(move event: seroni.data.Event, next: Client, step: Option<seroni
     plan.update("Client", next.code, next.code, updating(next))
 }
 
-priv fn told(application: str, c: Client, from: Option<State>, what: str, at: std.time.Timestamp) -> seroni.data.Event {
+priv fn told(application: str, c: Client, from: Option<State>, what: str, at: std.time.Timestamp) -> seroni.data.Event { told_with(application, c, from, what, at, .None) }
+priv fn told_with(application: str, c: Client, from: Option<State>, what: str, at: std.time.Timestamp, proof: Option<str>) -> seroni.data.Event {
     let e = Changed {
         client: c.code.clone(), platform_id: if c.platform_id.is_empty() { .None } else { .Some(c.platform_id.clone()) }, state: c.state.text(),
         purge_at: time_cell(c.purge_at), transition: c.run_transition.clone(), run_id: c.run.clone(), export_run_id: c.latest_export_run.clone(),
-        failure_code: if what == "transition-failed" { c.failure.clone() } else { .None }, at: seroni.instant_text(at),
+        failure_code: if what == "transition-failed" { c.failure.clone() } else { .None }, proof_id: proof.clone(), at: seroni.instant_text(at),
     }
     if from is .Some(s) { e.from = .Some(s.text()) }
     if c.leaving is .Some(o) { e.offboarding_id = .Some(o.id.clone()); e.offboard_date = time_cell(.Some(o.date)) }

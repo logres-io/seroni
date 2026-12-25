@@ -6,13 +6,18 @@ priv const T0: i64 = 1794700800000000000
 priv const DAY: i64 = 86400000
 
 /// The platform of a test: what it answers, and how often it was asked.
-priv struct Desk { all: Vec<Listed> = [], hidden: Vec<str> = [], down: bool = false, lists: i64 = 0 }
+priv struct Desk { all: Vec<Listed> = [], hidden: Vec<str> = [], down: bool = false, lists: i64 = 0, word: Claim = .Accepted, claims: Vec<str> = [], reports: Vec<str> = [] }
 priv shareable service Told {
     fn put(client: str, answer: Answer)
     fn drop(client: str)
     fn hide(client: str)
     fn down(yes: bool)
     fn lists() -> i64
+    /// What it answers to a claim from now on.
+    fn word(c: Claim)
+    /// The offboardings that were claimed, and those that were reported, in order.
+    fn claims() -> Vec<str>
+    fn reports() -> Vec<str>
 }
 priv layer Desks: Source, Told {
     let desk: std.sync.Shared<std.sync.Mutex<Desk>> = std.sync.Shared.new_mutex<Desk>(Desk {})
@@ -32,6 +37,20 @@ priv layer Desks: Source, Told {
     fn hide(client: str) { std.sync.Shared.with_mutex(desk, { mut d => { d.hidden.push(client.clone()) } }) }
     fn down(yes: bool) { std.sync.Shared.with_mutex(desk, { mut d => { d.down = yes } }) }
     fn lists() -> i64 { std.sync.Shared.with_mutex(desk, { d => d.lists }) }
+    fn announces() -> bool { true }
+    fn claim(_cx: seroni.Context, offboarding: str) -> Claim fails { Unanswered } {
+        let (down, word) = std.sync.Shared.with_mutex(desk, { mut d => { d.claims.push(offboarding.clone()); (d.down, d.word) } })
+        if down { fail Unanswered { why: "down" } }
+        word
+    }
+    fn report(_cx: seroni.Context, offboarding: str, proof: PurgeRecord) -> std.time.Timestamp fails { Unanswered } {
+        if std.sync.Shared.with_mutex(desk, { d => d.down }) { fail Unanswered { why: "down" } }
+        std.sync.Shared.with_mutex(desk, { mut d => { d.reports.push("$offboarding ${proof.id}") } })
+        std.time.Timestamp { ns: T0 }
+    }
+    fn word(c: Claim) { std.sync.Shared.with_mutex(desk, { mut d => { d.word = c } }) }
+    fn claims() -> Vec<str> { std.sync.Shared.with_mutex(desk, { d => d.claims.clone() }) }
+    fn reports() -> Vec<str> { std.sync.Shared.with_mutex(desk, { d => d.reports.clone() }) }
 }
 
 /// Keeps the lines of the log.
@@ -126,7 +145,6 @@ test "clients arrive, are suspended, come back and leave as the platform says, a
             Told.put("acme", leaving("clt_1", 4, 60))
             assert announced(pool, cx, "clt_1")? == 0
             assert text_of(pool, "SELECT concat_ws(' ', state, offboarding_id, offboard_date - purge_at, failure_code, exported_at IS NOT NULL) FROM fw_clients")? == "OFFBOARDING cof_1 3 days t"
-            assert Lines.all().contains("error a client leaves, and this version does not delete its data")
             Told.put("acme", active_one("clt_1", 5))
             assert announced(pool, cx, "clt_1")? == 0
             assert text_of(pool, "SELECT concat_ws(' ', state, offboarding_id, offboard_date, purge_at, version) FROM fw_clients")? == "ACTIVE 5"

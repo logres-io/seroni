@@ -15,11 +15,16 @@ pub enum Moment {
     Return,
     /// Everything that the service has of the client is wanted as files: `finished(n).with_file(..)`.
     Export,
+    /// The purge begins, and what is protected can be read for the last time, as to tell somebody else to forget a person.
+    BeforeErase,
+    /// The client's data is deleted: `finished(deleted)`, with `.kept(..)` and `.remaining(..)`. The client's key is gone already. These
+    /// run in reverse order.
+    Purge,
 }
-priv fn Moment.transition(m: Moment) -> str { match m { .Arrival => "onboard", .Suspension => "suspend", .Return => "resume", .Export => "export" } }
-priv fn Moment.point(m: Moment) -> str { "on-${m.transition()}" }
+priv fn Moment.transition(m: Moment) -> str { match m { .Arrival => "onboard", .Suspension => "suspend", .Return => "resume", .Export => "export", .BeforeErase | .Purge => "purge" } }
+priv fn point_of(m: Moment) -> str { if m == .BeforeErase { "before-erase" } else { "on-${m.transition()}" } }
 priv fn moment_named(transition: str) -> Option<Moment> {
-    for m in [Moment.Arrival, .Suspension, .Return] { if m.transition() == transition { return .Some(m) } }
+    for m in [Moment.Arrival, .Suspension, .Return, .Purge] { if m.transition() == transition { return .Some(m) } }
     .None
 }
 
@@ -52,7 +57,24 @@ pub fn HookStep.checkpoint<C: std.Json>(s: HookStep) -> Option<C> fails { seroni
 
 /// What a step of a hook decided.
 @derive(Eq, Show)
-pub struct Did { priv way: Way, priv files: Vec<NewFile> = [] }
+pub struct Did { priv way: Way, priv files: Vec<NewFile> = [], priv left: Option<Left> = .None }
+@derive(Eq, Show)
+priv struct Left { kept: i64 = 0, basis: str = "", until: Option<std.time.Timestamp> = .None, remaining: i64 = 0 }
+/// How many rows a hook of `.Purge` kept because the law says so, on what ground (a label such as `invoices-7y`) and until when. The
+/// proof has it.
+pub fn Did.kept(move d: Did, count: i64, basis: str, until: std.time.Timestamp) -> Did {
+    let l = d.left.clone() ?? Left {}
+    l.kept = count; l.basis = basis.clone(); l.until = .Some(until)
+    d.left = .Some(l)
+    d
+}
+/// How many of the client's rows a hook of `.Purge` counted after it deleted. More than it kept fails the purge.
+pub fn Did.remaining(move d: Did, count: i64) -> Did {
+    let l = d.left.clone() ?? Left {}
+    l.remaining = count
+    d.left = .Some(l)
+    d
+}
 @derive(Eq, Show)
 priv struct NewFile { name: str, content_type: str, content: Vec<u8> }
 /// Adds a file to the export, for a hook of `.Export` only. It is kept under `clients/{client}/exports/{run}/{hook}/{name}`; a step that
@@ -85,10 +107,10 @@ pub layer Hooks.None: Hooks {
 }
 
 /// Everything wrong with the hooks, for the start of the service.
-pub fn hook_problems(hooks: Vec<Hook>, l: Lifecycle, runs: seroni.longrun.LongRuns) -> Vec<str> needs { seroni.objectstore.Stores } {
+pub fn hook_problems(hooks: Vec<Hook>, l: Lifecycle, runs: seroni.longrun.LongRuns) -> Vec<str> needs { seroni.objectstore.Stores, Source } {
     let (out, seen): (Vec<str>, Vec<str>) = ([], [])
     for h in hooks {
-        let whole = "${h.at.point()} ${h.name}"
+        let whole = "${point_of(h.at)} ${h.name}"
         if !is_hook_name(h.name) { out.push("client lifecycle hook \"$whole\": the name must match [a-z][a-z0-9-]{0,62}") }
         if seen.contains(whole) { out.push("client lifecycle hook \"$whole\": declared twice") }
         seen.push(whole)
@@ -100,9 +122,11 @@ pub fn hook_problems(hooks: Vec<Hook>, l: Lifecycle, runs: seroni.longrun.LongRu
             .None => out.push("the export of the client lifecycle needs an export_store")
             .Some(s) => if !seroni.objectstore.Stores.names().contains(s) { out.push("the export store of the client lifecycle, '$s', is not among the object stores") }
         }
-        if l.target_url.is_empty() { out.push("the export of the client lifecycle needs a target_url, where the platform delivers its jobs") }
     }
-    if !hooks.is_empty() && !kinds.contains(TRANSITION) { out.push("the hooks of the client lifecycle need seroni.clients.kind() among the kinds of long runs") }
+    for p in l.purge_prefixes { if p.problem() is .Some(why) { out.push(why.clone()) } }
+    // A client that the platform announces to leave has to be purged, so whoever cannot do that does not start.
+    if (Source.announces() || !hooks.is_empty()) && !kinds.contains(TRANSITION) { out.push("the client lifecycle needs seroni.clients.kind() among the kinds of long runs") }
+    if (Source.announces() || exports_something(hooks)) && l.target_url.is_empty() { out.push("the client lifecycle needs a target_url, where the platform delivers its jobs") }
     out
 }
 priv fn is_hook_name(s: str) -> bool {
@@ -115,7 +139,7 @@ priv fn is_hook_name(s: str) -> bool {
 }
 
 @derive(std.Json)
-priv struct Asked { transition: str }
+priv struct Asked { transition: str, @std.Json(omit_empty: true) offboardingId: Option<str> = .None }
 
 /// Starts the hooks of a moment: gives the step for the plan. While the hooks of another moment still run, these wait for them.
 priv fn start_hooks(mut c: Client, at: Moment, hooks: Vec<Hook>, run: str) -> Option<seroni.data.ModuleStep> {
@@ -130,9 +154,6 @@ priv fn start_hooks(mut c: Client, at: Moment, hooks: Vec<Hook>, run: str) -> Op
     .Some(seroni.longrun.start(TRANSITION, run, Asked { transition: at.transition() }))
 }
 
-/// What one hook did, as the run's result has it.
-@derive(std.Json, Eq, Show)
-priv struct HookCount { name: str, point: str, count: i64 = 0 }
 @derive(std.Json)
 priv struct Progress { unit: i64 = 0, @std.Json(omit_empty: true) inner: Option<std.json.Value> = .None, hooks: Vec<HookCount> = [] }
 @derive(std.Json)
@@ -140,7 +161,7 @@ priv struct Ran { hooks: Vec<HookCount> }
 
 /// Runs the hooks. Provide it over the application's own `seroni.longrun.Work`, wherever that is.
 pub layer Transitions: seroni.longrun.Work needs {
-    seroni.longrun.Work, Hooks, Registry, seroni.objectstore.Stores, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock
+    seroni.longrun.Work, Hooks, Registry, seroni.protect.Protection, seroni.objectstore.Stores, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock
 } {
     fn step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step) -> seroni.longrun.Next fails { seroni.longrun.Failed, seroni.Error } {
         if s.kind == EXPORT { return export_step(mut tx, cx, s)? }
@@ -149,34 +170,37 @@ pub layer Transitions: seroni.longrun.Work needs {
         // The client moved on without this run: its failure is on record, or it is a new client.
         if c.run != .Some(s.run.clone()) { return seroni.longrun.done(Ran { hooks: [] }) }
         let asked = s.params<Asked>()?
+        if asked.transition == PURGE { return purge_step(mut tx, cx, s, c, asked)? }
         let at = moment_named(asked.transition) ?? return seroni.longrun.stop("TRANSITION_UNKNOWN", "The client's transition could not be completed.")
         let to_do = [h.clone() for h in Hooks.all() if h.at == at]
         let p = s.checkpoint<Progress>()? ?? Progress {}
         let total = to_do.len().to_i64()
         if p.unit >= total {
-            finish(mut tx, cx, c, s.run, at)?
+            finish(mut tx, cx, c, s.run, at, [], .None)?
             return seroni.longrun.done(Ran { hooks: p.hooks })
         }
         let h = to_do[p.unit.to_u64()].clone()
         let inner: Option<str> = if p.inner is .Some(v) { .Some(std.json.encode(v)) } else { .None }
         let did = Hooks.step(mut tx, cx, HookStep { at, name: h.name.clone(), client: c, raw_checkpoint: inner, run: s.run.clone(), number: s.number })?
-        if !did.files.is_empty() { return seroni.longrun.stop("OUTCOME_INVALID", "The client's transition could not be completed.") }
+        if !did.files.is_empty() || did.left.is_some() { return outcome_invalid() }
         match did.way {
             .More { checkpoint } => {
                 p.inner = .Some(std.json.decode<std.json.Value>(checkpoint) catch { e => fail seroni.longrun.failed("the checkpoint of the hook ${h.name} is no JSON: $e") })
                 seroni.longrun.go_on(p, p.unit, total)
             }
             .Finished { count } => {
-                if count < 0 { return seroni.longrun.stop("OUTCOME_INVALID", "The client's transition could not be completed.") }
-                p.hooks.push(HookCount { name: h.name.clone(), point: at.point(), count })
+                if count < 0 { return outcome_invalid() }
+                p.hooks.push(HookCount { name: h.name.clone(), point: point_of(at), count })
                 p.unit += 1
                 p.inner = .None
                 seroni.longrun.go_on(p, p.unit, total)
             }
-            .GaveUp { code, message } => seroni.longrun.stop(if code.is_empty() || code.len() > 100 { "HOOK_FAILED" } else { code }, message)
+            .GaveUp { code, message } => gave_up(code, message)
         }
     }
 }
+priv fn outcome_invalid() -> seroni.longrun.Next { seroni.longrun.stop("OUTCOME_INVALID", "The client's transition could not be completed.") }
+priv fn gave_up(code: str, message: str) -> seroni.longrun.Next { seroni.longrun.stop(if code.is_empty() || code.len() > 100 { "HOOK_FAILED" } else { code.clone() }, message) }
 priv fn own_step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step) -> seroni.longrun.Next needs { seroni.longrun.Work } fails { seroni.longrun.Failed, seroni.Error } { seroni.longrun.Work.step(mut tx, cx, s)? }
 priv fn row_in(mut tx: pg.Conn, cx: seroni.Context) -> Option<Client> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
     let rows = clients_of(seroni.data.query(mut tx, one_row(cx.client)) catch { e => fail seroni.internal("CLIENTS_UNREAD", "$e") })?
@@ -184,10 +208,10 @@ priv fn row_in(mut tx: pg.Conn, cx: seroni.Context) -> Option<Client> needs { st
 }
 
 /// The last step: that the hooks are done and that the state changed is written together.
-priv fn finish(mut tx: pg.Conn, cx: seroni.Context, c: Client, run: str, at: Moment) needs {
+priv fn finish(mut tx: pg.Conn, cx: seroni.Context, c: Client, run: str, at: Moment, counts: Vec<HookCount>, key: Option<std.time.Timestamp>) needs {
     Hooks, Registry, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock
 } fails { seroni.Error } {
-    let cmd = EndTransition { application: Registry.rules().application, run: run.clone(), at, hooks: Hooks.all(), next_run: seroni.longrun.new_run(), now: now() }
+    let cmd = EndTransition { l: Registry.rules(), run: run.clone(), at, hooks: Hooks.all(), next_run: seroni.longrun.new_run(), now: now(), counts: counts.clone(), key, proof: "cpg_${seroni.Ids.next()}" }
     let event = provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None } { seroni.data.run_joined<Option<Client>, EndTransition>(mut tx, cx, cmd, seroni.data.ConflictPolicy.fail_fast())? }
     match event {
         .Some(e) => say(cx.client, e, "run")
@@ -202,7 +226,11 @@ priv fn finish(mut tx: pg.Conn, cx: seroni.Context, c: Client, run: str, at: Mom
 }
 
 /// `end-client-transition`, inside the last step of the run.
-priv struct EndTransition { application: str, run: str, at: Moment, hooks: Vec<Hook>, next_run: str, now: std.time.Timestamp }
+priv struct EndTransition {
+    l: Lifecycle, run: str, at: Moment, hooks: Vec<Hook>, next_run: str, now: std.time.Timestamp,
+    // Of a purge: what it deleted, when the client's key went, and the id of the proof.
+    counts: Vec<HookCount>, key: Option<std.time.Timestamp>, proof: str,
+}
 impl seroni.data.Command for EndTransition {
     fn name(_c: Self) -> str { "end-client-transition" }
     fn validate(_c: Self) fails { seroni.Error } {}
@@ -216,9 +244,10 @@ impl seroni.data.UseCase<Option<Client>> for EndTransition {
     fn execute(c: Self, _cx: seroni.Context, row: Option<Client>) -> seroni.data.Decision fails { seroni.Error } {
         let was = row ?? return .NoChange
         if was.run != .Some(c.run.clone()) { return .NoChange }
+        if c.at == .Purge && was.state == .Purging { return .Commit(purged_plan(c, was)?) }
         let (next, what, step) = ended(c, was)
         if what.is_empty() { return .NoChange }
-        .Commit(planned(told(c.application, next, .Some(was.state), what, c.now), next, step))
+        .Commit(planned(told(c.l.application, next, .Some(was.state), what, c.now), next, step))
     }
 }
 /// The row when a transition's hooks are done, what to say of it, and the hooks that waited.
@@ -239,6 +268,7 @@ priv fn ended(cmd: EndTransition, was: Client) -> (Client, str, Option<seroni.da
 /// Begins again after a failure. Hooks that waited are for what came later, so they take the place of those that failed; only an
 /// arrival has to be finished before anything else.
 priv fn again(mut c: Client, hooks: Vec<Hook>, run: str) -> Option<seroni.data.ModuleStep> {
+    if c.run_transition == .Some(PURGE.clone()) { return if c.state == .Purging { .Some(start_purge_run(mut c, run)) } else { .None } }
     let (failed, waits) = (moment_named(c.run_transition.clone() ?? ""), c.pending_transition.clone())
     let later = moment_named(waits.clone() ?? "")
     if failed == .Some(.Arrival) || later.is_none() {
@@ -322,13 +352,22 @@ pub fn restart(pool: sql.pg.Pool, cx: seroni.Context, client: str) needs {
     let _ = provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None } { seroni.data.run<Option<Client>, Restart>(mut lease.conn, inner, cmd, seroni.data.ConflictPolicy.fail_fast())? }
 }
 
-/// Finds the transitions whose run ended without finishing, and gives how many. The platform does not say so, so a pass looks.
-priv fn repair(pool: sql.pg.Pool, cx: seroni.Context, rows: Vec<Client>) -> u64 needs {
-    Hooks, Registry, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+/// Finds what a lost message left behind: transitions whose run ended without finishing, which the platform does not say, purges
+/// that are due, and reports that the platform does not have.
+priv fn repair(mut out: Reconciled, pool: sql.pg.Pool, cx: seroni.Context, rows: Vec<Client>) needs {
+    Hooks, Registry, Source, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error } {
-    let found: u64 = 0
     for c in rows {
-        let run = match c.run { .Some(r) => r.clone(), .None => continue }
+        let run = match c.run { .Some(r) => r.clone(), .None => {
+            if c.state == .Offboarding && leaving_id(c) is .Some(id) {
+                match (try begin_purge(pool, cx, c.code, id, "reconcile")) {
+                    .Ok(.Started) => out.purges += 1
+                    .Ok(_) => {}
+                    .Err(e) => { out.failed += 1; seroni.http.RequestLog.line("warning a purge could not begin, and is tried again at the next pass: client=${c.code} ${why(e)}") }
+                }
+            }
+            continue
+        } }
         let code = match broken_run(pool, c.code, run)? { .Some(x) => x.clone(), .None => continue }
         let inner = cx.clone()
         inner.client = c.code.clone()
@@ -338,12 +377,12 @@ priv fn repair(pool: sql.pg.Pool, cx: seroni.Context, rows: Vec<Client>) -> u64 
         let event = provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None } { seroni.data.run<Option<Client>, RecordFailure>(mut lease.conn, inner, cmd, seroni.data.ConflictPolicy.fail_fast())? }
         if event.is_none() { continue }
         Registry.forget(c.code)
-        found += 1
+        out.failures += 1
         let times = c.failures + 1
         let last = times >= Registry.rules().attempts
         seroni.http.RequestLog.line("${if last { "error" } else { "warning" }} a client's transition failed${if last { ", and waits for an operator" } else { "" }}: client=${c.code} transition=${c.run_transition ?? ""} failure=$code failures=$times")
     }
-    found
+    for p in unreported(pool)? { if reported(pool, cx, p.id)? { out.reports += 1 } else { out.failed += 1 } }
 }
 /// Why the run cannot finish the transition any more, and nothing while it still may.
 priv fn broken_run(pool: sql.pg.Pool, client: str, run: str) -> Option<str> needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {

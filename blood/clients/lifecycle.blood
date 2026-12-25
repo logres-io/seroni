@@ -27,6 +27,10 @@ pub struct Lifecycle {
     pub export_permission: Option<str> = .None,
     /// How long the address of a file of an export works.
     pub link_ms: i64 = 300000,
+    /// What else the purge deletes from object stores. The exports and the results of long runs are deleted anyway.
+    pub purge_prefixes: Vec<PurgePrefix> = [],
+    /// How long the application's own database backups are kept. The proof of a purge says after when no copy is left.
+    pub backup_ms: i64 = 2592000000,
     /// Where the platform delivers the jobs of the lifecycle: `seroni.logres.clients.target`.
     pub target_url: str = "",
 }
@@ -41,6 +45,7 @@ pub fn settings() -> Vec<seroni.config.Declared> {
         seroni.config.duration("client-lifecycle.purge-lead", "How long before the platform's date the purge starts (1h to 30 days).").or(.Duration(259200000000000)),
         seroni.config.duration("client-lifecycle.min-wait", "The shortest time between an announcement and a purge without an operator's confirmation (0 to 90 days; 0 only when APP_ENV is local or test).").or(.Duration(2592000000000000)),
         seroni.config.duration("client-lifecycle.export-link-expiry", "How long the address of an export's file works (1s to 1h).").or(.Duration(300000000000)),
+        seroni.config.duration("client-lifecycle.backup-retention", "The retention of the application's own database backups, used for the proof's date (0 to 30 days).").or(.Duration(2592000000000000)),
         seroni.config.int("client-lifecycle.transition-attempts", "How often a transition whose hooks fail is started before it waits for an operator (1 to 100).").or(.Int(5)),
     ]
     [seroni.config.Declared { module: "client-lifecycle", setting: s.clone() } for s in all]
@@ -51,7 +56,7 @@ pub fn configured(values: seroni.config.Values, application: str) -> Lifecycle f
         application: application.clone(), reconcile_ms: values.duration("client-lifecycle.reconcile-interval")? / 1000000, cache_ms: values.duration("client-lifecycle.cache-ttl")? / 1000000,
         recheck_ms: values.duration("client-lifecycle.unknown-recheck")? / 1000000, held_ms: values.duration("client-lifecycle.suspended-defer")? / 1000000,
         purge_lead_ms: values.duration("client-lifecycle.purge-lead")? / 1000000, min_wait_ms: values.duration("client-lifecycle.min-wait")? / 1000000, attempts: values.int("client-lifecycle.transition-attempts")?,
-        link_ms: values.duration("client-lifecycle.export-link-expiry")? / 1000000,
+        backup_ms: values.duration("client-lifecycle.backup-retention")? / 1000000, link_ms: values.duration("client-lifecycle.export-link-expiry")? / 1000000,
     }
 }
 /// Everything wrong with it. `local` is a service on a developer's machine or in a test.
@@ -61,7 +66,7 @@ pub fn Lifecycle.problems(l: Lifecycle, local: bool) -> Vec<str> {
     let limits: Vec<(str, i64, i64, i64, str)> = [
         ("reconcile-interval", l.reconcile_ms, 60000, 86400000, "1 minute to 24 hours"), ("cache-ttl", l.cache_ms, 1000, 300000, "1 second to 5 minutes"),
         ("unknown-recheck", l.recheck_ms, 10000, 3600000, "10 seconds to 1 hour"), ("suspended-defer", l.held_ms, 60000, 86400000, "1 minute to 24 hours"),
-        ("purge-lead", l.purge_lead_ms, 3600000, 2592000000, "1 hour to 30 days"), ("min-wait", l.min_wait_ms, 0, 7776000000, "0 to 90 days"), ("export-link-expiry", l.link_ms, 1000, 3600000, "1 second to 1 hour"),
+        ("purge-lead", l.purge_lead_ms, 3600000, 2592000000, "1 hour to 30 days"), ("min-wait", l.min_wait_ms, 0, 7776000000, "0 to 90 days"), ("backup-retention", l.backup_ms, 0, 2592000000, "0 to 30 days"), ("export-link-expiry", l.link_ms, 1000, 3600000, "1 second to 1 hour"),
     ]
     for (key, value, low, high, range) in limits { if value < low || value > high { out.push("client-lifecycle.$key must be $range") } }
     if l.attempts < 1 || l.attempts > 100 { out.push("client-lifecycle.transition-attempts must be 1 to 100") }

@@ -81,9 +81,6 @@ priv fn say(client: str, event: seroni.data.Event, cause: str) needs { seroni.ht
     let e = std.json.decode<Changed>(event.data) ?? Changed {}
     seroni.http.RequestLog.line("info client state changed client=$client from=${e.from ?? "NONE"} to=${e.state} cause=$cause")
     seroni.metrics.Metrics.count("fw_client_lifecycle_transitions_total", [e.state.clone(), "done"], 1)
-    if e.state == "OFFBOARDING" {
-        seroni.http.RequestLog.line("error a client leaves, and this version does not delete its data: do that by hand before its date. client=$client date=${e.offboard_date ?? ""}")
-    }
 }
 
 @derive(Copy, Eq, Show)
@@ -94,6 +91,9 @@ pub struct Reconciled {
     pub differences: u64 = 0,
     /// How many transitions were found whose hooks failed.
     pub failures: u64 = 0,
+    /// How many purges it began, and how many it reported to the platform.
+    pub purges: u64 = 0,
+    pub reports: u64 = 0,
     /// How many could not be applied. The next pass tries them again.
     pub failed: u64 = 0,
 }
@@ -128,7 +128,7 @@ pub fn reconcile(pool: sql.pg.Pool, trace: Option<seroni.Trace> = .None) -> Reco
             .None => settle_one(mut out, pool, cx, c.code, .None, true)
         }
     }
-    out.failures = repair(pool, cx, every(pool)?)?
+    repair(mut out, pool, cx, every(pool)?)?
     Registry.look(true, true, measure(pool)?)
     seroni.metrics.Metrics.set("fw_client_lifecycle_platform_age", [], 0.0)
     outcome(if out.failed > 0 { "partial" } else { "done" })

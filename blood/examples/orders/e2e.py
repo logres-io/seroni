@@ -52,6 +52,7 @@ codes, seen, reports, synced, questions = {}, [], [], [], []
 batches = []
 vault = {}  # What the platform keeps for the clients: their keys.
 def served(code, id): return {"clientId": id, "identifier": code, "status": "ACTIVE", "enabled": True, "entitledAt": "2026-01-01T00:00:00Z", "revision": 1}
+leaving = []
 clients = {code: served(code, "clt_" + code[:8]) for code in ("acme", "spent", "watched", "agents", "archive", "quiet", "busy")}
 twist = {"claims": {}, "break": False, "status": 200}
 
@@ -109,6 +110,9 @@ class Platform(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("/api/scheduled-jobs/"):
             reports.append((self.path.removeprefix("/api/scheduled-jobs/instances/"), json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.headers["Authorization"][:10]))
             return self.answer(500 if len(reports) == 1 else 200, {})
+        if "/client-offboardings/" in self.path:
+            leaving.append((self.path.split("/client-offboardings/")[1], json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            return self.answer(200, {"result": twist.get("claim", "ACCEPTED")} if self.path.endswith("/claim") else {"reportedAt": "2027-01-01T00:00:00Z"})
         if self.path.startswith("/api/applications/"):
             synced.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.headers["Authorization"][:10]))
             return self.answer(403 if "/docs/" in self.path or twist.get("deny") in self.path.split("/") else 200, {"rules": {"created": 7}} if "/push/" in self.path else {"created": 1, "error": "FORBIDDEN", "message": "no"})
@@ -957,6 +961,30 @@ try:
     clients["archive"].update(status="ACTIVE", enabled=True, revision=5)
     check("it stays after all", (announce(), reads("archive")[0], raw("GET", link).status), ('{"ack":true}', 200, 200))
     check("so its files are deleted", (do_run("cleanup", what="client-lifecycle:cleanup", to="client-lifecycle"), raw("GET", link).status, exported().status, kept_file.startswith("clients/archive/exports/" + last)), ((200, {"ack": True}, APP + "/fc/dispatch/client-lifecycle"), 404, 404, True))
+    # And in the end it leaves, and everything of it is deleted.
+    his = rows("SELECT id FROM orders WHERE client_id = 'archive' ORDER BY id LIMIT 1")
+    rows("UPDATE orders SET phone_sealed = NULL WHERE client_id = 'archive'")
+    clients["archive"].update(status="INACTIVE", enabled=False, revision=6, offboarding={"id": "cof_e2e2", "announcedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "offboardDate": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 90 * 86400))})
+    announce()
+    last = rows("SELECT latest_export_run_id FROM fw_clients WHERE client_id = 'archive'")
+    kept_orders = rows("SELECT count(*) FROM orders WHERE client_id <> 'archive'")
+    def timer(): return do_run("cof_e2e2", what="client-lifecycle:purge", to="client-lifecycle")[:2]
+    def standing(): return rows("SELECT state || ' ' || coalesce(failure_code, '-') FROM fw_clients WHERE client_id = 'archive'")
+    check("its timer is set for three days before the date, and does nothing earlier", (rows("SELECT ((payload::jsonb->>'scheduledFor')::timestamptz - now()) BETWEEN interval '86 days' AND interval '87 days' FROM outbox_messages WHERE payload LIKE '%client-lifecycle:purge:cof_e2e2%'"), timer(), leaving), ("t", (200, {"ack": True}), []))
+    rows("UPDATE fw_clients SET purge_at = now() - interval '1 minute', version = version + 1 WHERE client_id = 'archive'")
+    check("nor before the client has its export", (timer(), standing(), leaving), ((200, {"ack": True}), "OFFBOARDING EXPORT_NOT_DONE", []))
+    do_run(last)
+    twist["claim"] = "CANCELLED"
+    check("nor when the platform says no", (timer(), standing(), leaving), ((200, {"ack": True}), "OFFBOARDING CLAIM_REFUSED", [("cof_e2e2/claim", {})]))
+    twist["claim"] = "ACCEPTED"
+    check("the purge begins", (timer(), standing()), ((200, {"ack": True}), "PURGING -"))
+    purge = rows("SELECT run_id FROM fw_clients WHERE client_id = 'archive'")
+    check("and deletes everything of this client", (do_run(purge)[0], standing(), rows("SELECT count(*) FROM orders WHERE client_id = 'archive'"), rows("SELECT count(*) FROM orders WHERE client_id <> 'archive'"), rows("SELECT string_agg(kind, ',') FROM fw_long_runs WHERE client_id = 'archive'")), (200, "PURGED -", "0", kept_orders, "client-lifecycle"))
+    proof = json.loads(rows("SELECT to_jsonb(p) FROM fw_client_purges p"))
+    counts = {f"{h['point']} {h['name']}": h["count"] for h in proof["hooks"]}
+    check("which its proof says", (proof["offboarding_id"], proof["purge_run_id"], proof["key_destroyed_at"] is not None, proof["forced_by"], int(counts["on-purge orders"]) >= 250, counts["key data-key"], counts["objects objects:photos:clients/{client}/exports/"]), ("cof_e2e2", purge, True, None, True, 1, 2))
+    check("the platform is told", (do_run(proof["id"], what="client-lifecycle:report", to="client-lifecycle")[:2], [p for p, _ in leaving], sorted(leaving[-1][1]), rows("SELECT reported_at IS NOT NULL FROM fw_client_purges")), ((200, {"ack": True}), ["cof_e2e2/claim", "cof_e2e2/claim", "cof_e2e2/report"], ["keyDestroyedAt", "noCopyAfter", "purgeStartedAt", "purgedAt"], "t"))
+    check("nobody of it gets in, not to its export either", (reads("archive")[0], exported().status, reads("archive", tier="ANCHOR")[0]), (403, 403, 403))
     before = [metrics()[name] for name in (DONE, "orders_pieces_total", RECORDED)]
     # Several connections, so several of the service's workers: they share one budget.
     began = time.monotonic()

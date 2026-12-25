@@ -41,6 +41,7 @@ pub layer Protection.Of(labels: Vec<str>, key: seroni.secrets.Ref): Protection n
         Provisioned { key_id: made.ring[0].kid.clone(), created: made.created }
     }
     fn destroy(client: str) -> Destroyed fails { ProtectError } { wiped(client, key, LockTimes {})? }
+    fn holds() -> bool { true }
 }
 
 priv fn declared(labels: Vec<str>, label: str) fails { ProtectError } {

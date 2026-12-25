@@ -41,10 +41,10 @@ priv fn kept(prefix: str) -> str needs { seroni.objectstore.Stores } fails { ser
     std.text.join([e.key.clone() for e in seroni.objectstore.Stores.list("files", prefix, "", 100)?.entries], " ")
 }
 priv fn administrator(client: str) -> seroni.Context { let cx = someone(client); cx.permissions = ["orders:client:data:export"]; cx }
-priv const JOBS: str = "SELECT string_agg(concat_ws(' ', payload::jsonb->>'code', payload::jsonb->>'targetUrl', payload::jsonb->>'payload'), '|' ORDER BY id) FROM outbox_messages WHERE type = 'DISPATCH_JOB' AND payload::jsonb->>'code' LIKE '%client-lifecycle:%'"
+priv const JOBS: str = "SELECT string_agg(concat_ws(' ', payload::jsonb->>'code', payload::jsonb->>'targetUrl', payload::jsonb->>'payload'), '|' ORDER BY id) FROM outbox_messages WHERE type = 'DISPATCH_JOB' AND payload::jsonb->>'code' LIKE '%client-lifecycle:cleanup'"
 
 test "a client that leaves gets everything as files, and they go when it stays after all" {
-    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.protect.Protection.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
         let pool = fresh_with_runs("cl_export")?
         defer sql.pg.Pool.close(move pool)
         provide { Registry.Live(with_store(), pool), Papers([], ""), seroni.longrun.Steps(slow_runs()), NoWork } { provide { Transitions } {
@@ -111,7 +111,7 @@ test "a client that leaves gets everything as files, and they go when it stays a
 }
 
 test "an export that is under way ends with its offboarding, and leaves nothing" {
-    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.protect.Protection.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
         let pool = fresh_with_runs("cl_export_cut")?
         defer sql.pg.Pool.close(move pool)
         provide { Registry.Live(with_store(), pool), Papers([], ""), seroni.longrun.Steps(slow_runs()), NoWork } { provide { Transitions } {
@@ -136,7 +136,7 @@ test "an export that is under way ends with its offboarding, and leaves nothing"
 }
 
 test "who may ask for an export, and when" {
-    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.protect.Protection.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
         let pool = fresh_with_runs("cl_export_who")?
         defer sql.pg.Pool.close(move pool)
         let boss = seroni.Context { client: seroni.PLATFORM_CLIENT, correlation: "corr-3", principal: .Some("prn_boss"), kind: "USER", tier: .Some("ANCHOR") }
@@ -199,7 +199,7 @@ test "who may ask for an export, and when" {
 priv fn refused(r: Result<str, seroni.Error>) -> str { match r { .Ok(_) => "", .Err(e) => e.code.clone() } }
 
 test "the start says what an export needs" {
-    provide { seroni.objectstore.Stores.None } {
+    provide { seroni.objectstore.Stores.None, Desks } {
         let hooks: Vec<Hook> = [hook(.Export, "orders")]
         assert hook_problems(hooks, rules(), long_runs()).len() == 3
         assert hook_problems(hooks, with_store(), slow_runs()) == ["the export store of the client lifecycle, 'files', is not among the object stores"]

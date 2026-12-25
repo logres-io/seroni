@@ -1,0 +1,283 @@
+/// The purge of a client, on a real PostgreSQL and a store in memory: that everything goes in its order, that nothing of another
+/// client does, and that nothing begins without the platform's word.
+namespace seroni.clients
+
+/// The client's key, and whether it is there.
+priv shareable service Ring {
+    fn gone() -> bool
+    fn lose(yes: bool)
+}
+priv struct KeyState { gone: bool = false, lost: bool = false }
+priv layer Rings: seroni.protect.Protection, Ring {
+    let state: std.sync.Shared<std.sync.Mutex<KeyState>> = std.sync.Shared.new_mutex<KeyState>(KeyState {})
+    fn seal(_client: str, _label: str, _value: seroni.protect.Protected) -> str fails { seroni.protect.ProtectError } { "" }
+    fn open(_client: str, _label: str, _sealed: str) -> seroni.protect.Opening fails { seroni.protect.ProtectError } { .Erased }
+    fn index(_client: str, _label: str, _normal: seroni.protect.Protected) -> str fails { seroni.protect.ProtectError } { "" }
+    fn search(_client: str, _label: str, _normal: seroni.protect.Protected) -> Vec<str> fails { seroni.protect.ProtectError } { [] }
+    fn needs_reseal(_client: str, _sealed: str) -> bool fails { seroni.protect.ProtectError } { false }
+    fn provision(_client: str) -> seroni.protect.Provisioned fails { seroni.protect.ProtectError } { fail seroni.protect.ProtectError.NoKey { why: "none" } }
+    fn destroy(client: str) -> seroni.protect.Destroyed fails { seroni.protect.ProtectError } {
+        assert client == "acme"
+        if std.sync.Shared.with_mutex(state, { s => s.lost }) { fail seroni.protect.ProtectError.NoKey { why: "the store is down" } }
+        std.sync.Shared.with_mutex(state, { mut s => { s.gone = true } })
+        seroni.protect.Destroyed { at: std.time.Timestamp { ns: T0 + 86 * DAY * 1000000 }, complete_after: std.time.Timestamp { ns: T0 }, already: true }
+    }
+    fn holds() -> bool { true }
+    fn gone() -> bool { std.sync.Shared.with_mutex(state, { s => s.gone }) }
+    fn lose(yes: bool) { std.sync.Shared.with_mutex(state, { mut s => { s.lost = yes } }) }
+}
+
+priv fn leavers() -> Vec<Hook> { [hook(.Export, "papers"), hook(.Purge, "things"), hook(.Purge, "notes"), hook(.BeforeErase, "goodbye")] }
+/// `things` deletes two rows in a step. `notes` keeps `kept` of the rows that `left` says are still there.
+priv layer Leavers(hooks: Vec<Hook>, kept: i64, left: i64): Hooks needs { Ring, std.sys.Net, std.sys.Poll } {
+    fn all() -> Vec<Hook> { hooks.clone() }
+    fn step(mut tx: pg.Conn, cx: seroni.Context, s: HookStep) -> Did fails { seroni.longrun.Failed, seroni.Error } {
+        let label = "${s.name}:${if Ring.gone() { "sealed" } else { "open" }}"
+        let _ = asked_in(mut tx, seroni.data.Statement.new("INSERT INTO chores (label) VALUES ($$1) RETURNING n").bind(label))?
+        // A hook begins without what the one before it had.
+        if s.name != "things" && s.checkpoint<PageAt>()?.is_some() { return give_up("NOT_MINE", "This is the checkpoint of another hook.") }
+        if s.name == "papers" { return finished(1).with_file("all.txt", "", bytes_of("all")) }
+        if s.name == "notes" { return finished(3).kept(kept, "invoices-7y", std.time.Timestamp { ns: T0 }).remaining(left) }
+        if s.name != "things" { return finished(0) }
+        let before = (s.checkpoint<PageAt>()? ?? PageAt { page: 0 }).page
+        let n = asked_in(mut tx, seroni.data.Statement.new("DELETE FROM things WHERE id IN (SELECT id FROM things WHERE client_id = $$1 LIMIT 2) RETURNING id").bind(cx.client))?.len().to_i64()
+        if n == 2 { not_yet(PageAt { page: before + n }) } else { finished(before + n) }
+    }
+}
+priv fn everything() -> Lifecycle { let l = with_store(); l.purge_prefixes = [PurgePrefix { store: "files", prefix: "docs/{client}/" }]; l }
+
+priv fn setup() -> Vec<str> { [
+    "CREATE TABLE things (id serial, client_id text)", "INSERT INTO things (client_id) SELECT c FROM unnest(ARRAY['acme', 'acmeco']) c, generate_series(1, 5)",
+    "CREATE TABLE fw_client_settings (client_id text)", "CREATE TABLE fw_idempotency_keys (client_id text)",
+    "INSERT INTO fw_client_settings VALUES ('acme'), ('acmeco')", "INSERT INTO fw_idempotency_keys SELECT 'acme' FROM generate_series(1, 1500)", "INSERT INTO fw_idempotency_keys VALUES ('acmeco')",
+] }
+priv fn purgeable(name: str) -> sql.pg.Pool needs { seroni.metrics.Metrics, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let pool = fresh_with_runs(name)?
+    errdefer { sql.pg.Pool.close(move pool) }
+    {
+        let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+        defer sql.pg.Pool.release(pool, move lease)
+        for s in setup() { let _ = lease.conn.simple_query(s) catch { e => fail seroni.internal("SQL", "$e") } }
+    }
+    pool
+}
+/// Days pass, and the loop that prepares the tables for them has run.
+priv fn later(pool: sql.pg.Pool, days: i64) needs { seroni.http.Hands, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    seroni.http.Hands.turn(days * DAY)
+    let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+    defer sql.pg.Pool.release(pool, move lease)
+    provide { seroni.http.RequestLog.Quiet } { let _ = seroni.partitions.prepare(mut lease.conn, [seroni.longrun.table(.KeepForever)]) catch { e => fail seroni.internal("PARTITIONS", "$e") } }
+}
+priv fn store_all(keys: Vec<str>) needs { seroni.objectstore.Stores } fails { seroni.objectstore.StoreError } {
+    for k in keys { seroni.objectstore.Stores.put("files", k, seroni.objectstore.Object { content: bytes_of("x"), content_type: "" })? }
+}
+priv fn operator() -> seroni.Context { seroni.Context { client: seroni.PLATFORM_CLIENT, correlation: "corr-3", principal: .Some("prn_boss"), kind: "USER", tier: .Some("ANCHOR") } }
+priv const WHERE: str = "SELECT concat_ws(' ', state, run_transition, CASE WHEN run_id IS NULL THEN 'idle' ELSE 'busy' END, failure_code, failures) FROM fw_clients WHERE client_id = 'acme'"
+priv const TIMER: str = "{\"kind\":\"purge\",\"offboardingId\":\"cof_1\"}"
+priv const LABELS: str = "SELECT string_agg(label, ' ' ORDER BY n) FROM chores"
+priv const LEFT: str = "SELECT concat_ws(' ', (SELECT string_agg(client_id, ',') FROM things), (SELECT string_agg(client_id, ',') FROM fw_client_settings), (SELECT string_agg(client_id, ',') FROM fw_idempotency_keys))"
+priv fn refused_act(r: Result<(), seroni.Error>) -> str { match r { .Ok(_) => "", .Err(e) => e.code.clone() } }
+
+test "a client's data is destroyed in its order and only then, nothing of another's is, and the proof says so" {
+    provide { std.sys.Host, Desks, Kept, Rings, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
+        let pool = purgeable("cl_purge")?
+        defer sql.pg.Pool.close(move pool)
+        provide { Registry.Live(everything(), pool), Leavers(leavers(), 2, 2), seroni.longrun.Steps(slow_runs()), NoWork } { provide { Transitions } {
+            Told.put("acme", active_one("clt_1", 1))
+            Told.put("acmeco", active_one("clt_2", 1))
+            let _ = reconcile(pool)?
+            Told.put("acme", leaving("clt_1", 2, 90))
+            let _ = reconcile(pool)?
+            // The timer is three days before the date.
+            assert text_of(pool, "SELECT concat_ws(' ', payload::jsonb->>'payload', payload::jsonb->>'idempotencyKey', (payload::jsonb->>'scheduledFor')::timestamptz = (SELECT purge_at FROM fw_clients WHERE client_id = 'acme')) FROM outbox_messages WHERE payload::jsonb->>'code' = 'orders:client-lifecycle:purge'")? == "$TIMER client-lifecycle:purge:cof_1 t"
+            export_steps(pool, "acme", 1, 3)?
+            // An older run has its result somewhere else.
+            let _ = text_of(pool, "UPDATE fw_long_runs SET result_store = 'files', result_key = 'odd/result' RETURNING id")?
+            // And one has none.
+            let _ = start_export(pool, administrator("acme"), "acme")?
+            let others: Vec<str> = ["clients/acmeco/exports/r/a", "docs/acmeco/1", "long-runs/acmeco/r/a", "docs/acme"]
+            store_all(others)?
+            store_all(["odd/result", "clients/acme/exports/old/a", "docs/acme/1", "docs/acme/2", "long-runs/acme/r/a"])?
+            let cx = someone("acme")
+
+            // Nothing begins too early, for another offboarding, for another client, or without the platform.
+            assert do_job(pool, cx, TIMER)? == 0
+            later(pool, 87)?
+            assert do_job(pool, cx, "{\"kind\":\"purge\",\"offboardingId\":\"cof_0\"}")? == 0
+            assert do_job(pool, cx, "{\"kind\":\"purge\"}")? == 0
+            assert do_job(pool, someone("acmeco"), TIMER)? == 0
+            assert Told.claims().is_empty()
+            Told.down(true)
+            assert do_job(pool, cx, TIMER)? == 60000
+            Told.down(false)
+            for word in [Claim.Cancelled, .Unknown] {
+                Told.word(word)
+                assert do_job(pool, cx, TIMER)? == 0
+                assert text_of(pool, WHERE)? == "OFFBOARDING idle CLAIM_REFUSED 0"
+            }
+            // Nor while hooks of the client run.
+            let _ = text_of(pool, "UPDATE fw_clients SET run_id = 'run_x', version = version + 1 WHERE client_id = 'acme' RETURNING client_id")?
+            assert do_job(pool, cx, TIMER)? == 60000
+            let _ = text_of(pool, "UPDATE fw_clients SET run_id = NULL, version = version + 1 WHERE client_id = 'acme' RETURNING client_id")?
+            assert text_of(pool, LABELS)? == "papers:open"
+
+            Told.word(.Accepted)
+            assert do_job(pool, cx, TIMER)? == 0
+            assert text_of(pool, WHERE)? == "PURGING purge busy 0"
+            // A second timer does nothing, and the platform cannot take it back any more.
+            assert do_job(pool, cx, TIMER)? == 0
+            Told.put("acme", active_one("clt_1", 9))
+            let _ = reconcile(pool)?
+            assert text_of(pool, WHERE)? == "PURGING purge busy 0"
+            deliver(pool, "acme")?
+            assert text_of(pool, WHERE)? == "PURGED purge idle 0"
+            assert text_of(pool, LABELS)? == "papers:open goodbye:open notes:sealed things:sealed things:sealed things:sealed"
+            assert text_of(pool, LEFT)? == "acmeco,acmeco,acmeco,acmeco,acmeco acmeco acmeco"
+            assert kept("")? == "clients/acmeco/exports/r/a docs/acme docs/acmeco/1 long-runs/acmeco/r/a"
+            // Of its runs only the purge itself is left.
+            assert text_of(pool, "SELECT string_agg(kind || ' ' || state, ',') FROM fw_long_runs WHERE client_id = 'acme'")? == "client-lifecycle SUCCEEDED"
+
+            let all = proofs(pool, "acme")?
+            assert all.len() == 1 && all[0].offboardingId == "cof_1" && all[0].forcedBy.is_none() && all[0].exportRunId.is_some() && all[0].reportedAt.is_none()
+            // The key went on day 86 and the backups of the rows are kept for 30 days after the purge.
+            assert all[0].keyDestroyedAt == .Some(seroni.instant_text(std.time.Timestamp { ns: T0 + 86 * DAY * 1000000 })) && all[0].noCopyAfter == seroni.instant_text(std.time.Timestamp { ns: T0 + 117 * DAY * 1000000 })
+            assert ["${h.point} ${h.name} ${h.count}" for h in all[0].hooks] == [
+                "before-erase goodbye 0", "key data-key 1", "on-purge notes 3", "on-purge things 5", "framework fw_long_runs:objects 1", "objects long-runs:files 1", "framework fw_long_runs 1", "framework fw_client_settings 1",
+                "framework fw_feature_flag_overrides 0", "framework fw_document_links 0", "framework fw_idempotency_keys 1500", "objects objects:files:docs/{client}/ 2", "objects objects:files:clients/{client}/exports/ 3",
+            ]
+            assert all[0].hooks[2].kept == .Some(2) && all[0].hooks[2].basis == .Some("invoices-7y") && all[0].hooks[2].remaining == .Some(2)
+            assert text_of(pool, "SELECT payload::jsonb->'data' IS NOT NULL OR payload LIKE '%${all[0].id}%' FROM outbox_messages WHERE payload LIKE '%orders:lifecycle:client:purged%' LIMIT 1")? == "t"
+
+            // The report is told until the platform has it, once.
+            let report = text_of(pool, "SELECT payload::jsonb->>'payload' FROM outbox_messages WHERE payload::jsonb->>'code' = 'orders:client-lifecycle:report'")?
+            Told.down(true)
+            assert do_job(pool, cx, report)? == 60000
+            Told.down(false)
+            assert do_job(pool, cx, report)? == 0 && do_job(pool, cx, report)? == 0
+            assert Told.reports() == ["cof_1 ${all[0].id}"]
+            assert proofs(pool, "acme")?[0].reportedAt.is_some()
+        } }
+    } } } } }
+}
+
+test "a near date and a missing export wait for an operator, and the proof names them" {
+    provide { std.sys.Host, Desks, Kept, Rings, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
+        let pool = purgeable("cl_purge_wait")?
+        defer sql.pg.Pool.close(move pool)
+        provide { Registry.Live(everything(), pool), Leavers(leavers(), 0, 0), seroni.longrun.Steps(slow_runs()), NoWork } { provide { Transitions } {
+            Told.put("acme", active_one("clt_1", 1))
+            let _ = reconcile(pool)?
+            assert refused_act(try confirm_purge_date(pool, operator(), "acme")) == "NOTHING_TO_CONFIRM"
+            assert refused_act(try purge_without_export(pool, operator(), "acme", "acme")) == "NOTHING_TO_FORCE"
+            Told.put("acme", leaving("clt_1", 2, 10))
+            let _ = reconcile(pool)?
+            assert text_of(pool, WHERE)? == "OFFBOARDING idle DATE_TOO_NEAR 0"
+            // Also when something else has gone wrong since, and long after the date.
+            let _ = text_of(pool, "UPDATE fw_clients SET failure_code = 'HOOK_FAILED', version = version + 1 RETURNING client_id")?
+            later(pool, 40)?
+            assert do_job(pool, someone("acme"), TIMER)? == 0
+            assert text_of(pool, WHERE)? == "OFFBOARDING idle DATE_TOO_NEAR 0"
+            assert refused_act(try confirm_purge_date(pool, administrator("acme"), "acme")) == "OPERATORS_ONLY"
+            confirm_purge_date(pool, operator(), "acme")?
+            assert refused_act(try confirm_purge_date(pool, operator(), "acme")) == "NOTHING_TO_CONFIRM"
+            assert text_of(pool, "SELECT string_agg(payload::jsonb->>'idempotencyKey', ' ' ORDER BY id) FROM outbox_messages WHERE payload::jsonb->>'code' = 'orders:client-lifecycle:purge'")? == "client-lifecycle:purge:cof_1 client-lifecycle:purge:cof_1:confirmed"
+            // Its export never succeeded.
+            assert reconcile(pool)?.purges == 0
+            assert text_of(pool, WHERE)? == "OFFBOARDING idle EXPORT_NOT_DONE 0"
+            assert refused_act(try purge_without_export(pool, administrator("acme"), "acme", "acme")) == "OPERATORS_ONLY"
+            assert refused_act(try purge_without_export(pool, operator(), "acme", "acmeco")) == "CONFIRMATION_MISMATCH"
+            assert Told.claims().is_empty()
+            purge_without_export(pool, operator(), "acme", "acme")?
+            assert text_of(pool, WHERE)? == "PURGING purge busy 0"
+            deliver(pool, "acme")?
+            let p = proofs(pool, "acme")?[0].clone()
+            assert p.forcedBy == .Some("prn_boss") && p.exportedAt.is_none() && p.exportRunId.is_none()
+            // The report that nobody delivered is told by the next comparison.
+            assert reconcile(pool)?.reports == 1
+            assert reconcile(pool)?.reports == 0
+        } }
+    } } } } }
+}
+
+test "a purge that fails says so and begins again, and one under another version leaves no hook out" {
+    provide { std.sys.Host, Desks, Kept, Rings, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
+        let pool = purgeable("cl_purge_again")?
+        defer sql.pg.Pool.close(move pool)
+        provide { Registry.Live(everything(), pool), seroni.longrun.Steps(slow_runs()), NoWork } {
+            let late: Vec<Hook> = [hook(.Purge, "things"), hook(.Purge, "notes")]
+            Told.put("acme", active_one("clt_1", 1))
+            // More is left than was kept.
+            provide { Leavers(late, 1, 2) } { provide { Transitions } {
+                let _ = reconcile(pool)?
+                Told.put("acme", leaving("clt_1", 2, 20))
+                let _ = reconcile(pool)?
+                confirm_purge_date(pool, operator(), "acme")?
+                later(pool, 17)?
+                // The timer was lost.
+                assert reconcile(pool)?.purges == 1
+                deliver(pool, "acme")?
+                assert text_of(pool, WHERE)? == "PURGING purge busy 0"
+                let _ = reconcile(pool)?
+                assert text_of(pool, WHERE)? == "PURGING purge busy PURGE_INCOMPLETE 1"
+                assert text_of(pool, "SELECT count(*) FROM fw_client_purges")? == "0"
+            } }
+            // The first steps, by a version that has fewer hooks: the key and `things`.
+            let run = text_of(pool, "SELECT run_id FROM fw_clients WHERE client_id = 'acme'")?
+            provide { Leavers([hook(.Purge, "things")], 0, 0) } { provide { Transitions } { run_steps(pool, "acme", run, 1, 4)? } }
+            let before = text_of(pool, LABELS)?
+            assert before.ends_with("things:sealed things:sealed things:sealed")
+            provide { Leavers(late, 0, 0) } { provide { Transitions } {
+                run_steps(pool, "acme", run, 5, 30)?
+                assert text_of(pool, LABELS)? == "$before notes:sealed"
+                assert text_of(pool, WHERE)? == "PURGED purge idle 0"
+                assert proofs(pool, "acme")?[0].forcedBy == .Some("prn_boss")
+                assert ["${h.name}" for h in proofs(pool, "acme")?[0].hooks if h.point == "on-purge"] == ["things", "notes"]
+            } }
+        }
+    } } } } }
+}
+
+test "a key that cannot be destroyed stops everything after it, and a run without its state deletes nothing" {
+    provide { std.sys.Host, Desks, Kept, Rings, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
+        let pool = purgeable("cl_purge_key")?
+        defer sql.pg.Pool.close(move pool)
+        let late: Vec<Hook> = [hook(.Purge, "things")]
+        provide { Registry.Live(everything(), pool), Leavers(late, 0, 0), seroni.longrun.Steps(slow_runs()), NoWork } { provide { Transitions } {
+            Told.put("acme", active_one("clt_1", 1))
+            let _ = reconcile(pool)?
+            Told.put("acme", leaving("clt_1", 2, 90))
+            let _ = reconcile(pool)?
+            later(pool, 87)?
+            Ring.lose(true)
+            assert do_job(pool, someone("acme"), TIMER)? == 0
+            let run = text_of(pool, "SELECT run_id FROM fw_clients WHERE client_id = 'acme'")?
+            run_steps(pool, "acme", run, 1, 1)?
+            assert text_of(pool, WHERE)? == "PURGING purge busy 0" && text_of(pool, LABELS)? == "null"
+            Ring.lose(false)
+            for wrong in ["state = 'ACTIVE'", "state = 'PURGING', offboarding_id = 'cof_9'"] {
+                let _ = text_of(pool, "UPDATE fw_clients SET $wrong, version = version + 1 WHERE client_id = 'acme' RETURNING client_id")?
+                let _ = text_of(pool, "UPDATE fw_long_runs SET state = 'RUNNING', error_code = NULL, error_message = NULL, finished_at = NULL WHERE id = '$run' RETURNING id")?
+                seroni.http.Hands.turn(3600000)
+                let seq = std.num.parse_i64(text_of(pool, "SELECT dispatch_seq FROM fw_long_runs WHERE id = '$run'")?) ?? 0
+                run_steps(pool, "acme", run, seq, seq)?
+                assert text_of(pool, "SELECT concat_ws(' ', state, error_code) FROM fw_long_runs WHERE id = '$run'")? == "FAILED NOT_PURGING"
+            }
+            assert text_of(pool, LABELS)? == "null" && !Ring.gone()
+        } }
+    } } } } }
+}
+
+test "a service that cannot purge does not start" {
+    provide { seroni.objectstore.Stores.None } {
+        let bare = Lifecycle { application: "orders" }
+        let none = seroni.longrun.LongRuns { application: "orders", target_url: "x", kinds: [] }
+        provide { Desks } { assert hook_problems([], bare, none).len() == 2 }
+        // Clients that are named in code never leave.
+        provide { Source.Named(["acme"]) } { assert hook_problems([], bare, none).is_empty() }
+    }
+    provide { std.sys.Host } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")), seroni.objectstore.Stores.None } { provide { seroni.objectstore.Stores.With("files") } {
+        for (store, prefix, good) in [("files", "docs/{client}/", true), ("files", "{client}/", true), ("other", "docs/{client}/", false), ("files", "docs/{client}", false), ("files", "docs/", false), ("files", "", false), ("files", "docs/x{client}/", false), ("files", "docs/{client}x/", false)] {
+            assert PurgePrefix { store: store.clone(), prefix: prefix.clone() }.problem().is_none() == good
+        }
+    } } }
+}

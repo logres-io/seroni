@@ -46,6 +46,29 @@ test "the platform's answers are read exactly, or not at all" {
     } } }
 }
 
+test "a purge begins only at the platform's clear word, and its report has only moments" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.logres.ServiceAccount.Fixed("svc"), seroni.trace.Spans.None, seroni.http.Circuits.Off } { provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { Clients(AT, "orders") } {
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        let (claim, report) = ("/api/applications/orders/client-offboardings/cof_1/claim", "/api/applications/orders/client-offboardings/cof_1/report")
+        for (status, body, want) in [(200u16, "{\"result\":\"ACCEPTED\",\"claimedAt\":\"2027-01-01T00:00:00Z\"}", "Claim.Accepted"), (200, "{\"result\":\"CANCELLED\"}", "Claim.Cancelled"), (200, "{\"result\":\"UNKNOWN\"}", "Claim.Unknown"),
+            (200, "{\"result\":\"accepted\"}", ""), (200, "{}", ""), (200, "", ""), (201, "{\"result\":\"ACCEPTED\"}", ""), (404, "{\"result\":\"ACCEPTED\"}", ""), (500, "", "")] {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on(http.Method.Post, .Exact { path: claim.clone() }, status, body)
+            let got = match (try seroni.clients.Source.claim(cx, "cof_1")) { .Ok(c) => "$c", .Err(_) => "" }
+            assert got == want
+        }
+        let p = seroni.clients.PurgeRecord { id: "cpg_1", client: "acme", platformId: "clt_acme", offboardingId: "cof_1", announcedAt: "a", offboardDate: "b", purgeRunId: "r", purgeStartedAt: "2027-01-01T00:00:00Z", purgedAt: "2027-01-01T01:00:00Z", noCopyAfter: "2027-02-01T00:00:00Z", hooks: [], forcedBy: .Some("prn_boss") }
+        for (status, body, taken) in [(200u16, "{\"reportedAt\":\"2027-01-01T02:00:00Z\"}", true), (200, "{}", false), (409, "{\"code\":\"OFFBOARDING_NOT_CLAIMED\"}", false)] {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on(http.Method.Post, .Exact { path: report.clone() }, status, body)
+            match (try seroni.clients.Source.report(cx, "cof_1", p)) { .Ok(at) => { assert taken && at == std.time.parse_rfc3339("2027-01-01T02:00:00Z")? }, .Err(_) => { assert !taken } }
+        }
+        let sent = http.ClientStubCtrl.requests()
+        assert (match sent[sent.len() - 1].body { .Text { data } => data.clone(), _ => "" }) == "{\"purgeStartedAt\":\"2027-01-01T00:00:00Z\",\"purgedAt\":\"2027-01-01T01:00:00Z\",\"noCopyAfter\":\"2027-02-01T00:00:00Z\"}"
+        for bad in ["", "cof/1", "../x", "cof_1?x=1"] { assert (try seroni.clients.Source.claim(cx, bad)) is .Err(_) && (try seroni.clients.Source.report(cx, bad, p)) is .Err(_) }
+    } } }
+}
+
 /// A service with a page that a held client may use, and one that it may not.
 priv layer Pages: seroni.http.Api {
     fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("orders", "/orders", .Caller), seroni.http.get("export", "/export", .Caller).open_to_held(), seroni.http.get("about", "/about", .Public)] }

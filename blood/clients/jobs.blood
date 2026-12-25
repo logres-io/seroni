@@ -5,16 +5,19 @@ namespace seroni.clients
 priv struct Job { kind: str = "", @std.Json(omit_empty: true) offboardingId: Option<str> = .None, @std.Json(omit_empty: true) proofId: Option<str> = .None }
 
 priv const CLEANUP: str = "cleanup"
+priv const REPORT: str = "report"
 /// The types of these jobs.
 pub fn job_types(application: str) -> str { "$application:client-lifecycle:*" }
 priv fn job(l: Lifecycle, j: Job) -> seroni.data.DispatchJob { seroni.data.DispatchJob.new("${l.application}:client-lifecycle:${j.kind}", l.target_url, j) }
 
 /// Does one of these jobs, whose payload is `json`. It gives after how many milliseconds to deliver the job again; 0 is done.
 pub fn do_job(pool: sql.pg.Pool, cx: seroni.Context, json: str) -> i64 needs {
-    Registry, seroni.objectstore.Stores, seroni.http.RequestLog, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    Registry, Hooks, Source, seroni.data.Modules, seroni.objectstore.Stores, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error } {
     let j = std.json.decode<Job>(json) catch { e => fail seroni.validation("JOB_UNREADABLE", "This is no job of the client lifecycle.") }
     if j.kind == CLEANUP { return cleaned(pool, cx.client)? }
+    if j.kind == PURGE { return if begin_purge(pool, cx, cx.client, j.offboardingId ?? "", "timer")? == .Later { AGAIN_MS } else { 0 } }
+    if j.kind == REPORT { return if reported(pool, cx, j.proofId ?? "")? { 0 } else { AGAIN_MS } }
     seroni.http.RequestLog.line("warning a job of the client lifecycle is of a kind that this version does not know: ${j.kind}")
     0
 }
@@ -29,7 +32,7 @@ priv fn cleaned(pool: sql.pg.Pool, client: str) -> i64 needs {
     let all = exports_of(client)?
     delete_all(store, all) catch { e => {
         seroni.http.RequestLog.line("warning the export of a cancelled offboarding is not deleted yet: client=$client why=${e.error().code}")
-        return 60000
+        return AGAIN_MS
     } }
     0
 }

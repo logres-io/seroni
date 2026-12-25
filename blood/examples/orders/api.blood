@@ -258,7 +258,8 @@ priv fn find_all(mut db: pg.Conn, cx: seroni.Context, w: Wanted) -> Vec<Order> n
 }
 
 /// Of the order that was read, never of the request.
-priv fn photo_key(o: Order) -> str { "orders/${o.id}/photo" }
+priv fn photo_key(o: Order) -> str { photo_of(o.id) }
+priv fn photo_of(id: str) -> str { "orders/$id/photo" }
 
 priv fn one(mut db: pg.Conn, id: str, cx: seroni.Context) -> Order needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
     let rows = seroni.data.query_in(mut db, cx, find(id, cx.client)) catch { e => fail seroni.internal("DATABASE", "$e") }

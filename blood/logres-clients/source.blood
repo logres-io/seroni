@@ -20,7 +20,31 @@ pub layer Clients(platform: str, application: str): seroni.clients.Source needs 
         if a.answer.platform_id != platform_id { fail unanswered("it answered for another client") }
         .Some(a)
     }
+    fn claim(cx: seroni.Context, offboarding: str) -> seroni.clients.Claim fails { seroni.clients.Unanswered } {
+        if !is_offboarding(offboarding) { fail unanswered("this is no id of an offboarding") }
+        let (status, text) = call(cx, .Some("{}"), "$platform/api/applications/$application/client-offboardings/$offboarding/claim", "$OFFBOARDINGS/claim", 10000)?
+        if status != 200 { fail unanswered("it answered a claim with $status") }
+        // Only this word lets a purge begin.
+        match std.json.Cursor.new(text).opt_str("result") ?? .None {
+            .Some("ACCEPTED") => .Accepted
+            .Some("CANCELLED") => .Cancelled
+            .Some("UNKNOWN") => .Unknown
+            _ => fail unanswered("it answered a claim with something that this version does not know")
+        }
+    }
+    fn report(cx: seroni.Context, offboarding: str, proof: seroni.clients.PurgeRecord) -> std.time.Timestamp fails { seroni.clients.Unanswered } {
+        if !is_offboarding(offboarding) { fail unanswered("this is no id of an offboarding") }
+        let body = Report { purgeStartedAt: proof.purgeStartedAt.clone(), keyDestroyedAt: proof.keyDestroyedAt.clone(), purgedAt: proof.purgedAt.clone(), noCopyAfter: proof.noCopyAfter.clone() }
+        let (status, text) = call(cx, .Some(std.json.encode(body)), "$platform/api/applications/$application/client-offboardings/$offboarding/report", "$OFFBOARDINGS/report", 10000)?
+        if status != 200 { fail unanswered("it answered a report with $status") }
+        moment((std.json.Cursor.new(text).opt_str("reportedAt") ?? .None) ?? fail unanswered("it did not say when it took the report")) catch { _ => fail unanswered("it did not say when it took the report") }
+    }
+    fn announces() -> bool { true }
 }
+@derive(std.Json)
+priv struct Report { purgeStartedAt: str, @std.Json(omit_empty: true) keyDestroyedAt: Option<str> = .None, purgedAt: str, noCopyAfter: str }
+priv const OFFBOARDINGS: str = "/api/applications/{application}/client-offboardings/{offboarding}"
+priv fn is_offboarding(id: str) -> bool { !id.is_empty() && id.len() <= 17 && seroni.is_client_id(id) && !id.contains(".") }
 
 /// Whether the error in `text` has this code.
 priv fn names(text: str, code: str) -> bool {
@@ -31,11 +55,15 @@ priv fn is_platform_id(id: str) -> bool { id.starts_with("clt_") && id.len() > 4
 priv fn unanswered(why: str) -> seroni.clients.Unanswered { seroni.clients.Unanswered { why: "the platform: $why" } }
 
 priv fn ask(cx: seroni.Context, url: str, path: str, wait_ms: i64) -> (u64, str)
+    needs { seroni.logres.ServiceAccount, http.Client, seroni.trace.Spans, seroni.http.Circuits } fails { seroni.clients.Unanswered } { call(cx, .None, url, path, wait_ms)? }
+/// A `POST` when there is a body.
+priv fn call(cx: seroni.Context, body: Option<str>, url: str, path: str, wait_ms: i64) -> (u64, str)
     needs { seroni.logres.ServiceAccount, http.Client, seroni.trace.Spans, seroni.http.Circuits } fails { seroni.clients.Unanswered } {
     let token = seroni.logres.ServiceAccount.token() catch { e => fail unanswered(e.why) }
     let ms = wait_ms.to_u64()
     let request = try {
-        http.ClientRequest.get(url).with_timeout(http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms })
+        let r = match body { .Some(b) => http.ClientRequest.post(url).with_text_body(b).with_header("Content-Type", "application/json")?, .None => http.ClientRequest.get(url) }
+        r.with_timeout(http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms })
             .with_header("Accept", "application/json")?.with_header("Authorization", "Bearer $token")?
     } catch { _ => fail unanswered("the request cannot be written") }
     let answer = seroni.http.send_out(cx, "flowcatalyst", path, move request) catch { e => fail unanswered("$e") }

@@ -944,7 +944,30 @@ did.with_file("orders-${at.files}.csv", "text/csv; charset=utf-8", bytes)
 - The export of an offboarding starts by itself. When the offboarding is cancelled, its run ends and all exports of the client are deleted.
 - The proof that a client may leave needs the export. A service without a hook of `.Export` counts as having nothing to hand over.
 
-**Nothing is erased yet** (see Known gaps).
+### The purge of a client
+
+Before the date that the platform announced, the client's data is destroyed. **This cannot be undone.** Hooks of `.Purge` delete your
+rows, in batches and by `cx.client` only:
+
+```blood
+let gone = seroni.data.query(mut tx, seroni.data.Statement.new("DELETE FROM orders WHERE id IN (SELECT id FROM orders WHERE client_id = $$1 LIMIT 500) RETURNING id").bind(cx.client))?
+if gone.len() == 500 { seroni.clients.not_yet(Deleted { orders }) } else { seroni.clients.finished(orders) }
+```
+
+- It begins `client-lifecycle.purge-lead` (72h) before the date, and never earlier than `client-lifecycle.min-wait` (30 days) after the
+  announcement. A nearer date waits for `confirm_purge_date(pool, cx, client)` by an operator.
+- It waits for the export. An operator can go on without one with `purge_without_export(pool, cx, client, typed)`.
+- The platform is asked first, and does not let anybody cancel the offboarding after it said yes. Without its answer nothing begins.
+- The order: hooks of `.BeforeErase`, which can still read what is protected; the client's key; hooks of `.Purge`, the last one declared
+  first; the results of long runs; the rows in Seroni's own tables; what `purge_prefixes` names in object stores; the exports.
+- Rows that the law says must be kept: `finished(n).kept(count, "invoices-7y", until)`. `.remaining(count)` says how many of the
+  client's rows you still counted. When that is more than you kept, the purge fails.
+- `proofs(pool, client)` gives what shows it: each unit with its count, and after when no backup has a copy
+  (`client-lifecycle.backup-retention`). The platform gets the moments of it, and is told again until it has them.
+- A purge that fails begins again with its first hook, as every transition does. `fw_client_lifecycle_purge_overdue` counts those that
+  are late.
+- A service without protected fields provides `seroni.protect.Protection.None`. One that cannot purge does not start: `hook_problems`
+  wants `seroni.clients.kind()` and `target_url` also when there are no hooks.
 
 ## Settings of clients
 
@@ -1151,9 +1174,10 @@ A test provides `seroni.trace.Spans.None`.
   `std.tasks.scope_cancelled()`.
 - **Signed questions for process managers need Logres 0.57.3 or later.** Earlier versions sign them unlike their other deliveries,
   and every service refuses them with a 401.
-- **A client that leaves is refused, but its data stays.** It is exported, but nothing is purged, and an `ERROR` in the log says so when
-  one leaves. Do not promise a client's offboarding date with a Blood service yet. Operators have no page or API for clients:
-  `seroni.clients.restart` is for a route or a command of your own.
+- **Operators have no page or API for clients.** `restart`, `confirm_purge_date`, `purge_without_export` and `proofs` of `seroni.clients` are for a
+  route or a command of your own.
+- **The purge of a client does not delete its workflow runs.** They go when their partitions do. Until then what your states keep in
+  them stays, so delete them in a hook of `.Purge` when that is data about people.
 - **`fw_usage_recorded_total` counts a joined use case when it ends**, though its caller may still roll back. The rows are right.
 - **A step of a long run must not trap, and must stop by itself**, for the same reasons.
 - **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no

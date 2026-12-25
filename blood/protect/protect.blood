@@ -89,7 +89,21 @@ pub shareable service Protection {
     fn needs_reseal(client: str, sealed: str) -> bool fails { ProtectError }
     fn provision(client: str) -> Provisioned fails { ProtectError }
     fn destroy(client: str) -> Destroyed fails { ProtectError }
+    /// Whether this service has protected fields, and so a key for each client.
+    fn holds() -> bool
 }
+/// For a service without protected fields.
+pub layer Protection.None: Protection {
+    fn seal(_client: str, label: str, _value: Protected) -> str fails { ProtectError } { fail none(label) }
+    fn open(_client: str, label: str, _sealed: str) -> Opening fails { ProtectError } { fail none(label) }
+    fn index(_client: str, label: str, _normal: Protected) -> str fails { ProtectError } { fail none(label) }
+    fn search(_client: str, label: str, _normal: Protected) -> Vec<str> fails { ProtectError } { fail none(label) }
+    fn needs_reseal(_client: str, _sealed: str) -> bool fails { ProtectError } { fail none("") }
+    fn provision(_client: str) -> Provisioned fails { ProtectError } { fail none("") }
+    fn destroy(_client: str) -> Destroyed fails { ProtectError } { fail none("") }
+    fn holds() -> bool { false }
+}
+priv fn none(label: str) -> ProtectError { .Unknown { why: "this service has no protected fields, nor '$label'" } }
 
 /// The text to store. The first one for a client makes its key.
 pub fn seal<F: Field>(cx: seroni.Context, f: F, value: Protected) -> str needs { Protection } fails { ProtectError } { Protection.seal(cx.client, f.label(), value)? }
