@@ -1,0 +1,226 @@
+/// Which names a certificate may give to those below it (RFC 5280, 4.2.1.10), read as Go's `crypto/x509` reads them: a limit that
+/// begins with a period is for subdomains only, a wildcard is excluded when an excluded name is one of those it stands for, and a
+/// name under any limit must be well formed.
+namespace seroni.filesign.cms
+
+/// Comparisons for one signature. Both lists are the sender's, and they multiply.
+priv const MAX_COMPARISONS: u64 = 250000
+struct Budget { comparisons: u64 = 0, checks: u64 = 0 }
+
+@derive(Eq, Show)
+struct Names { dns: Vec<str> = [], emails: Vec<str> = [], uris: Vec<str> = [], ips: Vec<Vec<u8>> = [] }
+priv struct IpRange { address: Vec<u8>, mask: Vec<u8> }
+struct Subtrees { dns: Vec<str> = [], emails: Vec<str> = [], uris: Vec<str> = [], ips: Vec<IpRange> = [] }
+struct Limits { permitted: Subtrees, excluded: Subtrees }
+
+priv fn wrong(item: tls.DerItem) -> tls.BadDer { tls.BadDer { at: item.whole.off.to_u64() } }
+priv fn ascii(src: [u8], item: tls.DerItem) -> str fails { tls.BadDer } {
+    let bytes = at(src, item.body)
+    for b in bytes { if b >= 0x80 { fail wrong(item) } }
+    std.text.from_utf8_slice(bytes) catch { _ => fail wrong(item) }
+}
+priv fn is_mapped(ip: [u8]) -> bool {
+    if ip.len != 16 || ip[10] != 0xff || ip[11] != 0xff { return false }
+    for i in 0..10u64 { if ip[i] != 0 { return false } }
+    true
+}
+
+/// The names of a subject. The second is whether one of them is of a kind that is known here.
+fn names_in(src: [u8], mut r: tls.DerReader) -> (Names, bool) fails { tls.BadDer } {
+    let list = r.enter(r.expect(src, 0x30)?)?
+    r.finish()?
+    let out = Names {}
+    while !list.done() {
+        let item = list.next(src)?
+        match item.tag {
+            0x81 => out.emails.push(ascii(src, item)?)
+            0x82 => out.dns.push(ascii(src, item)?)
+            0x86 => out.uris.push(ascii(src, item)?)
+            0x87 => {
+                let ip = std.slice.to_vec(at(src, item.body))
+                if (ip.len() != 4 && ip.len() != 16) || is_mapped(ip.view_of()) { fail wrong(item) }
+                out.ips.push(ip)
+            }
+            _ => if item.tag & 0xc0 != 0x80 { fail wrong(item) }
+        }
+    }
+    let known = out.dns.len() + out.emails.len() + out.uris.len() + out.ips.len() > 0
+    (out, known)
+}
+
+/// The limits. The second is whether all of them can be checked.
+fn limits_in(src: [u8], mut r: tls.DerReader) -> (Limits, bool) fails { tls.BadDer } {
+    let whole = r.expect(src, 0x30)?
+    let fields = r.enter(whole)?
+    r.finish()?
+    let out = Limits { permitted: Subtrees {}, excluded: Subtrees {} }
+    let (all, some) = (true, false)
+    let last: u8 = 0
+    while !fields.done() {
+        let f = fields.next(src)?
+        if (f.tag != 0xa0 && f.tag != 0xa1) || f.tag <= last { fail wrong(f) }
+        last = f.tag
+        if f.body.len > 0 { some = true }
+        let inside = fields.enter(f)?
+        let (trees, known) = subtrees_in(src, mut inside)?
+        if !known { all = false }
+        if f.tag == 0xa0 { out.permitted = trees } else { out.excluded = trees }
+    }
+    if !some { fail wrong(whole) }
+    (out, all)
+}
+priv fn subtrees_in(src: [u8], mut r: tls.DerReader) -> (Subtrees, bool) fails { tls.BadDer } {
+    let out = Subtrees {}
+    let known = true
+    while !r.done() {
+        let tree = r.enter(r.expect(src, 0x30)?)?
+        let base = tree.next(src)?
+        match base.tag {
+            0x82 | 0x86 => {
+                let domain = ascii(src, base)?
+                if !is_domain(domain, true) { fail wrong(base) }
+                if base.tag == 0x82 { out.dns.push(domain) } else { if is_ip(domain) { fail wrong(base) }; out.uris.push(domain) }
+            }
+            0x81 => {
+                let email = ascii(src, base)?
+                if if email.contains("@") { mailbox(email) is .None } else { !is_domain(email, true) } { fail wrong(base) }
+                out.emails.push(email)
+            }
+            0x87 => {
+                let bytes = at(src, base.body)
+                let half = bytes.len / 2
+                if bytes.len != 8 && bytes.len != 32 { fail wrong(base) }
+                let (address, mask) = (std.slice.to_vec(bytes[..half]), std.slice.to_vec(bytes[half..]))
+                if !is_mask(mask.view_of()) || is_mapped(address.view_of()) { fail wrong(base) }
+                out.ips.push(IpRange { address, mask })
+            }
+            _ => { known = false }
+        }
+    }
+    (out, known)
+}
+/// Ones and then zeros.
+priv fn is_mask(mask: [u8]) -> bool {
+    let ended = false
+    for b in mask {
+        if ended && b != 0 { return false }
+        if b != 0xff { ended = true; if !is_ones(b) { return false } }
+    }
+    true
+}
+priv fn is_ones(b: u8) -> bool { for n in 0..9u32 { if b.to_u64() == (0xff00u64 >> n) & 0xff { return true } }; false }
+priv fn is_ip(text: str) -> bool { (try std.sys.IpAddr.parse(text)) is .Ok(_) }
+
+fn is_domain(name: str, limit: bool) -> bool {
+    if name.is_empty() { return true }
+    let labels = if limit && name.starts_with(".") { name[1..].clone() } else { name.clone() }
+    for b in std.bytes.of_str(labels) { if b < 0x21 || b > 0x7e { return false } }
+    for l in labels.split(".") { if l.is_empty() { return false } }
+    true
+}
+
+/// Why these names may not stand below these limits, if they may not.
+fn breach(l: Limits, names: Names, mut b: Budget) -> Option<str> {
+    for ip in names.ips {
+        if !spend(l.permitted.ips.len() + l.excluded.ips.len(), mut b) { return .Some("too many names") }
+        let (inside, outside) = (false, false)
+        for r in l.permitted.ips { if in_range(r, ip) { inside = true } }
+        for r in l.excluded.ips { if in_range(r, ip) { outside = true } }
+        if outside || (!l.permitted.ips.is_empty() && !inside) { return .Some("an IP address") }
+    }
+    for name in names.dns { if !is_domain(name, false) || !allowed(l.permitted.dns, l.excluded.dns, name, mut b) { return .Some("the DNS name $name") } }
+    for uri in names.uris {
+        let .Some(host) = host_of(uri) else { return .Some("the address $uri") }
+        if !allowed(l.permitted.uris, l.excluded.uris, host, mut b) { return .Some("the address $uri") }
+    }
+    for email in names.emails {
+        let .Some(box) = mailbox(email) else { return .Some("the mail address $email") }
+        if !spend(l.permitted.emails.len() + l.excluded.emails.len(), mut b) { return .Some("too many names") }
+        let (inside, outside) = (false, false)
+        for c in l.permitted.emails { if same_box(c, box, false) { inside = true } }
+        for c in l.excluded.emails { if same_box(c, box, true) { outside = true } }
+        if outside || (!l.permitted.emails.is_empty() && !inside) { return .Some("the mail address $email") }
+    }
+    .None
+}
+priv fn spend(n: u64, mut b: Budget) -> bool { b.comparisons += n; b.comparisons <= MAX_COMPARISONS }
+priv fn allowed(permitted: Vec<str>, excluded: Vec<str>, name: str, mut b: Budget) -> bool {
+    if !spend(permitted.len() + excluded.len(), mut b) { return false }
+    let inside = permitted.is_empty()
+    for c in permitted { if same_domain(c, name, false) { inside = true } }
+    for c in excluded { if same_domain(c, name, true) { return false } }
+    inside
+}
+priv fn in_range(r: IpRange, ip: Vec<u8>) -> bool {
+    if ip.len() != r.address.len() { return false }
+    for i in 0..ip.len() { if ip[i] & r.mask[i] != r.address[i] & r.mask[i] { return false } }
+    true
+}
+fn same_domain(limit: str, name: str, excluded: bool) -> bool {
+    if limit.is_empty() { return true }
+    let (limit, name) = (std.text.ascii_lower_str(limit), std.text.ascii_lower_str(name))
+    if name == limit || name.ends_with(if limit.starts_with(".") { limit.clone() } else { ".$limit" }) { return true }
+    if !excluded || !name.starts_with("*") { return false }
+    let (rest, below) = (limit.find(".") ?? return false, name.find(".") ?? return false)
+    limit[rest..] == name[below..]
+}
+
+struct Mailbox { local: str, domain: str }
+priv fn same_box(limit: str, box: Mailbox, excluded: bool) -> bool {
+    if !limit.contains("@") { return same_domain(limit, box.domain, excluded) }
+    match mailbox(limit) { .Some(m) => m.local == box.local && m.domain == box.domain, .None => false }
+}
+/// The parts of a mail address (RFC 2821): the first without its quotes, the domain in small letters.
+fn mailbox(text: str) -> Option<Mailbox> {
+    let b: [u8] = text
+    let quoted = b.len > 0 && b[0] == '"'
+    let i: u64 = if quoted { 1 } else { 0 }
+    let local: Vec<u8> = []
+    loop {
+        if i >= b.len { return .None }
+        let c = b[i]
+        if c == '\\' {
+            if i + 1 >= b.len { return .None }
+            let next = b[i + 1]
+            if quoted && (next == 0 || next == '\n' || next == '\r') { return .None }
+            local.push(next)
+            i += 2
+            continue
+        }
+        if quoted && c == '"' { i += 1; if i >= b.len || b[i] != '@' { return .None }; break }
+        if !quoted && c == '@' { if i == 0 { return .None }; break }
+        if quoted { if c == 0 || c == '\t' || c == '\n' || c == '\r' || c == '"' { return .None } }
+        else if !is_atom(c) { return .None }
+        local.push(c)
+        i += 1
+    }
+    let name = std.text.from_utf8_slice(local.view_of()) catch { _ => return .None }
+    if !quoted && (name.starts_with(".") || name.ends_with(".") || name.contains("..")) { return .None }
+    let domain = text[i + 1..].clone()
+    if domain.contains("@") || !is_domain(domain, false) { return .None }
+    .Some(Mailbox { local: name, domain: std.text.ascii_lower_str(domain) })
+}
+priv fn is_atom(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || "!#$$%&'*+-/=?^_`{|}~.".contains(std.text.from_utf8_lossy([c])) }
+
+/// The host of an address, in small letters. Without one, or with an IP address, there is nothing that a limit could be compared with.
+fn host_of(uri: str) -> Option<str> {
+    let start = uri.find("//") ?? return .None
+    if start > 0 {
+        let scheme: [u8] = uri[..start - 1]
+        if uri.byte(start - 1) != ':' || scheme.len == 0 || !is_letter(scheme[0]) { return .None }
+        for c in scheme { if !is_letter(c) && !(c >= '0' && c <= '9') && c != '+' && c != '.' && c != '-' { return .None } }
+    }
+    let rest = uri[start + 2..].clone()
+    let stop = rest.len()
+    for i in 0..rest.len() { let c = rest.byte(i); if c == '/' || c == '?' || c == '#' { stop = i; break } }
+    let authority = rest[..stop].clone()
+    if (try authority.find("@")) is .Ok(a) { authority = authority[a + 1..].clone() }
+    if (try authority.find(":")) is .Ok(p) {
+        for c in std.bytes.of_str(authority[p + 1..]) { if c < '0' || c > '9' { return .None } }
+        authority = authority[..p].clone()
+    }
+    if authority.is_empty() || is_ip(authority) || !is_domain(authority, false) { return .None }
+    for c in std.bytes.of_str(authority) { if c == '@' || c == '%' || c == '[' || c == ']' || c == '\\' { return .None } }
+    .Some(std.text.ascii_lower_str(authority))
+}
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }

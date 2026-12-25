@@ -1,0 +1,297 @@
+/// Checks a file that another company signed with CMS, also called PKCS#7 (RFC 5652): SAP with `SSF_KRN_SIGN` and STRUST, or OpenSSL with
+/// `cms -sign`. The contract is `docs/contracts/file-signing.md`, section 5.
+///
+/// Nobody is trusted who is not in `Trust`; the certificates of the operating system never are.
+namespace seroni.filesign.cms
+
+/// The largest signature of a file that comes beside it, and the largest file with its signature around it.
+pub const MAX_DETACHED: u64 = 524288
+pub const MAX_ATTACHED: u64 = 67108864
+/// More signers than any file has. Each costs a check.
+priv const MAX_SIGNERS: u64 = 100
+/// More certificates than any file brings. They are compared with each other.
+priv const MAX_CERTIFICATES: u64 = 1000
+
+@derive(Copy, Eq, Show)
+pub enum Reason {
+    TooLarge, Malformed, NoTrustAnchor, UntrustedSigner, CertExpired, UnsupportedAlg, DigestMismatch, InvalidSignature,
+    MissingContent, UnexpectedContent, SignerNotFound, PinMismatch
+}
+/// The same words in every language, for logs and for telling the sender.
+pub fn Reason.code(r: Reason) -> str {
+    match r {
+        .TooLarge => "envelope_too_large", .Malformed => "malformed", .NoTrustAnchor => "no_trust_anchor", .UntrustedSigner => "untrusted_signer"
+        .CertExpired => "cert_expired", .UnsupportedAlg => "unsupported_alg", .DigestMismatch => "digest_mismatch", .InvalidSignature => "invalid_signature"
+        .MissingContent => "missing_content", .UnexpectedContent => "unexpected_content", .SignerNotFound => "signer_not_found", .PinMismatch => "pin_mismatch"
+    }
+}
+/// Why a file is not accepted. `detail` is for the log.
+@derive(Eq, Show)
+pub struct Refusal { pub reason: Reason, pub detail: str }
+fn refusal(reason: Reason, detail: str) -> Refusal { Refusal { reason, detail: detail.clone() } }
+/// For an answer to whoever sent the file.
+pub fn Refusal.error(r: Refusal) -> seroni.Error { seroni.validation("FILE_SIGNATURE_REFUSED", "The signature of the file is not accepted.").with_detail("reason", r.reason.code()) }
+
+/// Whom to believe. Give `pinned`, or `roots`, or both.
+pub struct Trust {
+    /// The signers' own certificates, exactly: what one exports from SAP's STRUST.
+    pub pinned: Vec<Certificate> = [],
+    /// Certificates of a partner's authority. Whoever has one from it is believed.
+    pub roots: Vec<Certificate> = [],
+    /// Certificates between those and the signers, when the files do not bring them.
+    pub between: Vec<Certificate> = [],
+    /// When it is not empty, the signer's certificate must have one of these fingerprints besides.
+    pub fingerprints: Vec<str> = [],
+    /// The time at which the certificates must be valid. Now, when it is not given.
+    pub at: Option<std.time.Timestamp> = .None,
+    /// Take the time at which the signer says it signed. **Only the signer says so**: whoever has the key of an expired certificate can say any
+    /// time. It is for old archives.
+    pub at_signing: bool = false,
+    /// Accept SHA-1, for an old SAP ECC that can do nothing else.
+    pub sha1: bool = false,
+    pub max_attached: u64 = 67108864,
+}
+
+/// Who signed. With several signers all are checked, and this is the first.
+pub struct Signed {
+    pub signer: Certificate,
+    pub fingerprint: str,
+    /// `SHA-256`, and how: `RSA-PKCS1v15`, `RSASSA-PSS` or `ECDSA`.
+    pub digest: str, pub signature: str,
+    /// What the signer says about when it was.
+    pub signing_time: Option<std.time.Timestamp>,
+    /// What the content is, as an object identifier: `1.2.840.113549.1.7.1` is any data.
+    pub content_type: str,
+}
+
+/// The digests of a file that is too large to hold. Give it all of it, piece by piece.
+pub struct Hashing { priv a: std.crypto.Sha1, priv b: std.crypto.Sha256, priv c: std.crypto.Sha384, priv d: std.crypto.Sha512 }
+pub fn Hashing.new() -> Hashing { Hashing { a: std.crypto.Sha1.new(), b: std.crypto.Sha256.new(), c: std.crypto.Sha384.new(), d: std.crypto.Sha512.new() } }
+pub fn Hashing.push(mut h: Hashing, bytes: [u8]) { h.a.update(bytes); h.b.update(bytes); h.c.update(bytes); h.d.update(bytes) }
+pub fn Hashing.done(mut h: Hashing) -> Digests {
+    Digests { all: [(.Sha1, std.slice.to_vec(h.a.finish())), (.Sha256, std.slice.to_vec(h.b.finish())), (.Sha384, std.slice.to_vec(h.c.finish())), (.Sha512, std.slice.to_vec(h.d.finish()))] }
+}
+pub struct Digests { priv all: Vec<(Hash, Vec<u8>)> }
+priv fn Digests.of(d: Digests, h: Hash) -> Vec<u8> { for (k, v) in d.all { if k == h { return v.clone() } }; [] }
+
+/// Checks a file whose signature came beside it, as `.p7s` or `.sig`.
+pub fn verify_detached(signature: [u8], file: [u8], trust: Trust) -> Signed needs { std.sys.Clock } fails { Refusal } {
+    let s = detached_in(signature)?
+    check(s, digests_of(s, file), trust)?
+}
+/// The same for a file that was read with `Hashing`.
+pub fn verify_digests(signature: [u8], file: Digests, trust: Trust) -> Signed needs { std.sys.Clock } fails { Refusal } { check(detached_in(signature)?, file, trust)? }
+/// Checks a file inside its signature, a `.p7m`, and gives the file. Use nothing but that.
+pub fn verify_attached(envelope: [u8], trust: Trust) -> (Signed, Vec<u8>) needs { std.sys.Clock } fails { Refusal } {
+    if envelope.len > trust.max_attached { fail refusal(.TooLarge, "it has ${envelope.len} bytes") }
+    let s = envelope_in(envelope)?
+    let .Some(inner) = s.content else { fail refusal(.MissingContent, "there is no file in it; is the file beside it?") }
+    if inner.tag != 0x04 { fail refusal(.Malformed, "what is in it is not a file") }
+    let file = std.slice.to_vec(at(s.der.view_of(), inner.body))
+    (check(s, digests_of(s, file.view_of()), trust)?, file)
+}
+
+priv struct Signer { id: tls.DerItem, digest: str, attributes: Option<tls.DerItem>, algorithm: tls.DerItem, signature: std.bytes.Span }
+priv struct Envelope { der: Vec<u8>, content_type: str, content: Option<tls.DerItem>, certificates: Vec<Certificate>, signers: Vec<Signer> }
+
+priv fn detached_in(signature: [u8]) -> Envelope fails { Refusal } {
+    if signature.len > MAX_DETACHED { fail refusal(.TooLarge, "the signature has ${signature.len} bytes") }
+    let s = envelope_in(signature)?
+    if s.content is .Some(_) { fail refusal(.UnexpectedContent, "there is a file in the signature: check it with verify_attached") }
+    s
+}
+priv fn envelope_in(file: [u8]) -> Envelope fails { Refusal } {
+    let bytes = unwrapped(file)?
+    let der = to_der(bytes.view_of()) catch { e => fail refusal(.Malformed, "it cannot be read at byte ${e.at}") }
+    signed_data(der) catch { e => fail refusal(.Malformed, "it is not a signature of this kind, at byte ${e.at}") }
+}
+priv fn signed_data(der: Vec<u8>) -> Envelope fails { tls.BadDer } {
+    let src = der.view_of()
+    let top = tls.DerReader.new(src)
+    let outer = top.enter(top.expect(src, 0x30)?)?
+    let kind = outer.expect(src, 0x06)?
+    // 1.2.840.113549.1.7.2: signed data.
+    if hex_at(src, kind.body) != "2a864886f70d010702" { fail tls.BadDer { at: kind.whole.off.to_u64() } }
+    let inner = outer.enter(outer.expect(src, 0xa0)?)?
+    outer.finish()?
+    let r = inner.enter(inner.expect(src, 0x30)?)?
+    inner.finish()?
+    let _ = r.expect(src, 0x02)?
+    let _ = r.expect(src, 0x31)?
+    let what = r.enter(r.expect(src, 0x30)?)?
+    let content_type = tls.der_oid(src, what.expect(src, 0x06)?)?
+    let content: Option<tls.DerItem> = .None
+    if !what.done() {
+        let held = what.expect(src, 0xa0)?
+        if held.body.len > 0 { let h = what.enter(held)?; content = .Some(h.next(src)?); h.finish()? }
+    }
+    what.finish()?
+    let all: Vec<Certificate> = []
+    if r.peek(src) == .Some(0xa0) {
+        let bag = r.enter(r.next(src)?)?
+        // Others than X.509 certificates have a tag of their own.
+        while !bag.done() { let c = bag.next(src)?; if all.len() == MAX_CERTIFICATES { fail tls.BadDer { at: c.whole.off.to_u64() } }; if c.tag == 0x30 { all.push(parsed(std.slice.to_vec(at(src, c.whole)))?) } }
+    }
+    if r.peek(src) == .Some(0xa1) { let _ = r.next(src)? }
+    let list = r.enter(r.expect(src, 0x31)?)?
+    r.finish()?
+    let signers: Vec<Signer> = []
+    while !list.done() {
+        if signers.len() == MAX_SIGNERS { fail tls.BadDer { at: 0 } }
+        let one = list.enter(list.expect(src, 0x30)?)?
+        let _ = one.expect(src, 0x02)?
+        let id = one.next(src)?
+        let digest = algorithm_in(src, one, one.next(src)?)?.id
+        let attributes: Option<tls.DerItem> = if one.peek(src) == .Some(0xa0) { .Some(one.next(src)?) } else { .None }
+        let algorithm = one.expect(src, 0x30)?
+        let signature = one.expect(src, 0x04)?.body
+        if one.peek(src) == .Some(0xa1) { let _ = one.next(src)? }
+        one.finish()?
+        signers.push(Signer { id, digest, attributes, algorithm, signature })
+    }
+    if signers.is_empty() { fail tls.BadDer { at: 0 } }
+    Envelope { der: der.clone(), content_type: hex_at(src, content_type), content, certificates: all, signers }
+}
+
+priv fn digests_of(s: Envelope, file: [u8]) -> Digests {
+    let d = Digests { all: [] }
+    for one in s.signers { if Hash.of(one.digest) is .Some(h) { if d.of(h).is_empty() { d.all.push((h, h.digest(file))) } } }
+    d
+}
+priv fn hash_of(id: str, trust: Trust) -> Hash fails { Refusal } {
+    let .Some(h) = Hash.of(id) else { fail refusal(.UnsupportedAlg, "a digest is of a kind that is not accepted ($id)") }
+    if h == .Sha1 && !trust.sha1 { fail refusal(.UnsupportedAlg, "SHA-1 is not accepted unless Trust says so") }
+    h
+}
+
+priv fn check(s: Envelope, file: Digests, trust: Trust) -> Signed needs { std.sys.Clock } fails { Refusal } {
+    if trust.pinned.is_empty() && trust.roots.is_empty() { fail refusal(.NoTrustAnchor, "Trust has neither pinned certificates nor roots") }
+    for one in s.signers { let _ = hash_of(one.digest, trust)? }
+    let first: Option<Signed> = .None
+    for one in s.signers {
+        let done = check_one(s, one, file, trust)?
+        if first is .None { first = .Some(done) }
+    }
+    first ?? fail refusal(.Malformed, "nobody signed it")
+}
+priv fn check_one(s: Envelope, one: Signer, file: Digests, trust: Trust) -> Signed needs { std.sys.Clock } fails { Refusal } {
+    let src = s.der.view_of()
+    let h = hash_of(one.digest, trust)?
+    let signer = signer_of(s, one, trust)?
+    if signer.key is .Other(k) { fail refusal(.UnsupportedAlg, "the signer's key is $k") }
+    if signer.key is .Ed25519(_) { fail refusal(.UnsupportedAlg, "the signer's key is an Ed25519 key") }
+    if signer.key is .Rsa { n, e } { if !tls.rsa_key_ok(at(signer.raw.view_of(), n), at(signer.raw.view_of(), e)) { fail refusal(.UnsupportedAlg, "the signer's RSA key is too short, or its exponent is not accepted") } }
+
+    // With attributes those are signed, and the file's digest is one of them.
+    let digest = file.of(h)
+    let time: Option<i64> = .None
+    if one.attributes is .Some(a) {
+        time = attributes_good(src, a, s.content_type, digest)?
+        let signed = std.slice.to_vec(at(src, a.whole))
+        signed[0] = 0x31
+        digest = h.digest(signed.view_of())
+    }
+    let kind = signature_of(src, one, signer, h, digest, trust)?
+    let said: Option<std.time.Timestamp> = match time { .Some(t) => if t > 0 && t < 9223372036 { .Some(std.time.Timestamp { ns: t * 1000000000 }) } else { .None }, .None => .None }
+    let when = trust.at ?? if trust.at_signing { said ?? std.sys.Clock.wall() } else { std.sys.Clock.wall() }
+    trusted(signer, s, when, trust)?
+    let print = signer.fingerprint()
+    if !trust.fingerprints.is_empty() && ![std.text.ascii_lower_str(f.trim()) for f in trust.fingerprints].contains(print) { fail refusal(.PinMismatch, "the signer's certificate has the fingerprint $print") }
+    Signed { signer: signer.clone(), fingerprint: print, digest: h.name(), signature: kind, signing_time: said, content_type: dotted(std.enc.hex_decode_vec(s.content_type) ?? []) }
+}
+
+/// The certificate that the signer names, from the file or from `pinned`: SAP leaves it out when both sides have it.
+priv fn signer_of(s: Envelope, one: Signer, trust: Trust) -> Certificate fails { Refusal } {
+    let src = s.der.view_of()
+    if one.id.tag == 0x80 {
+        let want = at(src, one.id.body)
+        for c in s.certificates { if has_key_id(c, want) { return c.clone() } }
+        for c in trust.pinned { if has_key_id(c, want) { return c.clone() } }
+        fail refusal(.SignerNotFound, "no certificate has the key that signed")
+    }
+    let (issuer, serial) = named(src, one.id) catch { _ => fail refusal(.Malformed, "the signer is not named properly") }
+    let (issuer, serial) = (at(src, issuer), at(src, serial))
+    for c in s.certificates { if is_named(c, issuer, serial) { return c.clone() } }
+    for c in trust.pinned { if is_named(c, issuer, serial) { return c.clone() } }
+    fail refusal(.SignerNotFound, "the signer's certificate is neither in the file nor pinned")
+}
+priv fn has_key_id(c: Certificate, want: [u8]) -> bool { if c.extra.key_id is .Some(k) { k.len > 0 && at(c.raw.view_of(), k) == want } else { false } }
+priv fn is_named(c: Certificate, issuer: [u8], serial: [u8]) -> bool { at(c.raw.view_of(), c.serial) == serial && at(c.raw.view_of(), c.issuer) == issuer }
+priv fn named(src: [u8], id: tls.DerItem) -> (std.bytes.Span, std.bytes.Span) fails { tls.BadDer } {
+    if id.tag != 0x30 { fail tls.BadDer { at: id.whole.off.to_u64() } }
+    let r = tls.DerReader.new(src).enter(id)?
+    let issuer = r.expect(src, 0x30)?.whole
+    let serial = tls.der_int(src, r.expect(src, 0x02)?)?
+    r.finish()?
+    (issuer, serial)
+}
+
+/// The type of the content and the digest of the file must both be there, once. Gives the signing time, in seconds.
+priv fn attributes_good(src: [u8], a: tls.DerItem, content_type: str, digest: Vec<u8>) -> Option<i64> fails { Refusal } {
+    let found = attributes_in(src, a) catch { e => fail refusal(.Malformed, "what was signed cannot be read at byte ${e.at}") }
+    if found.types.len() != 1 || found.digests.len() != 1 { fail refusal(.Malformed, "the digest or the type of the content is missing, or there twice") }
+    if found.types[0] != content_type { fail refusal(.Malformed, "the signature is for content of another type") }
+    if !std.crypto.ct_eq(at(src, found.digests[0]), digest.view_of()) { fail refusal(.DigestMismatch, "the file is not what was signed") }
+    found.time
+}
+priv struct Attributes { types: Vec<str> = [], digests: Vec<std.bytes.Span> = [], time: Option<i64> = .None }
+priv fn attributes_in(src: [u8], a: tls.DerItem) -> Attributes fails { tls.BadDer } {
+    let out = Attributes {}
+    let list = tls.DerReader.new(src).enter(a)?
+    while !list.done() {
+        let one = list.enter(list.expect(src, 0x30)?)?
+        let id = hex_at(src, tls.der_oid(src, one.expect(src, 0x06)?)?)
+        let values = one.enter(one.expect(src, 0x31)?)?
+        one.finish()?
+        match id {
+            "2a864886f70d010903" => { out.types.push(hex_at(src, tls.der_oid(src, values.expect(src, 0x06)?)?)); values.finish()? }
+            "2a864886f70d010904" => { out.digests.push(values.expect(src, 0x04)?.body); values.finish()? }
+            "2a864886f70d010905" => if (try tls.der_time(src, values.next(src)?)) is .Ok(t) { out.time = .Some(t) }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// How it was signed, when the signature is good.
+priv fn signature_of(src: [u8], one: Signer, signer: Certificate, h: Hash, digest: Vec<u8>, trust: Trust) -> str fails { Refusal } {
+    let alg = algorithm_in(src, tls.DerReader.new(src), one.algorithm) catch { _ => fail refusal(.Malformed, "the kind of the signature cannot be read") }
+    let from = signer.raw.view_of()
+    let sig = at(src, one.signature)
+    let (good, kind): (bool, str) = match signer.key {
+        .Rsa { n, e } => {
+            if alg.id == "2a864886f70d01010a" {
+                let p = pss_in(src, tls.DerReader.new(src), alg.params) catch { _ => fail refusal(.Malformed, "how RSA-PSS was used cannot be read") }
+                for part in [p.hash.clone(), p.mask.clone()] { if part is .Some(id) { if hash_of(id, trust)? != h { fail refusal(.UnsupportedAlg, "RSA-PSS was used with two different hashes") } } }
+                if p.trailer != 1 { fail refusal(.UnsupportedAlg, "RSA-PSS was used with an unknown trailer") }
+                (pss_good(at(from, n), at(from, e), h, digest.view_of(), sig, p.salt), "RSASSA-PSS")
+            } else {
+                let fits = match alg.id { "2a864886f70d010101" => true, "2a864886f70d010105" => h == .Sha1, "2a864886f70d01010b" => h == .Sha256, "2a864886f70d01010c" => h == .Sha384, "2a864886f70d01010d" => h == .Sha512, _ => false }
+                if !fits { fail refusal(.UnsupportedAlg, "the signature is of a kind that does not fit (${alg.id})") }
+                (pkcs1_good(at(from, n), at(from, e), h, digest.view_of(), sig), "RSA-PKCS1v15")
+            }
+        }
+        .P256(p) | .P384(p) => {
+            let fits = match alg.id { "2a8648ce3d0201" => true, "2a8648ce3d0401" => h == .Sha1, "2a8648ce3d040302" => h == .Sha256, "2a8648ce3d040303" => h == .Sha384, "2a8648ce3d040304" => h == .Sha512, _ => false }
+            if !fits { fail refusal(.UnsupportedAlg, "the signature is of a kind that does not fit (${alg.id})") }
+            let curve: tls.Curve = if p.len == 65 { .P256 } else { .P384 }
+            ((try tls.ecdsa_verify(curve, at(from, p), digest.view_of(), sig)) is .Ok(_), "ECDSA")
+        }
+        _ => fail refusal(.UnsupportedAlg, "the signer's key is of another kind")
+    }
+    if !good { fail refusal(.InvalidSignature, "the signature is not one of this signer") }
+    kind
+}
+
+priv fn trusted(signer: Certificate, s: Envelope, when: std.time.Timestamp, trust: Trust) fails { Refusal } {
+    for p in trust.pinned {
+        if !p.is(signer) { continue }
+        if !signer.holds_at(when) { fail refusal(.CertExpired, "the signer's certificate is not valid at that time") }
+        return
+    }
+    if trust.roots.is_empty() { fail refusal(.UntrustedSigner, "the certificate of '${signer.name()}' is not pinned") }
+    let between: Vec<Certificate> = [c.clone() for c in trust.between]
+    for c in s.certificates { between.push(c.clone()) }
+    vouched(signer, trust.roots, between, when)?
+    if signer.extra.uses is .Some(u) { if u & SIGNS_FILES == 0 { fail refusal(.UntrustedSigner, "the certificate of '${signer.name()}' is not for signing files") } }
+}

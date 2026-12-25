@@ -1,0 +1,95 @@
+/// From a signer's certificate to one that you trust (RFC 5280, 6.1).
+namespace seroni.filesign.cms
+
+/// Certificates can name each other as issuers in a circle, so the search ends after this many signatures, as Go's does.
+priv const MAX_CHECKS: u64 = 100
+priv const MAX_BETWEEN: u64 = 10
+
+/// Whether `issuer` signed `c`. A certificate that is signed with SHA-1, or with something that is not known here, is signed by nobody.
+fn signed_by(c: Certificate, issuer: Certificate) -> bool { signature_good(c, issuer) catch { _ => false } }
+priv fn signature_good(c: Certificate, issuer: Certificate) -> bool fails { tls.BadDer } {
+    let src = c.raw.view_of()
+    let from = issuer.raw.view_of()
+    let (body, sig) = (at(src, c.signed), at(src, c.signature))
+    let alg = algorithm_in(src, tls.DerReader.new(src), c.algorithm)?
+    let (kind, hash): (str, Hash) = match alg.id {
+        "2a864886f70d01010b" => ("rsa", .Sha256), "2a864886f70d01010c" => ("rsa", .Sha384), "2a864886f70d01010d" => ("rsa", .Sha512)
+        "2a8648ce3d040302" => ("ecdsa", .Sha256), "2a8648ce3d040303" => ("ecdsa", .Sha384), "2a8648ce3d040304" => ("ecdsa", .Sha512)
+        "2b6570" => ("ed25519", .Sha512)
+        "2a864886f70d01010a" => {
+            let p = pss_in(src, tls.DerReader.new(src), alg.params)?
+            let h = Hash.of(p.hash ?? return false) ?? return false
+            if h == .Sha1 || p.mask != p.hash || p.trailer != 1 { return false }
+            if issuer.key is .Rsa { n, e } { return pss_good(at(from, n), at(from, e), h, h.digest(body).view_of(), sig, p.salt) }
+            return false
+        }
+        _ => return false
+    }
+    match issuer.key {
+        .Rsa { n, e } => kind == "rsa" && pkcs1_good(at(from, n), at(from, e), hash, hash.digest(body).view_of(), sig)
+        .P256(p) => kind == "ecdsa" && (try tls.ecdsa_verify(.P256, at(from, p), hash.digest(body).view_of(), sig)) is .Ok(_)
+        .P384(p) => kind == "ecdsa" && (try tls.ecdsa_verify(.P384, at(from, p), hash.digest(body).view_of(), sig)) is .Ok(_)
+        .Ed25519(p) => {
+            let bytes = at(from, p)
+            if kind != "ed25519" || bytes.len != 32 || sig.len != 64 { return false }
+            let key: [u8; 32] = [0; 32]
+            for i in 0..32u64 { key[i] = bytes[i] }
+            std.crypto.ed25519_verify_bytes(key, body, sig) is .Valid
+        }
+        .Other(_) => false
+    }
+}
+
+struct Search { roots: Vec<Certificate>, between: Vec<Certificate>, when: std.time.Timestamp, budget: Budget, expired: bool = false }
+
+/// Refuses a signer that no root vouches for.
+fn vouched(signer: Certificate, roots: Vec<Certificate>, between: Vec<Certificate>, when: std.time.Timestamp) fails { Refusal } {
+    if signer.extra.unknown { fail refusal(.UntrustedSigner, "the signer's certificate says something critical that is not understood here") }
+    if !signer.holds_at(when) { fail refusal(.CertExpired, "the signer's certificate is not valid at that time") }
+    for r in roots { if r.is(signer) { return } }
+    let some: Vec<Certificate> = []
+    for c in between {
+        let known = c.is(signer)
+        for s in some { if s.is(c) { known = true } }
+        if !known { some.push(c.clone()) }
+    }
+    let s = Search { roots: roots.clone(), between: some, when, budget: Budget {} }
+    let path: Vec<u64> = []
+    if climb(mut s, signer, signer, mut path) { return }
+    if s.budget.checks > MAX_CHECKS { fail refusal(.UntrustedSigner, "there are too many ways from the signer's certificate to check them all") }
+    if s.expired { fail refusal(.CertExpired, "a certificate between the signer and a trusted one is not valid at that time") }
+    fail refusal(.UntrustedSigner, "no trusted certificate vouches for the signer '${signer.name()}'")
+}
+/// `path` are those of `between` that lead from the signer to `current`.
+priv fn climb(mut s: Search, signer: Certificate, current: Certificate, mut path: Vec<u64>) -> bool {
+    for i in 0..s.roots.len() { let root = s.roots[i].clone(); if may_issue(mut s, signer, current, root, true, path) { return true } }
+    if path.len() >= MAX_BETWEEN { return false }
+    for i in 0..s.between.len() {
+        if s.budget.checks > MAX_CHECKS { return false }
+        if path.contains(i) { continue }
+        let next = s.between[i].clone()
+        if !may_issue(mut s, signer, current, next, false, path) { continue }
+        path.push(i)
+        if climb(mut s, signer, next, mut path) { return true }
+        let _ = try path.pop()
+    }
+    false
+}
+priv fn may_issue(mut s: Search, signer: Certificate, current: Certificate, issuer: Certificate, root: bool, path: Vec<u64>) -> bool {
+    if at(current.raw.view_of(), current.issuer) != at(issuer.raw.view_of(), issuer.subject) { return false }
+    s.budget.checks += 1
+    if s.budget.checks > MAX_CHECKS || issuer.extra.unknown { return false }
+    if root { if !issuer.may_be_root() { return false } }
+    else if issuer.extra.basic is .Some(b) { if !b.ca { return false } }
+    else { return false }
+    if issuer.extra.uses is .Some(u) { if u & SIGNS_CERTIFICATES == 0 { return false } }
+    if issuer.extra.basic is .Some(b) { if b.path is .Some(most) { if path.len() > most { return false } } }
+    if issuer.extra.limits is .Some(l) {
+        // The names of all that are below it.
+        if signer.extra.names is .Some(n) { if breach(l, n, mut s.budget) is .Some(_) { return false } }
+        for i in path { if s.between[i].extra.names is .Some(n) { if breach(l, n, mut s.budget) is .Some(_) { return false } } }
+    }
+    if !signed_by(current, issuer) { return false }
+    if !issuer.holds_at(s.when) { s.expired = true; return false }
+    true
+}

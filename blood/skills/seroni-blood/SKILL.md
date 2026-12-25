@@ -253,6 +253,9 @@ branches, use a workflow.
   alone the files are not checked yet. Never read a file first and check it afterwards.
 - The key is for files only. Never sign with a key of tokens, and never write one into the repository.
 - A customer chooses their own name: pass every text of a CSV file through a function like `csv_field` there.
+- For a file that a partner signed with SAP or OpenSSL (`.p7s`, `.p7m`) use `seroni.filesign.cms`: `verify_detached` or `verify_attached` with a `Trust` that has the
+  partner's certificate in `pinned` or their authority in `roots`. After `verify_attached` use only the file that it returns. Do not set `sha1` or `at_signing` to make a
+  refused file pass.
 
 ## Data about people
 

@@ -1,0 +1,124 @@
+/// Digests and signatures, over what `tls` and the standard library offer.
+namespace seroni.filesign.cms
+
+@derive(Copy, Eq, Show)
+enum Hash { Sha1, Sha256, Sha384, Sha512 }
+fn Hash.of(id: str) -> Option<Hash> {
+    match id {
+        "2b0e03021a" => .Some(.Sha1)
+        "608648016503040201" => .Some(.Sha256)
+        "608648016503040202" => .Some(.Sha384)
+        "608648016503040203" => .Some(.Sha512)
+        _ => .None
+    }
+}
+fn Hash.name(h: Hash) -> str { match h { .Sha1 => "SHA-1", .Sha256 => "SHA-256", .Sha384 => "SHA-384", .Sha512 => "SHA-512" } }
+fn Hash.digest(h: Hash, bytes: [u8]) -> Vec<u8> {
+    match h {
+        .Sha1 => std.slice.to_vec(std.crypto.sha1(bytes))
+        .Sha256 => std.slice.to_vec(std.crypto.sha256(bytes))
+        .Sha384 => std.slice.to_vec(std.crypto.sha384(bytes))
+        .Sha512 => std.slice.to_vec(std.crypto.sha512(bytes))
+    }
+}
+
+/// An algorithm and what is said with it.
+struct Algorithm { id: str, params: Option<tls.DerItem> }
+fn algorithm_in(src: [u8], r: tls.DerReader, item: tls.DerItem) -> Algorithm fails { tls.BadDer } {
+    if item.tag != 0x30 { fail tls.BadDer { at: item.whole.off.to_u64() } }
+    let inner = r.enter(item)?
+    let id = hex_at(src, tls.der_oid(src, inner.expect(src, 0x06)?)?)
+    let params: Option<tls.DerItem> = if inner.done() { .None } else { .Some(inner.next(src)?) }
+    inner.finish()?
+    Algorithm { id, params }
+}
+
+/// How RSA-PSS was used (RFC 4055). `salt` is `.None` when any length will do.
+@derive(Eq, Show)
+struct Pss { hash: Option<str>, mask: Option<str>, salt: Option<u64>, trailer: u64 }
+fn pss_in(src: [u8], r: tls.DerReader, params: Option<tls.DerItem>) -> Pss fails { tls.BadDer } {
+    let .Some(item) = params else { return Pss { hash: .None, mask: .None, salt: .None, trailer: 1 } }
+    if item.tag != 0x30 { fail tls.BadDer { at: item.whole.off.to_u64() } }
+    let out = Pss { hash: .None, mask: .None, salt: .Some(20), trailer: 1 }
+    let fields = r.enter(item)?
+    let last: u8 = 0
+    while !fields.done() {
+        let f = fields.next(src)?
+        if f.tag < 0xa0 || f.tag > 0xa3 || f.tag <= last { fail tls.BadDer { at: f.whole.off.to_u64() } }
+        last = f.tag
+        let inner = fields.enter(f)?
+        let v = inner.next(src)?
+        inner.finish()?
+        match f.tag {
+            0xa0 => { out.hash = .Some(algorithm_in(src, inner, v)?.id) }
+            0xa1 => {
+                let mask = algorithm_in(src, inner, v)?
+                let .Some(of) = mask.params else { fail tls.BadDer { at: v.whole.off.to_u64() } }
+                // Another function than MGF1 is told as a hash that nobody has.
+                out.mask = .Some(if mask.id == "2a864886f70d010108" { algorithm_in(src, inner, of)?.id } else { mask.id })
+            }
+            0xa2 => { if v.tag != 0x02 { fail tls.BadDer { at: v.whole.off.to_u64() } }; let n = tls.der_u64(src, v)?; out.salt = if n == 0 { .None } else { .Some(n) } }
+            _ => { if v.tag != 0x02 { fail tls.BadDer { at: v.whole.off.to_u64() } }; out.trailer = tls.der_u64(src, v)? }
+        }
+    }
+    out
+}
+
+/// What the signature was made from, or `.None` when it is not one of this key.
+priv fn opened(n: [u8], e: [u8], sig: [u8]) -> Option<std.bytes.Bytes> {
+    if !tls.rsa_key_ok(n, e) || sig.len != n.len { return .None }
+    // Below the modulus: compare from the highest byte.
+    let below = false
+    for i in 0..n.len { if sig[i] != n[i] { below = sig[i] < n[i]; break } }
+    if !below { return .None }
+    let out = std.bytes.Bytes.new()
+    tls.rsa_modpow(sig, e, n, mut out)
+    if out.len() == n.len { .Some(out) } else { .None }
+}
+/// RSASSA-PKCS1-v1_5 (RFC 8017, 8.2.2). What should be there is built and compared whole; nothing is read out of the padding.
+fn pkcs1_good(n: [u8], e: [u8], h: Hash, digest: [u8], sig: [u8]) -> bool {
+    let alg: tls.HashAlg = match h { .Sha256 => .Sha256, .Sha384 => .Sha384, .Sha512 => .Sha512, .Sha1 => return sha1_good(n, e, digest, sig) }
+    (try tls.rsa_pkcs1_verify(n, e, alg, digest, sig)) is .Ok(_)
+}
+priv fn sha1_good(n: [u8], e: [u8], digest: [u8], sig: [u8]) -> bool {
+    let .Some(got) = opened(n, e, sig) else { return false }
+    let info = std.enc.hex_decode_vec("3021300906052b0e03021a05000414") ?? return false
+    info.push_bytes(digest)
+    let want: Vec<u8> = [0, 1]
+    for _ in 0..n.len - info.len() - 3 { want.push(0xff) }
+    want.push(0)
+    want.push_bytes(info.view_of())
+    std.crypto.ct_eq(got.view_of(), want.view_of())
+}
+/// RSASSA-PSS (RFC 8017, 9.1.2) with one hash for everything.
+fn pss_good(n: [u8], e: [u8], h: Hash, digest: [u8], sig: [u8], salt: Option<u64>) -> bool {
+    let .Some(got) = opened(n, e, sig) else { return false }
+    // The highest bit of what was signed is not used: with a modulus of whole bytes it is in the first byte.
+    let unused = std.u8.leading_zeros(n[0]).to_u64() + 1
+    let whole = got.view_of()
+    let from: u64 = if unused == 8 { 1 } else { 0 }
+    if from == 1 && whole[0] != 0 { return false }
+    let em = whole[from..]
+    let mask: u8 = if unused == 8 { 0xff } else { (0xffu64 >> unused).to_u8() }
+    let size = digest.len
+    if em.len < size + 2 || em[em.len - 1] != 0xbc || em[0] & ~mask != 0 { return false }
+    let split = em.len - size - 1
+    let seal = em[split..split + size]
+    let plain: Vec<u8> = []
+    let count: u32 = 0
+    while plain.len() < split {
+        let seed = std.slice.to_vec(seal)
+        for shift in [24u32, 16, 8, 0] { seed.push(((count >> shift) & 0xff).to_u8()) }
+        for b in h.digest(seed.view_of()) { if plain.len() < split { let i = plain.len(); plain.push(em[i] ^ b) } }
+        count += 1
+    }
+    plain[0] = plain[0] & mask
+    let one: u64 = 0
+    while one < split && plain[one] == 0 { one += 1 }
+    if one == split || plain[one] != 1 { return false }
+    if salt is .Some(want) { if split - one - 1 != want { return false } }
+    let again: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, 0]
+    again.push_bytes(digest)
+    again.push_bytes(plain.view_of()[one + 1..])
+    std.crypto.ct_eq(h.digest(again.view_of()).view_of(), seal)
+}

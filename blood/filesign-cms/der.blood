@@ -1,0 +1,147 @@
+/// The bytes of an envelope: DER, BER, PEM or base64, all brought to DER, which has one spelling for everything.
+namespace seroni.filesign.cms
+
+/// Deeper than any envelope with certificates is.
+priv const MAX_DEPTH: u64 = 32
+
+fn at(src: [u8], s: std.bytes.Span) -> [u8] { src[s.off.to_u64()..s.off.to_u64() + s.len.to_u64()] }
+fn hex_at(src: [u8], s: std.bytes.Span) -> str { std.enc.hex_str(at(src, s)) }
+/// The dotted form of an object identifier, for people.
+fn dotted(id: [u8]) -> str {
+    let out: Vec<str> = []
+    let n: u64 = 0
+    for b in id {
+        // No arc that is in use comes near this.
+        if n > 0x00ff_ffff_ffff_ffff { return "?" }
+        n = (n << 7) | (b & 0x7f).to_u64()
+        if b & 0x80 != 0 { continue }
+        if out.is_empty() { let first = std.num.min(n / 40, 2u64); out.push("$first"); n -= first * 40 }
+        out.push("$n")
+        n = 0
+    }
+    std.text.join(out, ".")
+}
+
+priv struct Head {
+    /// Where the contents begin, and how long they are. Without a length they end at two zero bytes.
+    body: u64, len: Option<u64>,
+    constructed: bool, shortest: bool,
+}
+priv fn head_at(src: [u8], start: u64, end: u64) -> Head fails { tls.BadDer } {
+    if end - start < 2 { fail tls.BadDer { at: start } }
+    let constructed = src[start] & 0x20 != 0
+    // No envelope and no certificate has a tag of several bytes.
+    if src[start] & 0x1f == 0x1f { fail tls.BadDer { at: start } }
+    let first = src[start + 1]
+    if first == 0x80 {
+        if !constructed { fail tls.BadDer { at: start } }
+        return Head { body: start + 2, len: .None, constructed, shortest: false }
+    }
+    let count = if first < 0x80 { 0u64 } else { (first & 0x7f).to_u64() }
+    let len = first.to_u64()
+    if count > 0 {
+        if count > 4 || count > end - start - 2 { fail tls.BadDer { at: start } }
+        len = 0
+        for i in 0..count { len = (len << 8) | src[start + 2 + i].to_u64() }
+    }
+    let body = start + 2 + count
+    if len > end - body { fail tls.BadDer { at: start } }
+    Head { body, len: .Some(len), constructed, shortest: count == 0 || (len >= 0x80 && src[start + 2] != 0) }
+}
+
+/// Where the value ends, or `.None` when it is not DER.
+priv fn whole_der(src: [u8], start: u64, end: u64, depth: u64) -> Option<u64> fails { tls.BadDer } {
+    if depth > MAX_DEPTH { fail tls.BadDer { at: start } }
+    let h = head_at(src, start, end)?
+    let .Some(len) = h.len else { return .None }
+    if !h.shortest || src[start] == 0x24 { return .None }
+    let stop = h.body + len
+    let here = h.body
+    while h.constructed && here < stop { here = whole_der(src, here, stop, depth + 1)? ?? return .None }
+    .Some(stop)
+}
+
+/// Adds the value at `start` as DER and gives where it ends. A string in pieces becomes one.
+priv fn rewrite(src: [u8], start: u64, end: u64, depth: u64, mut out: Vec<u8>) -> u64 fails { tls.BadDer } {
+    if depth > MAX_DEPTH { fail tls.BadDer { at: start } }
+    let h = head_at(src, start, end)?
+    let tag = src[start]
+    let inner: Vec<u8> = []
+    let next = contents(src, h, end, depth, tag == 0x24, mut inner)?
+    out.push(if tag == 0x24 { 0x04 } else { tag })
+    push_length(inner.len(), mut out)
+    out.push_bytes(inner.view_of())
+    next
+}
+priv fn contents(src: [u8], h: Head, end: u64, depth: u64, pieces: bool, mut out: Vec<u8>) -> u64 fails { tls.BadDer } {
+    if !h.constructed {
+        let stop = h.body + (h.len ?? 0)
+        out.push_bytes(src[h.body..stop])
+        return stop
+    }
+    let stop = match h.len { .Some(n) => h.body + n, .None => end }
+    let here = h.body
+    loop {
+        if h.len is .Some(_) { if here == stop { return stop } }
+        else {
+            if stop - here < 2 { fail tls.BadDer { at: here } }
+            if src[here] == 0 && src[here + 1] == 0 { return here + 2 }
+        }
+        if !pieces { here = rewrite(src, here, stop, depth + 1, mut out)?; continue }
+        if src[here] != 0x04 && src[here] != 0x24 { fail tls.BadDer { at: here } }
+        if depth > MAX_DEPTH { fail tls.BadDer { at: here } }
+        here = contents(src, head_at(src, here, stop)?, stop, depth + 1, true, mut out)?
+    }
+}
+priv fn push_length(n: u64, mut out: Vec<u8>) {
+    if n < 0x80 { out.push(n.to_u8()); return }
+    let count: u64 = if n < 0x100 { 1 } else if n < 0x10000 { 2 } else if n < 0x1000000 { 3 } else { 4 }
+    out.push(0x80 | count.to_u8())
+    for i in 0..count { out.push(((n >> (8 * (count - 1 - i))) & 0xff).to_u8()) }
+}
+
+/// The same value as DER, all of `src`.
+fn to_der(src: [u8]) -> Vec<u8> fails { tls.BadDer } {
+    let out: Vec<u8> = []
+    let stop = match whole_der(src, 0, src.len, 0)? { .Some(n) => { out.push_bytes(src); n }, .None => rewrite(src, 0, src.len, 0, mut out)? }
+    if stop != src.len { fail tls.BadDer { at: stop } }
+    out
+}
+
+/// What the file holds: DER or BER as it is, PEM of any label, or plain base64 as ABAP writes it.
+fn unwrapped(file: [u8]) -> Vec<u8> fails { Refusal } {
+    if file.len > 0 && file[0] == 0x30 { return std.slice.to_vec(file) }
+    let text = std.text.from_utf8_slice(file) catch { _ => fail refusal(.Malformed, "it is neither DER nor PEM nor base64") }
+    let text = text.trim()
+    if text.starts_with("-----BEGIN ") {
+        let all = blocks(text, "")
+        if all.is_empty() || all[0].is_empty() { fail refusal(.Malformed, "its PEM cannot be read") }
+        return all[0].clone()
+    }
+    let bytes = plain(text) ?? []
+    if bytes.is_empty() || bytes[0] != 0x30 { fail refusal(.Malformed, "it is neither DER nor PEM nor base64") }
+    bytes
+}
+/// Base64 with spaces and line ends in it.
+priv fn plain(text: str) -> Option<Vec<u8>> {
+    let packed: Vec<u8> = []
+    for b in std.bytes.of_str(text) { if b != ' ' && b != '\n' && b != '\r' && b != '\t' { packed.push(b) } }
+    let bytes = std.enc.base64_decode_vec(packed.view_of(), .Standard) catch { _ => return .None }
+    .Some(bytes)
+}
+/// The PEM blocks with this label, or with any when it is empty. One that cannot be read is there without bytes.
+fn blocks(text: str, label: str) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let (name, body): (Option<str>, str) = (.None, "")
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if name is .Some(n) {
+            if line != "-----END $n-----" { body.push(line); body.push("\n"); continue }
+            let bytes = plain(body) ?? []
+            if label.is_empty() || n == label { out.push(bytes) }
+            name = .None
+            body = ""
+        } else if line.starts_with("-----BEGIN ") && line.ends_with("-----") && line.len() > 16 { name = .Some(line[11..line.len() - 5].clone()) }
+    }
+    out
+}

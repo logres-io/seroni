@@ -20,6 +20,7 @@ writes, because the port is not released.
 | `partitions` (`seroni.partitions`) | tables that only grow, cut into days, weeks, months or years, and dropped whole when they are old, or archived first |
 | `doclinks` (`seroni.doclinks`) | a link in a mail that gives its holder one document, without a sign-in |
 | `filesign` (`seroni.filesign`) | signed exports, as a file with a manifest or as one ZIP, and the check of signed files of others |
+| `filesign-cms` (`seroni.filesign.cms`) | the check of files that a partner signed with CMS (PKCS#7), as SAP and OpenSSL do |
 | `protect` (`seroni.protect`) | fields about people that only their client's key opens, and erasure by destroying that key |
 | `settings` (`seroni.settings`) | settings that differ from client to client |
 | `flags` (`seroni.flags`), `flags-database` | feature flags: what the code declares, the rules by which an operator changes it, the PostgreSQL tables every language shares, and the API to change them |
@@ -853,6 +854,23 @@ for f in got.files { … }   // each of them was signed and is unchanged, and no
 - Keys with RS256 are read too. Of a file that also has a signature with ML-DSA-65 the other one is checked, and `unchecked` names that key.
 - An answer with `Content-Digest` is not compressed, because the digest is of the bytes that are sent.
 
+**Files that a partner's SAP signed** (CMS, also called PKCS#7) are checked by `seroni.filesign.cms`. Ask the partner for the certificate that
+STRUST exports, or for that of their own authority, and compare its fingerprint by telephone:
+
+```blood
+let trust = cms.Trust { pinned: cms.certificates(pem)? }        // or roots: the partner's authority
+let who = cms.verify_detached(signature, file, trust)?          // the signature came beside the file, as .p7s or .sig
+let (who, file) = cms.verify_attached(envelope, trust)?         // the file is inside, a .p7m: use nothing but `file`
+```
+
+- Nobody is believed who is not in `Trust`; the certificates of the operating system never are. DER, BER, PEM and base64 are all read.
+- `Refusal.reason` is one of the words that all languages use, and `detail` is for the log. `who.fingerprint` says which certificate it was.
+- For a file that is too large to hold, `push` its pieces into a `cms.Hashing` and give the result to `verify_digests`.
+- The certificates must be valid now, or `at` the time you say. With `at_signing` it is the time that the signer claims, which proves nothing.
+- `sha1: true` is for an old SAP ECC that can do nothing else.
+- Keys are RSA from 2048 bits, P-256 or P-384. P-521, and RSA keys with a public exponent below 65537, are refused with `unsupported_alg`:
+  Blood's TLS package has neither.
+
 ## Data protection
 
 Names, numbers and addresses of people can be stored so that a copy of the database says nothing, that a log never shows them, and
@@ -1173,7 +1191,8 @@ A test provides `seroni.trace.Spans.None`.
 | `admin/partitions.json` | the gate, the documents, the refusals, and the durations that are whole days | the navigation: there is no console here |
 | `document-links/links.json` | every case | |
 | `filesign/fcsig-v1.json`, `zip-v1.json` | all 21 cases, 8 with another result | the policies `hybrid` and `pq` accept nothing without ML-DSA-65, so four genuine and four wrong files are refused with `policy_not_met`. The wrong ones are refused for the right reason under `classical` |
-| `filesign/cms-*.json`, `pgp*.json` | not run | those formats are not built |
+| `filesign/cms-*.json` | every case | |
+| `filesign/pgp*.json` | not run | OpenPGP is not built |
 | `openapi/fixture.json`, `openapi/auth.json` | byte for byte, the fixture also with groups | |
 | `auth/mldsa-token.json` | RS256 as written | ML-DSA-65 tokens are refused with `alg` |
 
@@ -1194,7 +1213,7 @@ A test provides `seroni.trace.Spans.None`.
 - **An error status that the document does not list** is answered without a warning in the log.
 - **No ML-DSA-65.** Blood does not have it. The platform must sign this application's tokens with RS256.
 - **Files are signed with Ed25519 only.** Blood's TLS package can check the signatures of RS256 and not make them. The policies `hybrid` and `pq`
-  accept nothing, and signed files of SAP (CMS) and OpenPGP cannot be checked yet.
+  accept nothing. Files that others signed with OpenPGP cannot be checked yet, and in CMS no key on the curve P-521.
 - **Blood's cryptography and TLS are unaudited**, TLS is 1.3 only, and it dials IPv4 only.
 - **A delivery's handler has no time limit.** Blood cannot stop one that runs, so give the database connection a
   `statement_timeout`. The platform gives up after 30 s and sends the job again.

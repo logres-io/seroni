@@ -1,0 +1,171 @@
+/// The files that every language accepts and refuses.
+namespace seroni.filesign.cms
+
+@derive(std.Json)
+priv struct Case { name: str, attached: bool = false, useCa: bool = false, allowLegacySha1: bool = false, pinSha256: str = "", rootPem: str = "", signatureBase64: str, payloadBase64: str = "", expect: str }
+@derive(std.Json)
+priv struct Sap { description: str, now: str, certsPem: Vec<str>, caCertPem: str, cases: Vec<Case> }
+@derive(std.Json)
+priv struct Chains { description: str, now: str, payloadBase64: str, cases: Vec<Case> }
+priv fn unbase(text: str) -> Vec<u8> { std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? [] }
+priv fn text_of(path: str) -> str needs { std.sys.Fs } fails { Refusal } { std.sys.Fs.read_text("../conformance/filesign/$path") catch { _ => fail refusal(.Malformed, "no vector") } }
+priv fn how(r: Result<Signed, Refusal>) -> str { match r { .Ok(_) => "valid", .Err(e) => e.reason.code() } }
+priv fn how_both(r: Result<(Signed, Vec<u8>), Refusal>, file: Vec<u8>) -> str { match r { .Ok((_, got)) => if got == file { "valid" } else { "another file" }, .Err(e) => e.reason.code() } }
+
+test "cms-sap.json and cms-forms.json" {
+    provide { std.sys.Host } {
+      for (path, count) in [("cms-sap.json", 13u64), ("cms-forms.json", 56)] {
+        let v = std.json.decode<Sap>(text_of(path)?)?
+        assert v.cases.len() == count
+        let pinned: Vec<Certificate> = []
+        for p in v.certsPem { for c in certificates(p)? { pinned.push(c.clone()) } }
+        for c in v.cases {
+            let trust = Trust { at: .Some(std.time.parse_rfc3339(v.now)?), sha1: c.allowLegacySha1 }
+            if c.useCa { trust.roots = certificates(v.caCertPem)? } else { trust.pinned = [p.clone() for p in pinned] }
+            if !c.pinSha256.is_empty() { trust.fingerprints = [c.pinSha256.clone()] }
+            let (sig, file) = (unbase(c.signatureBase64), unbase(c.payloadBase64))
+            let got = if c.attached { how_both(try verify_attached(sig.view_of(), trust), file) } else { how(try verify_detached(sig.view_of(), file.view_of(), trust)) }
+            assert "${c.name}: $got" == "${c.name}: ${c.expect}"
+            if c.attached { continue }
+            // Read in pieces it is the same.
+            let h = Hashing.new()
+            for b in file { h.push([b]) }
+            assert how(try verify_digests(sig.view_of(), h.done(), trust)) == c.expect
+        }
+      }
+    }
+}
+
+test "cms-chains.json, cms-name-constraints.json and cms-rules.json" {
+    provide { std.sys.Host } {
+        for (path, count) in [("cms-chains.json", 16u64), ("cms-name-constraints.json", 45), ("cms-rules.json", 39)] {
+            let v = std.json.decode<Chains>(text_of(path)?)?
+            assert v.cases.len() == count
+            let file = unbase(v.payloadBase64)
+            for c in v.cases {
+                let trust = Trust { roots: certificates(c.rootPem)?, at: .Some(std.time.parse_rfc3339(v.now)?) }
+                let got = how(try verify_detached(unbase(c.signatureBase64).view_of(), file.view_of(), trust))
+                assert "${c.name}: $got" == "${c.name}: ${c.expect}"
+            }
+        }
+    }
+}
+
+priv fn case_of(v: Sap, name: str) -> (Vec<u8>, Vec<u8>) { for c in v.cases { if c.name == name { return (unbase(c.signatureBase64), unbase(c.payloadBase64)) } }; ([], []) }
+priv fn result_of(one: (Vec<u8>, Vec<u8>), t: Trust) -> str needs { std.sys.Clock } { how(try verify_detached(one.0.view_of(), one.1.view_of(), t)) }
+priv fn at_time(text: str) -> Option<std.time.Timestamp> { .Some(std.time.parse_rfc3339(text) catch { _ => return .None }) }
+
+test "what Trust says, and what is told about the signer" {
+    provide { std.sys.Host } {
+        let v = std.json.decode<Sap>(text_of("cms-sap.json")?)?
+        let mine = certificates(v.certsPem[0])?
+        let (sig, file) = case_of(v, "valid_detached_der_pinned_sap_pse")
+        let one = (sig.clone(), file.clone())
+        // One that cannot be read is not passed over.
+        assert (try certificates("${v.certsPem[0]}\n-----BEGIN CERTIFICATE-----\n!\n-----END CERTIFICATE-----\n")) is .Err(_) && (try certificates("")) is .Err(_)
+        // Nobody is believed without being named.
+        assert result_of(one, Trust { at: at_time(v.now) }) == "no_trust_anchor"
+        let pin = mine[0].fingerprint()
+        assert result_of(one, Trust { pinned: [mine[0].clone()], at: at_time(v.now), fingerprints: [" ${std.text.ascii_upper_str(pin)}"] }) == "valid"
+        let got = verify_detached(sig.view_of(), file.view_of(), Trust { pinned: [mine[0].clone()], at: at_time(v.now) })?
+        assert (got.digest, got.signature, got.content_type, got.fingerprint == pin) == ("SHA-256", "RSA-PKCS1v15", "1.2.840.113549.1.7.1", true)
+        assert got.signer.name() == "CN=SAP-S4H-PRD-PSE" && got.signing_time is .Some(_)
+        // Both ends of its time are in it, to the second.
+        assert got.signer.valid_from() == std.time.parse_rfc3339("2026-12-09T10:00:00Z")? && got.signer.valid_until() == std.time.parse_rfc3339("2027-12-09T11:00:00Z")?
+        for (when, want) in [("2026-12-09T09:59:59.999Z", "cert_expired"), ("2026-12-09T10:00:00Z", "valid"), ("2027-12-09T11:00:00Z", "valid"), ("2027-12-09T11:00:00.001Z", "cert_expired")] {
+            assert "$when ${result_of(one, Trust { pinned: [mine[0].clone()], at: at_time(when) })}" == "$when $want"
+        }
+        // With several signers it is the first, and all of them were checked.
+        let forms = std.json.decode<Sap>(text_of("cms-forms.json")?)?
+        one = case_of(forms, "valid_two_signers")
+        let two = Trust { at: at_time(v.now) }
+        for p in forms.certsPem { two.pinned.push(certificates(p)?[0].clone()) }
+        let s = envelope_in(one.0.view_of())?
+        assert s.signers.len() == 2 && verify_detached(one.0.view_of(), one.1.view_of(), two)?.signer.is(signer_of(s, s.signers[0], two)?)
+        // The signer's own time counts only when asked for, and never against `at`.
+        one = case_of(forms, "valid_certificate_left_out")
+        let old = certificates(forms.certsPem[0])?[0].clone()
+        let said = verify_detached(one.0.view_of(), one.1.view_of(), Trust { pinned: [old.clone()], at: at_time(v.now) })?.signing_time ?? std.time.Timestamp { ns: 0 }
+        old.from = said.ns / 1000000000
+        old.until = old.from
+        assert result_of(one, Trust { pinned: [old.clone()] }) == "cert_expired" && result_of(one, Trust { pinned: [old.clone()], at_signing: true }) == "valid"
+        assert result_of(one, Trust { pinned: [old.clone()], at_signing: true, at: at_time("2050-01-01T00:00:00Z") }) == "cert_expired"
+    }
+}
+
+test "what is too large, too deep or not known here" {
+    provide { std.sys.Host } {
+        let v = std.json.decode<Sap>(text_of("cms-sap.json")?)?
+        let trust = Trust { pinned: certificates(v.certsPem[0])?, at: at_time(v.now) }
+        let large: Vec<u8> = []
+        for _ in 0..MAX_DETACHED + 1 { large.push(0x30) }
+        assert how(try verify_detached(large.view_of(), b"", trust)) == "envelope_too_large" && how(try verify_detached(large.view_of()[1..], b"", trust)) == "malformed"
+        let (p7m, file) = case_of(v, "valid_attached_p7m_rsa_sha256")
+        let small = Trust { pinned: certificates(v.certsPem[0])?, at: at_time(v.now), max_attached: p7m.len() }
+        assert how_both(try verify_attached(p7m.view_of(), small), file) == "valid"
+        small.max_attached -= 1
+        assert how_both(try verify_attached(p7m.view_of(), small), file) == "envelope_too_large"
+        // P-521 is not in the TLS package.
+        assert how(try verify_detached(unbase(P521).view_of(), b"HDR;BUKRS=2000\n", trust)) == "unsupported_alg"
+
+        // Values without a length, one in the other, as deep as allowed and one deeper.
+        for (depth, good) in [(MAX_DEPTH, true), (MAX_DEPTH + 1, false)] {
+            let nested: Vec<u8> = []
+            for _ in 0..depth { nested.push(0x30); nested.push(0x80) }
+            nested.push_bytes([5, 0])
+            for _ in 0..depth { nested.push(0); nested.push(0) }
+            assert (try to_der(nested.view_of())) is .Ok(_) == good
+        }
+    }
+}
+
+test "BER becomes DER" {
+    for (from, to) in [
+        ("0500", "0500"), ("3003020101", "3003020101")
+        // Without a length, a length in too many bytes, and a string in pieces in pieces.
+        ("30800201010000", "3003020101"), ("30810302010a", "300302010a"), ("300702840000000107", "3003020107")
+        ("24800402010224030401030000", "0403010203"), ("a080248004010a00000000", "a00304010a")
+        // Refused: no end, more than there is, something after it, a number without a length, and a piece that is no string.
+        ("3080020101", ""), ("30050201", ""), ("050000", ""), ("0280010000", ""), ("2403020101", ""), ("", ""), ("1f0100", ""), ("3085000000000000", "")
+    ] {
+        let got = match (try to_der((std.enc.hex_decode_vec(from)?).view_of())) { .Ok(b) => std.enc.hex_str(b.view_of()), .Err(_) => "" }
+        assert "$from $got" == "$from $to"
+    }
+    let long: Vec<u8> = [0x24, 0x80]
+    for _ in 0..3u32 { long.push_bytes([0x04, 0x64]); for _ in 0..100u32 { long.push(7) } }
+    long.push_bytes([0, 0])
+    let der = to_der(long.view_of())?
+    assert der.len() == 304 && std.enc.hex_str(der.view_of()[..4]) == "0482012c"
+}
+
+test "how RSA-PSS was used" {
+    let sha256 = "300b0609608648016503040201"
+    let hash = "a00d$sha256"
+    let mask = "a11a301806092a864886f70d010108$sha256"
+    for (fields, want) in [
+        ("$hash${mask}a203020120", "32"), ("$hash$mask", "20"), ("", "20")
+        // No length at all is any length, as OpenSSL writes it for the longest.
+        ("$hash${mask}a203020100", "any")
+        // Refused: the wrong order, one of them twice, one that is not known, and a length below zero.
+        ("$mask$hash", ""), ("$hash${mask}a203020120a203020120", ""), ("a403020101", ""), ("$hash${mask}a2030201ff", "")
+    ] {
+        let der = std.enc.hex_decode_vec("30${std.enc.hex_str([(fields.len() / 2).to_u8()])}$fields")?
+        let got = match (try pss_of(der.view_of())) { .Ok(p) => match p.salt { .Some(n) => "$n", .None => "any" }, .Err(_) => "" }
+        assert "$fields $got" == "$fields $want"
+    }
+}
+priv fn pss_of(src: [u8]) -> Pss fails { tls.BadDer } {
+    let r = tls.DerReader.new(src)
+    pss_in(src, tls.DerReader.new(src), .Some(r.next(src)?))?
+}
+
+test "comparing names ends" {
+    let l = Limits { permitted: Subtrees {}, excluded: Subtrees { dns: ["x$i.test" for i in 0u64..500] } }
+    let names = Names { dns: ["y$i.test" for i in 0u64..500] }
+    let b = Budget {}
+    assert breach(l, names, mut b) == .None && b.comparisons == MAX_COMPARISONS
+    assert breach(l, Names { dns: ["y.test"] }, mut b) is .Some(_)
+}
+
+/// Signed with a key on the curve P-521.
+priv const P521: str = "MIIDvwYJKoZIhvcNAQcCoIIDsDCCA6wCAQExDTALBglghkgBZQMEAgMwCwYJKoZIhvcNAQcBoIIB3jCCAdowggE7oAMCAQICFHwYNMRfjL7md/LkYn51OcVHGiAgMAoGCCqGSM49BAMCMA8xDTALBgNVBAMMBFA1MjEwHhcNMjYxMjI1MDMwODEzWhcNMzYxMjIyMDMwODEzWjAPMQ0wCwYDVQQDDARQNTIxMIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQAMx4I4FgdbFBBZZ5qPegTG0cXadLOHy5C5Ra8D0LnXhzei+zBRMwKa+eo5LOW38n4k2qBYoZv1CAkiRzHyTWf5FIAPch7Y0hy0KMKMZhX3LGk5+EK1T8QBZLm/MCNvPGeZW38R+aKUL3w2lOmWSnf0vl3/d5I4LOzcJK7EETDdd73xXGjMjAwMB0GA1UdDgQWBBQfzSSEFJhETP8g0446tSbYpxNwgDAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA4GMADCBiAJCAeUZSALW2ah0rnUfPeNvmdS25y3bLFgD7ZeUD5AZMmSnBB08VTtai9PBS6UwzDf3ipaog02DRrqkVW2ALWxIQvouAkIBm4GvvNNO4JUhzTK+VsIDfkcBrgc8Yj4S+BxJlZ1L7JVGDzCG0jrI0u8HPV/gLY+Tn/77sHwMaoiGsz0/cItIaEIxggGnMIIBowIBATAnMA8xDTALBgNVBAMMBFA1MjECFHwYNMRfjL7md/LkYn51OcVHGiAgMAsGCWCGSAFlAwQCA6CBzTAYBgkqhkiG9w0BCQMxCwYJKoZIhvcNAQcBMBwGCSqGSIb3DQEJBTEPFw0yNjEyMjUwMzA4MTNaMEIGCSqGSIb3DQEJDzE1MDMwCwYJYIZIAWUDBAEqMAsGCWCGSAFlAwQBFjALBglghkgBZQMEAQIwCgYIKoZIhvcNAwcwTwYJKoZIhvcNAQkEMUIEQFDHQMCxeZCowdnvdqujELhJDTh+GjET42eCMP+1X6toinaj6jWFb0E7L8uLHGHWQ3M/hj5Qeo6nO5yCj21EjCswCgYIKoZIzj0EAwQEgYswgYgCQgCDtU1XdZgUOiX/SG7I1PF4SnWo/2bnZV+Lb8+E0wdGKTyfCIEk3lynay5Qcy3DP29Q/HectPvcxdMVLjoFv9MssAJCAWhWReXK741A0Z8f1pNqgH/ygacfSLWZRtqTirt++dPyTxnInwLZIUATMcJCvfbY8tQXvgc27AplVVEGkQkDn27K"

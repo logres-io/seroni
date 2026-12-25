@@ -1,0 +1,178 @@
+/// What a check needs to know of a certificate (RFC 5280).
+namespace seroni.filesign.cms
+
+/// A certificate. Get one with `certificates`.
+pub struct Certificate {
+    pub raw: Vec<u8>,
+    priv signed: std.bytes.Span, priv issuer: std.bytes.Span, priv subject: std.bytes.Span, priv serial: std.bytes.Span,
+    priv algorithm: tls.DerItem, priv signature: std.bytes.Span, priv key: Key,
+    /// Seconds since 1970. Both are in it.
+    priv from: i64, priv until: i64,
+    priv version: u64, priv extra: Extra,
+}
+enum Key {
+    Rsa { n: std.bytes.Span, e: std.bytes.Span }, P256(std.bytes.Span), P384(std.bytes.Span), Ed25519(std.bytes.Span),
+    /// Any other, by what it is called.
+    Other(str),
+}
+/// The extensions.
+struct Extra {
+    key_id: Option<std.bytes.Span> = .None,
+    /// The first eight uses, the first of them in the highest bit.
+    uses: Option<u8> = .None,
+    basic: Option<Basic> = .None,
+    limits: Option<Limits> = .None, names: Option<Names> = .None,
+    /// A critical one says something that is not understood here, so nobody may rely on the certificate.
+    unknown: bool = false,
+}
+struct Basic { ca: bool, path: Option<u64> }
+const SIGNS_FILES: u8 = 0xc0
+const SIGNS_CERTIFICATES: u8 = 0x04
+
+/// SHA-256 of all of it, in hexadecimal digits: what is compared by telephone.
+pub fn Certificate.fingerprint(c: Certificate) -> str { std.enc.hex_str(std.crypto.sha256(c.raw.view_of())) }
+pub fn Certificate.valid_from(c: Certificate) -> std.time.Timestamp { std.time.Timestamp { ns: nanos(c.from) } }
+pub fn Certificate.valid_until(c: Certificate) -> std.time.Timestamp { std.time.Timestamp { ns: nanos(c.until) } }
+/// Moments are counted in nanoseconds, and those end in 2262. Some certificates never do.
+priv fn nanos(seconds: i64) -> i64 { std.num.max(std.num.min(seconds, 9223372036i64), -9223372036i64) * 1000000000 }
+/// The common name of whom it is for, and empty when it has none.
+pub fn Certificate.name(c: Certificate) -> str { common_name(c.raw.view_of(), c.subject) catch { _ => "" } }
+priv fn common_name(src: [u8], subject: std.bytes.Span) -> str fails { tls.BadDer } {
+    let whole = tls.DerReader.new(src).over(subject)?
+    let sets = whole.enter(whole.next(src)?)?
+    let out = ""
+    while !sets.done() {
+        let parts = sets.enter(sets.next(src)?)?
+        while !parts.done() {
+            let one = parts.enter(parts.next(src)?)?
+            if hex_at(src, tls.der_oid(src, one.expect(src, 0x06)?)?) == "550403" { out = std.text.from_utf8_lossy(at(src, one.next(src)?.body)) }
+        }
+    }
+    out
+}
+
+fn Certificate.is(c: Certificate, other: Certificate) -> bool { c.raw == other.raw }
+/// Whether that moment is within its time.
+fn Certificate.holds_at(c: Certificate, t: std.time.Timestamp) -> bool {
+    let rest = ((t.ns % 1000000000) + 1000000000) % 1000000000
+    let second = (t.ns - rest) / 1000000000
+    second >= c.from && (second < c.until || (second == c.until && rest == 0))
+}
+/// Whether it may be at the top of a chain. One of version 1 cannot say so, and old internal ones are such.
+fn Certificate.may_be_root(c: Certificate) -> bool { if c.extra.basic is .Some(b) { b.ca } else { c.version != 3 } }
+
+/// The certificates in a PEM file, each as it is: nothing has been said about whom to trust.
+pub fn certificates(pem: str) -> Vec<Certificate> fails { Refusal } {
+    let out: Vec<Certificate> = []
+    for der in blocks(pem, "CERTIFICATE") { out.push(parsed(der) catch { _ => fail refusal(.Malformed, "a certificate cannot be read") }) }
+    if out.is_empty() { fail refusal(.Malformed, "there is no certificate in it") }
+    out
+}
+
+fn parsed(der: Vec<u8>) -> Certificate fails { tls.BadDer } {
+    let src = der.view_of()
+    let top = tls.DerReader.new(src)
+    let whole = top.expect(src, 0x30)?
+    top.finish()?
+    let parts = top.enter(whole)?
+    let body = parts.expect(src, 0x30)?
+    let algorithm = parts.expect(src, 0x30)?
+    let bits = tls.der_bits(src, parts.expect(src, 0x03)?)?
+    parts.finish()?
+
+    let r = parts.enter(body)?
+    let version: u64 = 1
+    if r.peek(src) == .Some(0xa0) {
+        let inner = r.enter(r.next(src)?)?
+        version = tls.der_u64(src, inner.expect(src, 0x02)?)?
+        inner.finish()?
+        if version > 2 { fail tls.BadDer { at: 0 } }
+        version += 1
+    }
+    let serial = tls.der_int(src, r.expect(src, 0x02)?)?
+    let same = r.expect(src, 0x30)?
+    // What it says about its signature is said twice, and only one of them is signed.
+    if at(src, same.whole) != at(src, algorithm.whole) { fail tls.BadDer { at: same.whole.off.to_u64() } }
+    let issuer = r.expect(src, 0x30)?.whole
+    let times = r.enter(r.expect(src, 0x30)?)?
+    let from = tls.der_time(src, times.next(src)?)?
+    let until = tls.der_time(src, times.next(src)?)?
+    times.finish()?
+    let subject = r.expect(src, 0x30)?.whole
+    let inside = r.enter(r.expect(src, 0x30)?)?
+    let key = key_in(src, mut inside)?
+    let extra = Extra {}
+    while !r.done() {
+        let field = r.next(src)?
+        match field.tag {
+            0x81 | 0x82 => {}
+            0xa3 => { if version != 3 { fail tls.BadDer { at: field.whole.off.to_u64() } }; let inside = r.enter(field)?; extra = extensions_in(src, mut inside)? }
+            _ => fail tls.BadDer { at: field.whole.off.to_u64() }
+        }
+    }
+    Certificate { raw: der.clone(), signed: body.whole, issuer, subject, serial, algorithm, signature: bits.bytes, key, from, until, version, extra }
+}
+
+priv fn key_in(src: [u8], mut r: tls.DerReader) -> Key fails { tls.BadDer } {
+    let alg = algorithm_in(src, r, r.expect(src, 0x30)?)?
+    let bits = tls.der_bits(src, r.expect(src, 0x03)?)?
+    r.finish()?
+    match alg.id {
+        "2a864886f70d010101" => {
+            let whole = tls.DerReader.new(src).over(bits.bytes)?
+            let inner = whole.enter(whole.expect(src, 0x30)?)?
+            let n = tls.der_uint(src, inner.expect(src, 0x02)?)?
+            let e = tls.der_uint(src, inner.expect(src, 0x02)?)?
+            inner.finish()?
+            .Rsa { n, e }
+        }
+        "2a8648ce3d0201" => {
+            let curve = match alg.params { .Some(p) => if p.tag == 0x06 { hex_at(src, p.body) } else { "" }, .None => "" }
+            match curve {
+                "2a8648ce3d030107" => .P256(bits.bytes)
+                "2b81040022" => .P384(bits.bytes)
+                "2b81040023" => .Other("P-521")
+                _ => .Other("of another curve")
+            }
+        }
+        "2b6570" => .Ed25519(bits.bytes)
+        _ => .Other("of another kind")
+    }
+}
+
+priv fn extensions_in(src: [u8], mut r: tls.DerReader) -> Extra fails { tls.BadDer } {
+    let list = r.enter(r.expect(src, 0x30)?)?
+    r.finish()?
+    let out = Extra {}
+    let seen: Vec<str> = []
+    while !list.done() {
+        let one = list.enter(list.expect(src, 0x30)?)?
+        let id = hex_at(src, tls.der_oid(src, one.expect(src, 0x06)?)?)
+        if seen.contains(id) { fail tls.BadDer { at: 0 } }
+        seen.push(id.clone())
+        let critical = if one.peek(src) == .Some(0x01) { tls.der_bool(src, one.next(src)?)? } else { false }
+        let value = one.expect(src, 0x04)?
+        one.finish()?
+        let inside = tls.DerReader.new(src).over(value.body)?
+        match id {
+            "551d0e" => { out.key_id = .Some(inside.expect(src, 0x04)?.body); if critical { out.unknown = true } }
+            "551d0f" => {
+                let bits = tls.der_bits(src, inside.expect(src, 0x03)?)?
+                if bits.bytes.len > 0 { out.uses = .Some(src[bits.bytes.off.to_u64()]) }
+            }
+            "551d13" => {
+                let b = inside.enter(inside.expect(src, 0x30)?)?
+                let ca = if b.peek(src) == .Some(0x01) { tls.der_bool(src, b.next(src)?)? } else { false }
+                let path: Option<u64> = if b.done() { .None } else { .Some(tls.der_u64(src, b.expect(src, 0x02)?)?) }
+                b.finish()?
+                out.basic = .Some(Basic { ca, path })
+            }
+            "551d11" => { let (names, known) = names_in(src, mut inside)?; out.names = .Some(names); if critical && !known { out.unknown = true } }
+            "551d1e" => { let (limits, known) = limits_in(src, mut inside)?; out.limits = .Some(limits); if critical && !known { out.unknown = true } }
+            // Where to ask for revocations, policies, the issuer's key, and further uses: none of them changes the answer here.
+            "551d1f" | "551d20" | "551d21" | "551d23" | "551d24" | "551d25" | "551d36" => {}
+            _ => if critical { out.unknown = true }
+        }
+    }
+    out
+}

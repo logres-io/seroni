@@ -1,0 +1,11 @@
+/// Checks files that somebody else signed with CMS (PKCS#7), as SAP and OpenSSL do.
+Package {
+    name: "seroni.filesign.cms"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Random]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+}
