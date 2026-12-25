@@ -50,6 +50,7 @@ test "a family is bounded, and what is dropped is counted" {
         for a in ["1", "2", "3", "1"] { seroni.metrics.Metrics.count("app_x_total", [a.clone()], 1) }
         seroni.metrics.Metrics.count("app_x_total", ["1", "2"], 1)
         seroni.metrics.Metrics.count("app_unknown_total", [], 1)
+        assert seroni.metrics.Metrics.newly_dropped() == ["app_x_total", "app_unknown_total"] && seroni.metrics.Metrics.newly_dropped() == []
         let text = seroni.metrics.Metrics.text() ?? ""
         assert text.contains("app_x_total{a=\"1\"} 2\n") && !text.contains("a=\"3\"")
         assert text.contains("fw_metrics_dropped_series_total{metric=\"app_x_total\"} 2\n")

@@ -61,7 +61,7 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
 - Slow work that a person starts (an export, a report) gets `WithAtOnce`, with `most` below `http.workers`, or it takes every worker.
 - Call another service by name with `seroni.httpclient.receive<T>(cx, "billing", get("/invoices/{id}").param("id", id))`, or `send` for the whole answer. List the
   services with `checked([Service { .. }])?` at the start and provide `Services.Of(..)` and `Circuits.Memory`. Never put a value into the path yourself. Give a `POST` that may be
-  sent again an `idempotency_key`. Do not write your own retries, token requests or `Authorization`. Handle the failure: `catch { e => fail e.refused() }` when the
+  sent again an `idempotency_key`. For the platform use `login: .Issued` with `seroni.logres.tokens.OwnToken`. Do not write your own retries, token requests or `Authorization`. Handle the failure: `catch { e => fail e.refused() }` when the
   request cannot do without the service. Never call it while you hold a database connection.
 - "At most N at once, over all instances" is `seroni.locks.take_slot`, not a counter in a table.
 

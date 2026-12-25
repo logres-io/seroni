@@ -1,0 +1,10 @@
+/// This service's own token at the platform, for calls with `seroni.httpclient.Login.Issued`.
+namespace seroni.logres.tokens
+
+/// Use it for the platform only: whoever gets the token can act as this service.
+pub layer OwnToken: seroni.httpclient.Tokens needs { seroni.logres.ServiceAccount } {
+    fn token(_service: str, refused: str) -> str fails { seroni.httpclient.NoLogin } {
+        if !refused.is_empty() { seroni.logres.ServiceAccount.forget(refused) }
+        seroni.logres.ServiceAccount.token() catch { e => fail seroni.httpclient.NoLogin { why: e.why.clone() } }
+    }
+}

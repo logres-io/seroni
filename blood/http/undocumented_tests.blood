@@ -1,0 +1,30 @@
+/// An answer that the document does not have is said in the log, once.
+namespace seroni.http.undocumented_test
+
+layer Orders: seroni.http.Api needs { seroni.metrics.Metrics } {
+    fn routes() -> Vec<seroni.http.Route> {
+        [seroni.http.get("one", "/one/{id}", .Public).describe("One").error(404, "GONE", "it is gone").answers_nothing(), seroni.http.get("plain", "/plain/{id}", .Public)]
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        let what = call.param("id")?
+        seroni.metrics.Metrics.count("nobody_knows_total", [], 1)
+        fail seroni.http.Refused.new((std.text.parse_i64(what) catch { _ => 500 }).to_u16(), "CODE", "canary")
+    }
+}
+shareable service Lines { fn all() -> Vec<str> }
+layer Kept: seroni.http.RequestLog, Lines {
+    let kept: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn line(text: str) { std.sync.Shared.with_mutex(kept, { mut l => l.push(text.clone()) }) }
+    fn all() -> Vec<str> { std.sync.Shared.with_mutex(kept, { mut l => l.clone() }) }
+}
+
+test "an undocumented status and a dropped metric are said once" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.Limiters.Memory(10), seroni.metrics.Metrics.Memory(seroni.http.metrics(), 100), seroni.trace.Spans.None, seroni.http.KeptAnswers.Nowhere, Kept } { provide { Orders } {
+        let paths = ["/one/404", "/one/409", "/one/409", "/one/410", "/one/400", "/one/429", "/one/500", "/plain/409", "/none"]
+        assert seroni.http.send_all(["GET $path HTTP/1.1\r\nHost: api.test\r\n\r\n" for path in paths])?.len() == 9
+        assert std.text.join([l.clone() for l in Lines.all() if l.starts_with("warning")], "\n") == std.text.join([
+            "warning the metric nobody_knows_total drops recordings: it has too many series, other labels, or is not in the list of families",
+            "warning status 409 (CODE) is not in the document for one", "warning status 410 (CODE) is not in the document for one",
+        ], "\n")
+    } }
+}

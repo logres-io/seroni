@@ -140,7 +140,7 @@ let called = seroni.httpclient.checked([seroni.httpclient.Service {
     name: "billing", at: "https://billing.example.com/api", within_ms: 5000,
     login: .Credentials(seroni.httpclient.Grant { token_url: "https://login.example.com/token", client_id: "orders", secret }),
 }])?
-// provide { seroni.httpclient.Services.Of(called) }, inside http.Client
+// provide { seroni.httpclient.Tokens.None } and in it { seroni.httpclient.Services.Of(called) }, both inside http.Client
 
 let invoice = seroni.httpclient.receive<Invoice>(cx, "billing", seroni.httpclient.get("/invoices/{id}").param("id", id)) catch { e => fail e.refused() }
 let answer = seroni.httpclient.send(cx, "billing", seroni.httpclient.post("/invoices").json(new).idempotency_key(key))?
@@ -151,7 +151,8 @@ let answer = seroni.httpclient.send(cx, "billing", seroni.httpclient.post("/invo
   with an `idempotency_key` or `repeatable(true)`. It waits a random time that grows to 5 s, or what `Retry-After` says; when that is over 30 s the
   answer is given back at once. `Retry { .. }` changes this and `Retry.never()` ends it. The wait keeps the worker, so think of `within_ms` and `attempts` together.
 - **Logins**: `Bearer`, `Basic`, `Key` (a header) and `Credentials` (OAuth client credentials). A token is kept until shortly before it ends, one task asks for a
-  new one, and a `401` gets one more try with a new token.
+  new one, and a `401` gets one more try with a new token. `Issued` asks `Tokens`: provide `seroni.logres.tokens.OwnToken` instead of `Tokens.None` to
+  call the platform as this service. Use that login for the platform only, because whoever gets the token can act as the service.
 - **Answers**: `send` gives any status. `receive` gives the JSON of a 2xx, ignores what the type does not have, and fails with `Why.Status` for the rest.
   A `Failure` never has a value, a header or the body, so it can be logged. `refused()` gives the caller a plain `500` and
   puts the reason in the log (`Refused.because` does that for a refusal of your own). A redirect is an answer like any other and is not followed.
@@ -1135,7 +1136,7 @@ seroni.metrics.Metrics.count("orders_pieces_total", [], 3)
 `seroni.flags.metrics()` and `seroni.trace.metrics()` are Seroni's own: requests, refusals of the limiter, runs of use cases, statements and connections,
 mails, workflows, long runs, flags, spans; `seroni.redis.metrics()` for a service that uses Redis. The names and labels are those of the
 other languages, so one dashboard serves all. `seroni.metrics.problems` checks the ones you add. Recording never fails: what names no metric, has the wrong labels
-or is over `app.metrics.max-series` is dropped, and counted in `fw_metrics_dropped_series_total`.
+or is over `app.metrics.max-series` is dropped, counted in `fw_metrics_dropped_series_total`, and said once in the log at the next request.
 
 Statements are measured by `query_in`, `exec_in` and `ask`, and connections by `seroni.data.take(pool)` and
 `give(pool, move lease)`, which take the place of `pool.acquire()` and `Pool.release`.
@@ -1246,7 +1247,7 @@ A test provides `seroni.trace.Spans.None`.
 
 - **A request over a limit never waits** for its turn, as it may in the other languages: it would keep a worker busy. Requests above
   `http.workers` wait without an answer of ours.
-- **Calls to named services** have no login with the platform's token of this service, no limit of connections for each host, and no answer that is read
+- **Calls to named services** have no limit of connections for each host and no answer that is read
   bit by bit. Asking for a token has no span and no breaker.
 - **A panic ends the process.** An overflow, an index out of bounds or a failed `requires` is a trap, and nothing
   can catch it. The other languages answer `500` and go on. Run more than one instance.
@@ -1257,7 +1258,6 @@ A test provides `seroni.trace.Spans.None`.
   one, all callers share one budget, and one caller can use it up for everyone.
 - **JSON names are said twice.** A field or variant renamed with `std.Json(rename: ..)` still has its own name in
   the document; `Described(name: ..)` exists for variants only. Do not rename fields.
-- **An error status that the document does not list** is answered without a warning in the log.
 - **No ML-DSA-65.** Blood does not have it. The platform must sign this application's tokens with RS256.
 - **Files are signed with Ed25519 only.** Blood's TLS package can check the signatures of RS256 and not make them. The policies `hybrid` and `pq`
   accept nothing. Of the files that others signed, those with a key on the curve P-521 cannot be checked.
@@ -1292,7 +1292,6 @@ A test provides `seroni.trace.Spans.None`.
   a change holds when the snapshot is read again, after 30 seconds unless you say otherwise.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
-- **A dropped metric is counted, not logged.** The other languages also warn once.
 - **Of pages, these are not built:** streams that the service holds itself, Brotli (Blood has only a decoder), and
   keeping a compressed file: each answer is compressed anew. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores:** the routes behind the

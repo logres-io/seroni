@@ -51,6 +51,8 @@ pub layer RequestLog.Quiet: RequestLog { fn line(text: str) {} }
 /// The front of the provided `Api`. Give it the api's own routes: `Front(seroni.http.Api.routes())`.
 pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, seroni.Ids, std.sys.Clock } {
     let table: Vec<Route> = move routes
+    // The undocumented answers that the log has already.
+    let told: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         // Blood itself reads at most 1 MiB of a body, unless the route says more. Below that the refusal is ours, with its envelope.
@@ -74,6 +76,7 @@ pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOr
             answer(table, req, head, correlation, mut trace, mut extra) catch {
                 r => {
                     code = " code=${r.code}"
+                    if req.match_status == 200 && req.route_id.to_u64() < table.len() { warn_undocumented(told, table[req.route_id.to_u64()], r) }
                     refusal(r, head)
                 }
             }
@@ -87,6 +90,7 @@ pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOr
         seroni.metrics.Metrics.count("fw_http_server_requests_total", [method.clone(), route.clone(), "${response.status}"], 1)
         seroni.metrics.Metrics.time("fw_http_server_request_duration_seconds", [method, route], std.sys.Clock.now() - started)
         let pattern = if req.pattern.is_empty() { "-" } else { req.pattern.clone() }
+        for name in seroni.metrics.Metrics.newly_dropped() { RequestLog.line("warning the metric $name drops recordings: it has too many series, other labels, or is not in the list of families") }
         RequestLog.line("request method=${http.method_name(req.method())} route=$pattern status=${response.status} ms=$ms correlation=$correlation trace=${named.trace_id}$code")
         response.with_header("X-Content-Type-Options", "nosniff").with_header("X-Correlation-Id", correlation).with_header("traceparent", named.parent())
     }
@@ -94,6 +98,14 @@ pub layer Front(move routes: Vec<Route>): http.App needs { Api, Callers, CrossOr
 
 /// A request always has a trace.
 priv fn names(trace: Option<seroni.Trace>) -> seroni.Trace { match trace { .Some(t) => t.clone(), .None => seroni.Trace { trace_id: "", span_id: "" } } }
+
+/// Once for each route and status, as in the other languages.
+priv fn warn_undocumented(told: std.sync.Shared<std.sync.Mutex<Vec<str>>>, route: Route, r: Refused) needs { RequestLog } {
+    if !is_undocumented(route, r.status, r.code) { return }
+    let key = "${r.status} ${route.id}"
+    let first = std.sync.Shared.with_mutex(told, { mut all => if all.contains(key) { false } else { all.push(key.clone()); true } })
+    if first { RequestLog.line("warning status ${r.status} (${r.code}) is not in the document for ${route.id}") }
+}
 
 /// The answer of a refusal. A browser that opens a page without a session goes to the sign-in and back.
 priv fn refusal(r: Refused, head: Head) -> http.Response needs { Callers } {

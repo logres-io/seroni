@@ -1,0 +1,29 @@
+/// The platform called with this service's own token.
+namespace seroni.logres.tokens
+
+/// A service account whose token changes when the platform refused it.
+priv layer Changing: seroni.logres.ServiceAccount {
+    let n: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(1)
+    fn principal() -> str fails { seroni.auth.Unreachable } { "svc" }
+    fn token() -> str fails { seroni.auth.Unreachable } { "t${std.sync.Shared.with_mutex(n, { mut x => x })}" }
+    fn forget(refused: str) { std.sync.Shared.with_mutex(n, { mut x => if refused == "t$x" { x += 1 } }) }
+}
+priv fn platform() -> Vec<seroni.httpclient.Service> fails { seroni.Error } { seroni.httpclient.checked([seroni.httpclient.Service { name: "platform", at: "https://platform.test", login: .Issued }])? }
+
+test "a call has the service's own token, and one more try with a new one" {
+    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None, seroni.metrics.Metrics.None, seroni.http.Circuits.Off, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let cx = seroni.Context { client: "acme", correlation: "c" }
+        provide { Changing } { provide { OwnToken } { provide { seroni.httpclient.Services.Of(platform()?) } {
+            http.ClientStubCtrl.on_get("/ok", 200, "")
+            http.ClientStubCtrl.on_get("/no", 401, "")
+            assert seroni.httpclient.send(cx, "platform", seroni.httpclient.get("/ok"))?.status == 200
+            assert seroni.httpclient.send(cx, "platform", seroni.httpclient.get("/no"))?.status == 401
+            assert [r.headers.get("Authorization") ?? "" for r in http.ClientStubCtrl.requests()] == ["Bearer t1", "Bearer t1", "Bearer t2"]
+        } } }
+        // Without a source of tokens nothing is sent.
+        provide { seroni.httpclient.Tokens.None } { provide { seroni.httpclient.Services.Of(platform()?) } {
+            let .Err(e) = try seroni.httpclient.send(cx, "platform", seroni.httpclient.get("/ok")) else { assert false; return }
+            assert "$e" == "platform GET /ok: no login: no Tokens are provided" && http.ClientStubCtrl.request_count() == 3
+        } }
+    }
+}

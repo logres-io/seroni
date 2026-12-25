@@ -40,6 +40,7 @@ priv fn or_dash(t: Option<str>) -> str { t.clone() ?? "-" }
 
 /// The account of a token, as the platform would hand it out.
 layer FromToken(token: str): seroni.logres.ServiceAccount {
+    fn forget(_refused: str) {}
     fn principal() -> str fails { seroni.auth.Unreachable } { seroni.logres.service_principal(token)? }
     fn token() -> str fails { seroni.auth.Unreachable } { token.clone() }
 }

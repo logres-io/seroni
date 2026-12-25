@@ -69,6 +69,8 @@ pub shareable service Metrics default Metrics.None {
     fn time(name: str, labels: [str], ns: u64)
     /// Everything recorded, as Prometheus reads it; `.None` when nothing is kept.
     fn text() -> Option<str>
+    /// The metrics that dropped a recording for the first time since this was asked. The front writes them in the log.
+    fn newly_dropped() -> Vec<str>
 }
 
 /// Keeps nothing.
@@ -77,11 +79,12 @@ pub layer Metrics.None: Metrics {
     fn set(_name: str, _labels: [str], _value: f64) {}
     fn time(_name: str, _labels: [str], _ns: u64) {}
     fn text() -> Option<str> { .None }
+    fn newly_dropped() -> Vec<str> { [] }
 }
 
 pub const DROPPED: str = "fw_metrics_dropped_series_total"
 
-priv struct Series { labels: Vec<str>, value: f64 = 0.0, count: u64 = 0, buckets: Vec<u64> = [] }
+priv struct Series { labels: Vec<str>, value: f64 = 0.0, count: u64 = 0, buckets: Vec<u64> = [], told: bool = false }
 priv struct Held { family: Family, at: Map<str, u64> = Map.new(), series: Vec<Series> = [] }
 
 /// Keeps every series in this process. A family has at most `max_series`: what would add one more is dropped, and
@@ -99,6 +102,7 @@ pub layer Metrics.Memory(families: Vec<Family>, max_series: u64): Metrics {
     fn time(name: str, labels: [str], ns: u64) {
         std.sync.Shared.with_mutex(all, { mut list => record(mut list, families, name, labels, .Timer, ns.to_f64() / 1000000000.0, max_series) })
     }
+    fn newly_dropped() -> Vec<str> { std.sync.Shared.with_mutex(all, { mut list => fresh(mut list) }) }
     fn text() -> Option<str> {
         if max_series == 0 { return .None }
         .Some(std.sync.Shared.with_mutex(all, { mut list => { if list.is_empty() { list = held(families) }; render(list) } }))
@@ -148,6 +152,16 @@ priv fn add(mut list: Vec<Held>, name: str, labels: [str], kind: Kind, value: f6
         }
     }
     true
+}
+
+/// The series of dropped metrics that nobody was told of.
+priv fn fresh(mut list: Vec<Held>) -> Vec<str> {
+    let names: Vec<str> = []
+    for i in 0..list.len() {
+        if list[i].family.name != DROPPED { continue }
+        for j in 0..list[i].series.len() { if !list[i].series[j].told { list[i].series[j].told = true; names.push(list[i].series[j].labels[0].clone()) } }
+    }
+    names
 }
 
 /// The first 200 characters.

@@ -26,22 +26,29 @@ pub fn read_answer(wire: str) -> Answer {
 }
 
 /// Sends the bytes of one request to the provided `Api` and gives the bytes of the answer.
-pub fn send(wire: str) -> str needs { Api, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, seroni.Ids, std.sys.Clock } fails { http.RouteConflict } {
-    let out = std.bytes.Bytes.new()
+pub fn send(wire: str) -> str needs { Api, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, seroni.Ids, std.sys.Clock } fails { http.RouteConflict } { send_all([wire.clone()])?[0].clone() }
+
+/// Sends several requests to one front, one after the other, as a running service gets them.
+pub fn send_all(wires: [str]) -> Vec<str> needs { Api, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, seroni.Ids, std.sys.Clock } fails { http.RouteConflict } {
+    let answers: Vec<str> = []
     provide { Front(Api.routes()) } {
         let router = http.compile_app()?
-        let rx = std.bytes.Bytes.new()
-        rx.push_str(wire)
-        let scan: u64 = 0
-        match http.next_request(rx.view_of(), mut scan, rx.len()) {
-            .Whole { req } => {
-                let r = http.Request.from_wire(req, move rx)
-                let _ = http.response_service(router, mut r, b"Thu, 01 Jan 1970 00:00:00 GMT", mut out)
+        for wire in wires {
+            let out = std.bytes.Bytes.new()
+            let rx = std.bytes.Bytes.new()
+            rx.push_str(wire)
+            let scan: u64 = 0
+            match http.next_request(rx.view_of(), mut scan, rx.len()) {
+                .Whole { req } => {
+                    let r = http.Request.from_wire(req, move rx)
+                    let _ = http.response_service(router, mut r, b"Thu, 01 Jan 1970 00:00:00 GMT", mut out)
+                }
+                _ => out.push_str("HTTP/1.1 999 not a request\r\n\r\n")
             }
-            _ => out.push_str("HTTP/1.1 999 not a request\r\n\r\n")
+            answers.push(std.text.from_utf8_lossy(out.view_of()))
         }
     }
-    std.text.from_utf8_lossy(out.view_of())
+    answers
 }
 
 /// A clock that stands still until a test moves it.

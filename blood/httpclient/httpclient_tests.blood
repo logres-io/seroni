@@ -87,7 +87,7 @@ priv fn some_services() -> Vec<Service> fails { seroni.Error } {
 }
 
 test "a request is sent again only when that is safe and can help" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.Circuits.Off, seroni.metrics.Metrics.Memory(seroni.http.metrics(), 100) } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-12-25T10:00:00Z")?), http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { std.sys.Host, Tokens.None, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.Circuits.Off, seroni.metrics.Metrics.Memory(seroni.http.metrics(), 100) } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-12-25T10:00:00Z")?), http.Client.Stub(http.ClientStubConfig.empty()) } {
         provide { Services.Of(some_services()?) } {
             everywhere(stub(200, [], "{\"id\":\"42\",\"more\":[1]}"))
             assert ask("billing", get("/orders/{id}").param("id", "a/b").query("q", "x y")) == "200 x1"
@@ -132,7 +132,7 @@ test "a request is sent again only when that is safe and can help" {
 priv struct Order { id: str }
 
 test "the answer as JSON, the login, and a breaker that opens meanwhile" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.RequestLog.Quiet, seroni.metrics.Metrics.None } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-12-25T10:00:00Z")?), http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { std.sys.Host, Tokens.None, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.RequestLog.Quiet, seroni.metrics.Metrics.None } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-12-25T10:00:00Z")?), http.Client.Stub(http.ClientStubConfig.empty()) } {
         provide { Services.Of(some_services()?), seroni.http.Circuits.Memory(seroni.http.CircuitRules.default().with("billing", seroni.http.CircuitPolicy { least_calls: 2 })?) } {
             everywhere(stub(200, [], "{\"id\":\"42\",\"more\":[1]}"))
             assert receive<Order>(cx(), "once", get("/x"))? == Order { id: "42" }
@@ -159,7 +159,7 @@ test "the answer as JSON, the login, and a breaker that opens meanwhile" {
 }
 
 test "a token is kept, renewed in time, and asked for again when it is refused" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.Circuits.Off, seroni.metrics.Metrics.None } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-12-25T10:00:00Z")?), http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { std.sys.Host, Tokens.None, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.Circuits.Off, seroni.metrics.Metrics.None } { provide { seroni.http.StoppedClock(std.time.parse_rfc3339("2026-12-25T10:00:00Z")?), http.Client.Stub(http.ClientStubConfig.empty()) } {
         provide { Services.Of(some_services()?) } {
             http.ClientStubCtrl.on_post("/token", 200, "{\"access_token\":\"t1\",\"expires_in\":100,\"token_type\":\"bearer\"}")
             http.ClientStubCtrl.on_get("/x", 200, "")
@@ -196,7 +196,7 @@ test "a token is kept, renewed in time, and asked for again when it is refused" 
 }
 
 test "one task asks for the token, and the others wait for it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.Circuits.Off, seroni.metrics.Metrics.None, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { std.sys.Host, Tokens.None, std.tasks.PoolTasks, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.Circuits.Off, seroni.metrics.Metrics.None, http.Client.Stub(http.ClientStubConfig.empty()) } {
         provide { SlowToken } { provide { Services.Of(some_services()?) } {
             http.ClientStubCtrl.on_post("/token", 200, "{\"access_token\":\"t1\"}")
             http.ClientStubCtrl.on_get("/x", 200, "")

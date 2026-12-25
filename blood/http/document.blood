@@ -116,17 +116,30 @@ priv fn Parameter.json(p: Parameter) -> str {
 /// The schema as the document has it, with references to `#/components/schemas/..`.
 pub fn Schema.json(s: Schema) -> str { schema_json(s) }
 
-priv fn responses(r: Route, o: Operation, has_body: bool, has_params: bool) -> str {
-    let word = match o.status { 201 => "Created", 202 => "Accepted", 204 => "No Content", _ => "OK" }
-    let content = if o.answer is .Some(m) { ",\"content\":{\"application/json\":{\"schema\":${schema_json(m.schema)}}}" } else { "" }
-    let out = [member("${o.status}", "{\"description\":\"$word\"$content}")].to_vec()
-    let shared = "{\"$$ref\":\"#/components/responses/Error\"}"
+/// The statuses of errors that the document has for a route: those it declares, and those that follow from what it takes.
+priv fn error_statuses(r: Route, o: Operation, has_body: bool, has_params: bool) -> Vec<u16> {
     let statuses: Vec<u16> = []
     if has_body || has_params { statuses.push(400) }
     if r.access != .Public { for s in [401u16, 403] { statuses.push(s) } }
     if has_body { for s in [413u16, 415] { statuses.push(s) } }
     for e in o.errors { if !statuses.contains(e.status) { statuses.push(e.status) } }
     statuses.sort()
+    statuses
+}
+/// Whether a client that reads the document is surprised by this answer. What the framework itself refuses with is not a surprise:
+/// a limit, a repeated `Idempotency-Key`, a service that cannot answer now.
+priv fn is_undocumented(r: Route, status: u16, code: str) -> bool {
+    let .Some(o) = r.operation else { return false }
+    if status < 400 || status == 429 || status >= 500 || code.starts_with("IDEMPOTENCY") { return false }
+    !error_statuses(r, o, o.body is .Some(_), !r.parameters().is_empty()).contains(status)
+}
+
+priv fn responses(r: Route, o: Operation, has_body: bool, has_params: bool) -> str {
+    let word = match o.status { 201 => "Created", 202 => "Accepted", 204 => "No Content", _ => "OK" }
+    let content = if o.answer is .Some(m) { ",\"content\":{\"application/json\":{\"schema\":${schema_json(m.schema)}}}" } else { "" }
+    let out = [member("${o.status}", "{\"description\":\"$word\"$content}")].to_vec()
+    let shared = "{\"$$ref\":\"#/components/responses/Error\"}"
+    let statuses = error_statuses(r, o, has_body, has_params)
     for status in statuses {
         let lines = ["${e.code}: ${e.message}" for e in o.errors if e.status == status]
         lines.sort_by(|a, b| std.text.cmp(a, b))

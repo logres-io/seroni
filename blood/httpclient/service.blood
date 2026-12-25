@@ -22,6 +22,8 @@ pub enum Login {
     Basic { user: str, password: seroni.config.Secret },
     /// A key in a header of its own.
     Key { header: str, value: seroni.config.Secret },
+    /// A token that `Tokens` gives, for example this service's own at the platform: `seroni.logres.tokens.OwnToken`.
+    Issued,
     /// A token from an OAuth server, kept until shortly before it ends.
     Credentials(Grant),
 }
@@ -66,7 +68,7 @@ pub fn Service.problems(s: Service) -> Vec<str> {
     ] { if value < low || value > high { all.push("${s.name}: $what must be from $low to $high, not $value") } }
     for (n, v) in s.headers { let why = header_problem(n, v); if !why.is_empty() { all.push("${s.name}: $why") } }
     match s.login {
-        .Nobody => {}
+        .Nobody | .Issued => {}
         .Bearer(t) => { if !header_problem("Authorization", t.reveal()).is_empty() || t.reveal().is_empty() { all.push("${s.name}: the token is empty or cannot be in a header") } }
         .Basic { user, .. } => { if user.contains(":") { all.push("${s.name}: the user of a basic login has no colon") } }
         .Key { header, value } => { let why = header_problem(header, value.reveal()); if !why.is_empty() { all.push("${s.name}: $why") } }
@@ -94,6 +96,21 @@ pub shareable service Services {
 @derive(Eq, Show)
 pub struct NoLogin { pub why: str }
 
+/// Where the tokens of `Login.Issued` come from.
+pub shareable service Tokens {
+    /// The token for a service. `refused` is one that it answered with `401`, or empty: that one is not given again.
+    fn token(service: str, refused: str) -> str fails { NoLogin }
+}
+/// For a service without `Login.Issued`.
+pub layer Tokens.None: Tokens {
+    fn token(_service: str, _refused: str) -> str fails { NoLogin } { fail NoLogin { why: "no Tokens are provided" } }
+}
+priv fn issued(service: str, refused: str) -> str needs { Tokens } fails { NoLogin } {
+    let token = Tokens.token(service, if refused.starts_with("Bearer ") { refused[7..].clone() } else { "" })?
+    if token.is_empty() || !header_problem("Authorization", token).is_empty() { fail NoLogin { why: "the token cannot be in a header" } }
+    token
+}
+
 /// For tests of a service that calls nobody.
 pub layer Services.None: Services {
     fn known(_name: str) -> Option<Known> { .None }
@@ -117,13 +134,13 @@ pub fn checked(move all: Vec<Service>) -> Vec<Service> fails { seroni.Error } {
 /// The token of a service. Only one task at a time asks for a new one.
 priv struct Held { header: str = "", until: u64 = 0, asking_until: u64 = 0 }
 
-pub layer Services.Of(move all: Vec<Service>): Services needs { http.Client, std.sys.Clock } {
+pub layer Services.Of(move all: Vec<Service>): Services needs { Tokens, http.Client, std.sys.Clock } {
     let held: std.sync.Shared<std.sync.Mutex<Map<str, Held>>> = std.sync.Shared.new_mutex<Map<str, Held>>(Map.new())
 
     fn known(name: str) -> Option<Known> {
         for s in all {
             if s.name != name { continue }
-            return .Some(Known { name: s.name.clone(), at: s.at.clone(), connect_ms: s.connect_ms, within_ms: s.within_ms, most_bytes: s.most_bytes, retry: s.retry.clone(), headers: s.headers.clone(), renews: s.login is .Credentials(_) })
+            return .Some(Known { name: s.name.clone(), at: s.at.clone(), connect_ms: s.connect_ms, within_ms: s.within_ms, most_bytes: s.most_bytes, retry: s.retry.clone(), headers: s.headers.clone(), renews: s.login is .Credentials(_) || s.login is .Issued })
         }
         .None
     }
@@ -132,6 +149,7 @@ pub layer Services.Of(move all: Vec<Service>): Services needs { http.Client, std
             if s.name != name { continue }
             return match s.login {
                 .Nobody => .None
+                .Issued => .Some(("Authorization", "Bearer ${issued(s.name, refused)?}"))
                 .Bearer(t) => .Some(("Authorization", "Bearer ${t.reveal()}"))
                 .Basic { user, password } => .Some(("Authorization", "Basic ${std.enc.base64_str("$user:${password.reveal()}", .Standard)}"))
                 .Key { header, value } => .Some((header.clone(), value.reveal()))
