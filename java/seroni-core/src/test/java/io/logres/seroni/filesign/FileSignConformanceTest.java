@@ -21,6 +21,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -129,6 +130,40 @@ class FileSignConformanceTest {
   @Test
   void cmsFormsConformanceVectors() throws Exception {
     runCmsVectors("filesign/cms-forms.json", 56);
+  }
+
+  @Test
+  void cmsChainVectors() throws Exception {
+    runCmsChains("filesign/cms-chains.json", 16);
+    runCmsChains("filesign/cms-name-constraints.json", 45);
+    runCmsChains("filesign/cms-rules.json", 39);
+  }
+
+  private static void runCmsChains(String file, int count) throws Exception {
+    JsonNode v = JSON.readTree(Conformance.read(file));
+    assertThat(v.path("cases").size()).as(file).isEqualTo(count);
+    Instant now = Instant.parse(v.path("now").asString());
+    byte[] payload = Base64.getDecoder().decode(v.path("payloadBase64").asString());
+    Map<String, String> got = new LinkedHashMap<>();
+    Map<String, String> want = new LinkedHashMap<>();
+    for (JsonNode c : v.path("cases")) {
+      String name = c.path("name").asString();
+      List<X509Certificate> roots =
+          CmsVerifier.parseCertificatesPem(
+              c.path("rootPem").asString().getBytes(StandardCharsets.US_ASCII));
+      CmsVerifier.VerifyOptions opts =
+          new CmsVerifier.VerifyOptions(List.of(), roots, List.of(), now, false, false, 0);
+      byte[] sig = Base64.getDecoder().decode(c.path("signatureBase64").asString());
+      String result = "valid";
+      try {
+        CmsVerifier.verifyDetached(sig, new ByteArrayInputStream(payload), opts);
+      } catch (FileSignException ex) {
+        result = ex.reason();
+      }
+      got.put(name, result);
+      want.put(name, c.path("expect").asString());
+    }
+    assertThat(got).as(file).containsExactlyEntriesOf(want);
   }
 
   private static void runCmsVectors(String file, int count) throws Exception {

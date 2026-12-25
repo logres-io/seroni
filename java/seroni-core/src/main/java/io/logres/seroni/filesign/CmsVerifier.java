@@ -11,13 +11,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
 import java.security.Signature;
-import java.security.cert.CertPath;
-import java.security.cert.CertPathValidator;
 import java.security.cert.CertificateExpiredException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.CertificateNotYetValidException;
-import java.security.cert.PKIXParameters;
-import java.security.cert.TrustAnchor;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPublicKey;
@@ -31,12 +27,9 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -120,7 +113,7 @@ public final class CmsVerifier {
         }
         String b64 = text.substring(start, stop).replaceAll("\\s+", "");
         byte[] der = Base64.getDecoder().decode(b64);
-        certs.add((X509Certificate) cf.generateCertificate(new ByteArrayInputStream(der)));
+        certs.add(readCertificate(cf, der));
         idx = stop + end.length();
       }
     } catch (GeneralSecurityException | IllegalArgumentException e) {
@@ -467,6 +460,11 @@ public final class CmsVerifier {
       }
       String oid = readOid(ak.get(0));
       DerNode val = ak.get(1).children().get(0);
+      if (ak.get(1).children().size() != 1
+          && (OID_CONTENT_TYPE.equals(oid) || OID_MESSAGE_DIGEST.equals(oid))) {
+        throw new FileSignException(
+            FileSignException.REASON_MALFORMED, "content-type or message-digest with two values");
+      }
       if (OID_CONTENT_TYPE.equals(oid)) {
         if (seenCt) {
           throw new FileSignException(FileSignException.REASON_MALFORMED, "duplicate content-type");
@@ -686,27 +684,7 @@ public final class CmsVerifier {
           FileSignException.REASON_UNTRUSTED_SIGNER,
           "signer does not match any pinned certificate");
     }
-    try {
-      Set<TrustAnchor> anchors = new HashSet<>();
-      for (X509Certificate root : opts.roots()) {
-        anchors.add(new TrustAnchor(root, null));
-      }
-      List<X509Certificate> chain = buildChain(signer, embedded, opts.roots());
-      CertificateFactory cf = CertificateFactory.getInstance("X.509");
-      CertPath path = cf.generateCertPath(chain);
-      PKIXParameters params = new PKIXParameters(anchors);
-      params.setRevocationEnabled(false);
-      params.setDate(when);
-      CertPathValidator.getInstance("PKIX").validate(path, params);
-    } catch (GeneralSecurityException e) {
-      String msg = e.getMessage() == null ? "" : e.getMessage().toLowerCase(Locale.ROOT);
-      if (msg.contains("expired") || msg.contains("not yet valid") || msg.contains("validity")) {
-        throw new FileSignException(
-            FileSignException.REASON_CERT_EXPIRED, "signer certificate expired", e);
-      }
-      throw new FileSignException(
-          FileSignException.REASON_UNTRUSTED_SIGNER, "certificate chain validation failed", e);
-    }
+    CertificateChain.verify(signer, opts.roots(), embedded, when);
     boolean[] keyUsage = signer.getKeyUsage();
     if (keyUsage != null) {
       boolean canSign = (keyUsage.length > 0 && keyUsage[0]) || (keyUsage.length > 1 && keyUsage[1]);
@@ -716,45 +694,6 @@ public final class CmsVerifier {
             "signer certificate KeyUsage does not allow digitalSignature or nonRepudiation");
       }
     }
-  }
-
-  private static List<X509Certificate> buildChain(
-      X509Certificate leaf, List<X509Certificate> embedded, List<X509Certificate> roots) {
-    List<X509Certificate> chain = new ArrayList<>();
-    Set<X509Certificate> visited = new HashSet<>();
-    chain.add(leaf);
-    visited.add(leaf);
-    X509Certificate cur = leaf;
-    for (int depth = 0; depth < 8; depth++) {
-      if (cur.getIssuerX500Principal().equals(cur.getSubjectX500Principal())) {
-        break;
-      }
-      boolean issuerIsRoot = false;
-      for (X509Certificate r : roots) {
-        if (r.getSubjectX500Principal().equals(cur.getIssuerX500Principal())) {
-          issuerIsRoot = true;
-          break;
-        }
-      }
-      if (issuerIsRoot) {
-        break;
-      }
-      X509Certificate next = null;
-      for (X509Certificate c : embedded) {
-        if (!visited.contains(c)
-            && c.getSubjectX500Principal().equals(cur.getIssuerX500Principal())) {
-          next = c;
-          break;
-        }
-      }
-      if (next == null) {
-        break;
-      }
-      visited.add(next);
-      chain.add(next);
-      cur = next;
-    }
-    return chain;
   }
 
   private static X509Certificate matchSignerCert(
@@ -827,13 +766,26 @@ public final class CmsVerifier {
     }
   }
 
+  private static X509Certificate readCertificate(CertificateFactory cf, byte[] der)
+      throws GeneralSecurityException {
+    X509Certificate cert;
+    try {
+      cert = (X509Certificate) cf.generateCertificate(new ByteArrayInputStream(der));
+    } catch (RuntimeException e) {
+      // The JDK's reader does not foresee every malformed extension.
+      throw new FileSignException(FileSignException.REASON_MALFORMED, "parse X.509", e);
+    }
+    CertificateChain.check(cert);
+    return cert;
+  }
+
   private static List<X509Certificate> parseEmbeddedCerts(DerNode bag) {
     List<X509Certificate> out = new ArrayList<>();
     try {
       CertificateFactory cf = CertificateFactory.getInstance("X.509");
       for (DerNode elem : bag.children()) {
         if (elem.tag == 0x30) {
-          out.add((X509Certificate) cf.generateCertificate(new ByteArrayInputStream(elem.fullBytes())));
+          out.add(readCertificate(cf, elem.fullBytes()));
         }
       }
     } catch (GeneralSecurityException e) {
@@ -1066,7 +1018,7 @@ public final class CmsVerifier {
     return out;
   }
 
-  private static final class DerNode {
+  static final class DerNode {
     final int tag;
     final byte[] buf;
     final int start;
@@ -1101,7 +1053,7 @@ public final class CmsVerifier {
     }
   }
 
-  private static DerNode parseDer(byte[] der) {
+  static DerNode parseDer(byte[] der) {
     DerNode n = parseDerAt(der, 0, der.length);
     if (n.end != der.length) {
       throw new FileSignException(FileSignException.REASON_MALFORMED, "trailing DER bytes");
@@ -1156,7 +1108,7 @@ public final class CmsVerifier {
     return readOid(algId.children().get(0));
   }
 
-  private static String readOid(DerNode node) {
+  static String readOid(DerNode node) {
     if (node.tag != 0x06) {
       throw new FileSignException(FileSignException.REASON_MALFORMED, "expected OBJECT IDENTIFIER");
     }
