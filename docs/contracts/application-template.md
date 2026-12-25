@@ -623,7 +623,8 @@ It is the service of section 4 with Blood's names, in one package: the aggregate
 
 Where it differs from the others:
 
-- It has no pages and no admin area, and its SQL is not checked against a database: only the tests run it.
+- It has no pages and no admin area. Its SQL is checked by a test (`seroni.data.check_sql`, [checked SQL](checked-sql.md) section 3), not when it
+  is compiled.
 - The port has no releases. `package.blood` names one commit of this repository in every line, and `package.lock` is in the template with it. A
   test compares the two. The manifest also has the finished list of grants, which say what each package may do.
 - It gets one skill, `seroni-blood`, and not those of section 7, which describe the other four languages. `seroni skills update` does the same

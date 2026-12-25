@@ -11,7 +11,7 @@
 // template (_template/go-service, java-service, rust-service and ts-service) is a service that
 // compiles as it stands, with literal tokens (sample-app, sample-item, SampleItem, ...) that seroni
 // replaces in one pass; there is no template language. The Blood one (_template/blood-service) is for
-// the experimental port in blood/: it has no pages, no admin area and no checked SQL. seroni
+// the experimental port in blood/: it has no pages and no admin area. seroni
 // writes nothing outside the directory, needs no network and no database, and runs no git command.
 //
 // The module needs only the standard library, so it never enters an application's module graph.

@@ -15,7 +15,9 @@ pub struct SqlReport {
 /// Reads every statement in the `.blood` files under `folder`, tests left out. PostgreSQL must know each table, column and type of
 /// it, and as many values must be bound as it asks for. Call it from a test, with a connection whose tables are those of the migrations:
 ///
-///     assert seroni.data.check_sql(mut db, ".")?.problems == []
+///     let read = seroni.data.check_sql(mut db, ".")?
+///     for p in read.problems { std.sys.Stdio.eprintln(p) }
+///     assert read.problems == []
 ///
 /// It reads a statement written there as text, or as a constant of the same package, in `Statement.new(..)`
 /// or in the package's own `fn sql(text: str) -> seroni.data.Statement`. It does not see what a column is read as.

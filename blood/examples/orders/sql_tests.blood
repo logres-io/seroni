@@ -9,6 +9,7 @@ test "PostgreSQL knows every table, column and type that the SQL names" {
         let _ = db.simple_query("SET client_min_messages = warning; DROP SCHEMA IF EXISTS orders_sql CASCADE; CREATE SCHEMA orders_sql; SET search_path = orders_sql")?
         let _ = seroni.data.migrate(mut db, orders.all_migrations())?
         let found = seroni.data.check_sql(mut db, ".")?
+        for p in found.problems { std.sys.Stdio.eprintln(p) }
         assert found.problems == []
         // So that a checker that finds nothing to read does not pass.
         assert found.checked > 100

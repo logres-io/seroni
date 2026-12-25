@@ -128,7 +128,9 @@ statement in the project's `.blood` files, tests left out, and runs none of them
 there, and each statement that binds another number of values than it asks for, with file and line:
 
 ```blood
-assert seroni.data.check_sql(mut db, ".")?.problems == []
+let read = seroni.data.check_sql(mut db, ".")?
+for p in read.problems { std.sys.Stdio.eprintln(p) }    // an assert does not show them
+assert read.problems == []
 ```
 
 It reads the text in `Statement.new(..)`, in a constant of the same package, and in the package's own

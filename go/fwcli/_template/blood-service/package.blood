@@ -8,20 +8,20 @@ Package {
     test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
     // Every package of Seroni is of the same commit.
     deps: [
-        Dep { name: "seroni", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/core" }, caps: [.Clock, .Random] }
-        Dep { name: "seroni.config", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/config" }, caps: [.Env, .Fs] }
-        Dep { name: "seroni.metrics", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/metrics" }, caps: [] }
-        Dep { name: "seroni.trace", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/trace" }, caps: [.Clock, .Random] }
-        Dep { name: "seroni.mail", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/mail" }, caps: [.Clock, .Random] }
-        Dep { name: "seroni.data", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/data" }, caps: [.Clock, .Fs, .Net, .Random] }
-        Dep { name: "seroni.data.settings", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/data-settings" }, caps: [.Clock, .Env, .Fs, .Net, .Random] }
-        Dep { name: "seroni.http", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/http" }, caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
-        Dep { name: "seroni.http.settings", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/http-settings" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "seroni.auth", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/auth" }, caps: [.Clock, .Net, .Fs, .Random, .Scheduler, .Process, .Stdio] }
-        Dep { name: "seroni.auth.database", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/auth-database" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio] }
-        Dep { name: "seroni.idempotency.database", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/idempotency-database" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio] }
-        Dep { name: "seroni.logres", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/logres" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio] }
-        Dep { name: "seroni.logres.settings", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "8ba6294e4b94fb527cb6fe3499b0519c27e68504", path: "blood/logres-settings" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "seroni", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/core" }, caps: [.Clock, .Random] }
+        Dep { name: "seroni.config", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/config" }, caps: [.Env, .Fs] }
+        Dep { name: "seroni.metrics", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/metrics" }, caps: [] }
+        Dep { name: "seroni.trace", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/trace" }, caps: [.Clock, .Random] }
+        Dep { name: "seroni.mail", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/mail" }, caps: [.Clock, .Random] }
+        Dep { name: "seroni.data", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/data" }, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "seroni.data.settings", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/data-settings" }, caps: [.Clock, .Env, .Fs, .Net, .Random] }
+        Dep { name: "seroni.http", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/http" }, caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
+        Dep { name: "seroni.http.settings", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/http-settings" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "seroni.auth", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/auth" }, caps: [.Clock, .Net, .Fs, .Random, .Scheduler, .Process, .Stdio] }
+        Dep { name: "seroni.auth.database", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/auth-database" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio] }
+        Dep { name: "seroni.idempotency.database", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/idempotency-database" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio] }
+        Dep { name: "seroni.logres", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/logres" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio] }
+        Dep { name: "seroni.logres.settings", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "19225c672990bfcd15e23cb6422befa5c6b3aa8b", path: "blood/logres-settings" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }

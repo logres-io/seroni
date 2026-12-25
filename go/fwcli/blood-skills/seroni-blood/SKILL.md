@@ -36,7 +36,7 @@ package's own `package.blood`, and the grants that `blood pkg lock` asks for. Th
 ## Writing data
 
 - Write a statement as one text in `Statement.new(..)`, so that `seroni.data.check_sql(mut db, ".")?` can have PostgreSQL read it. Every service
-  has a test with `.problems == []`, as `examples/orders/sql_tests.blood`. A statement in `unread` needs a test that runs it.
+  has a test that prints `problems` and asserts that there are none, as `examples/orders/sql_tests.blood`. A statement in `unread` needs a test that runs it.
 
 Every write is a use case: a type with `seroni.data.Command` and `seroni.data.UseCase<Loaded>`.
 

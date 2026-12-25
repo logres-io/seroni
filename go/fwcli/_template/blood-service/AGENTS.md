@@ -26,6 +26,7 @@ pre-alpha and Seroni's port to it an experiment: do not run this in production. 
 - An event type that a use case writes is in `definitions()`, or the platform refuses the event.
 - A reminder or a deadline is a dispatch job with `scheduled_for`, never a timer in memory. Its handler decides from what it finds, and runs
   its use case with `seroni.logres.run_once`.
+- Write a statement as one text in `Statement.new(..)`. A test has PostgreSQL read each of them against the migrated tables.
 - An update names the version that it read. A use case that has nothing to do returns `.NoChange`, not an error.
 - Never change a migration that ran somewhere. Add the next one.
 - The service does not follow the life of a client yet (suspended, returned, leaving). Add it as the skill says before a client can leave.

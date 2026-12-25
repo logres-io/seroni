@@ -39,6 +39,12 @@ test "a sample item from its opening to its review" {
         defer sql.pg.Pool.release(pool, move lease)
         let _ = seroni.data.migrate(mut lease.conn, sample_app.all_migrations())?
 
+        // PostgreSQL knows every table, column and type that the service's SQL names. A statement that it cannot read there needs a test.
+        let read = seroni.data.check_sql(mut lease.conn, ".")?
+        for p in read.problems { std.sys.Stdio.eprintln(p) }
+        for p in read.unread { std.sys.Stdio.eprintln("$p: not a text that can be read there") }
+        assert read.problems == [] && read.unread == [] && read.checked >= 4
+
         let review = sample_app.Review { after_ns: 60000000000, target: "http://localhost:18091$REVIEW_PATH" }
         // Without a signature: that is the framework's too.
         let receivers = seroni.logres.Receivers { application: "sample-app", signing: seroni.logres.Signing { secret: "", required: false }, endpoints: [sample_app.REVIEW_ENDPOINT] }
