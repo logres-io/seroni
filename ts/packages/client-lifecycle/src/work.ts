@@ -336,6 +336,10 @@ export async function exportStep(
   const store = storeOf(i.stores, i.exportStore ?? "");
   const found = orThrow(await readRow(s.tx, ctx.client));
   if (found === undefined) return s.fail("CLIENT_NOT_FOUND", "The client is not in the registry.");
+  const { offboardingId } = s.params;
+  const cancelled = (row: { readonly client: { readonly offboardingId?: string | undefined } } | undefined): boolean =>
+    offboardingId !== undefined && row?.client.offboardingId !== offboardingId;
+  if (cancelled(found)) return abandonExport(store, ctx.client, s);
   const cp = s.checkpoint;
   const soFar = cp.files ?? [];
   const hooks = i.hooks.at(HookPoints.ON_EXPORT);
@@ -369,7 +373,6 @@ export async function exportStep(
   };
   const key = manifestKey(ctx.client, s.run);
   orThrow(await store.putObject(key, new TextEncoder().encode(JSON.stringify(manifest)), "application/json"));
-  const { offboardingId } = s.params;
   if (offboardingId !== undefined) {
     orThrow(
       await i.runner.runJoined(
@@ -379,8 +382,21 @@ export async function exportStep(
         s.tx,
       ),
     );
+    if (cancelled(orThrow(await readRow(s.tx, ctx.client)))) return abandonExport(store, ctx.client, s);
   }
   return s.done({ manifest: key, files: soFar.length, bytes: soFar.reduce((sum, f) => sum + f.bytes, 0) });
+}
+
+/**
+ * Ends the export of an offboarding that was cancelled meanwhile. The clean-up of the cancellation may have run
+ * already, so what this run wrote is deleted here.
+ */
+async function abandonExport(store: ObjectStore, client: ClientId, s: ExportStepInput): Promise<ExportOutcome> {
+  let after = "";
+  do {
+    after = (await deletePage(store, `${exportPrefix(client)}${s.run}/`, client, after)).next;
+  } while (after !== "");
+  return s.fail("OFFBOARDING_CANCELLED", "The offboarding that this export was for was cancelled.");
 }
 
 /** A file written again, by a repeated step or a later one, replaces the one before it. */

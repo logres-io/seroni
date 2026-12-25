@@ -417,6 +417,28 @@ class LifecycleTest {
   }
 
   @Test
+  void anExportUnderWayStopsWhenItsOffboardingIsCancelled() throws Exception {
+    // a delivery for each step
+    try (Rig r = Rig.start(Rig.Options.defaults().env("LONGRUN_DELIVERY_BUDGET", "0s"), dir)) {
+      r.platform().serve(ACME);
+      r.run();
+      r.platform().offboard(ACME, T0.plus(DAY.multipliedBy(60)));
+      r.platform().announce();
+      assertThat(r.wantState(ACME, ClientState.OFFBOARDING).latestExportRunId()).isNotNull();
+      r.platform().cancelOffboarding(ACME);
+      r.run();
+      r.wantState(ACME, ClientState.ACTIVE);
+      assertThat(list(r.stores.get("exports"), "clients/acme/")).isEmpty();
+      try (var c = r.dataSource.getConnection();
+          var s = c.createStatement();
+          var rows = s.executeQuery("SELECT error_code FROM fw_long_runs WHERE kind = 'client-export'")) {
+        assertThat(rows.next()).isTrue();
+        assertThat(rows.getString(1)).isEqualTo("OFFBOARDING_CANCELLED");
+      }
+    }
+  }
+
+  @Test
   void theReconcileFindsWhatAnAnnouncementWouldHaveSaid() throws Exception {
     try (Rig r = rig()) {
       r.platform().serve(ACME);

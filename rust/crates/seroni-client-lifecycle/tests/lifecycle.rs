@@ -2178,6 +2178,49 @@ async fn reconcile_confirms_with_one_before_marking_client_gone() {
 }
 
 #[tokio::test]
+async fn an_export_under_way_stops_when_its_offboarding_is_cancelled() {
+    let mut rig = start_rig(RigOptions {
+        extra_env: vec![("LONGRUN_DELIVERY_BUDGET", "0s")], // a delivery for each step
+        ..Default::default()
+    })
+    .await;
+    rig.registry
+        .on_export::<(), _>("orders", |s| {
+            Box::pin(async move {
+                s.write("data.json", "application/json", b"{}").await?;
+                Ok(HookOutcome::done(1))
+            })
+        })
+        .unwrap();
+    let acme = cid("acme");
+    rig.platform.serve(&acme);
+    rig.platform.run().await.unwrap();
+    rig.platform
+        .offboard(&acme, base_time() + SignedDuration::from_hours(60 * 24));
+    rig.platform.drop_announcements();
+    rig.registry.reconcile().await.unwrap();
+    let run = rig.registry.state(&acme).await.unwrap().unwrap();
+    let run = run.latest_export_run_id.unwrap();
+    assert!(rig.platform.cancel_offboarding(&acme));
+    rig.platform.drop_announcements();
+    rig.registry.reconcile().await.unwrap();
+    rig.platform.run().await.unwrap();
+    let row = rig.registry.state(&acme).await.unwrap().unwrap();
+    assert_eq!(row.state, ClientState::Active);
+    let store = rig.stores.get("exports").unwrap();
+    for key in ["manifest.json", "orders/data.json"] {
+        let key = format!("clients/acme/exports/{run}/{key}");
+        assert!(store.get_object(&key).await.unwrap().is_none(), "{key}");
+    }
+    let code: String = sqlx::query_scalar("SELECT error_code FROM fw_long_runs WHERE id = $1")
+        .bind(&run)
+        .fetch_one(rig.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(code, "OFFBOARDING_CANCELLED");
+}
+
+#[tokio::test]
 async fn without_hooks_a_client_arrives_and_a_return_that_waits_is_overtaken() {
     let mut rig = start_rig(RigOptions::default()).await;
     let acme = cid("acme");

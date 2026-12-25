@@ -486,6 +486,28 @@ func TestAClientArrivesWhenTheHooksThatFailedAreGone(t *testing.T) {
 	}
 }
 
+func TestAnExportUnderWayStopsWhenItsOffboardingIsCancelled(t *testing.T) {
+	r := newRig(t, rigOptions{env: map[string]string{"LONGRUN_DELIVERY_BUDGET": "0s"}}) // a delivery for each step
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.run()
+	r.platform.Offboard(acme, t0.Add(60*day))
+	if _, err := r.platform.Announce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run := r.wantState(acme, clientlifecycle.Offboarding).LatestExportRunID
+	r.platform.CancelOffboarding(acme)
+	r.run()
+	r.wantState(acme, clientlifecycle.Active)
+	exports, _ := r.stores.Get("exports")
+	if keys, err := objectstoreList(ctx, exports, "clients/acme/"); err != nil || len(keys) != 0 {
+		t.Fatalf("the export went on after the clean-up: %v %v", keys, err)
+	}
+	if n := r.count("SELECT count(*) FROM fw_long_runs WHERE id = $1 AND error_code = 'OFFBOARDING_CANCELLED'", run); n != 1 {
+		t.Fatalf("the export's run did not end")
+	}
+}
+
 func TestTheReconcileFindsWhatAnAnnouncementWouldHaveSaid(t *testing.T) {
 	r := newRig(t, rigOptions{})
 	ctx := t.Context()

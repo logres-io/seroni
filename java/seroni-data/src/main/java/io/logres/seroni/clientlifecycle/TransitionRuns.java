@@ -425,6 +425,10 @@ final class TransitionRuns {
     if (row == null) {
       return s.fail("CLIENT_NOT_FOUND", "The client is not in the registry.");
     }
+    String offboarding = s.params().offboardingId();
+    if (offboarding != null && !offboarding.equals(row.offboardingId())) {
+      return abandonExport(cx, s, store);
+    }
     ExportCheckpoint cp = s.checkpointOr(ExportCheckpoint.START);
     List<Hooks.Entry> hooks = r.hooksAt(Hooks.Point.EXPORT);
     Progress progress = Progress.of(cp.hook(), hooks.size());
@@ -448,13 +452,17 @@ final class TransitionRuns {
     byte[] bytes = LifecycleJson.MAPPER.writeValueAsBytes(manifest);
     String key = Exports.manifestKey(cx.client(), s.run());
     store.put(key, bytes, "application/json");
-    String offboarding = s.params().offboardingId();
     if (offboarding != null) {
       UseCaseResult<ClientEvent> result =
           r.useCases().run(r.cases().recordExport, cx, Command.recordExport(cx.client(), offboarding, s.run()), s.tx(), LifecycleCases.CONFLICT_POLICY);
       switch (result) {
         case UseCaseResult.Committed<ClientEvent> c -> r.forget(cx.client());
-        case UseCaseResult.Unchanged<ClientEvent> u -> {}
+        case UseCaseResult.Unchanged<ClientEvent> u -> {
+          Client now = ClientRows.read(s.tx().connection(), cx.client(), false).orElse(null);
+          if (now == null || !offboarding.equals(now.offboardingId())) {
+            return abandonExport(cx, s, store);
+          }
+        }
         case UseCaseResult.Failed<ClientEvent> f ->
             throw new IllegalStateException("clientlifecycle: the export could not be recorded: " + f.error().code());
       }
@@ -464,6 +472,19 @@ final class TransitionRuns {
       total += f.bytes();
     }
     return s.done(new ExportResult(key, cp.files().size(), total));
+  }
+
+  /**
+   * Ends the export of an offboarding that was cancelled meanwhile. The clean-up of the cancellation
+   * may have run already, so what this run wrote is deleted here.
+   */
+  private static StepOutcome<ExportCheckpoint, ExportResult> abandonExport(
+      Context cx, Step<ExportParams, ExportCheckpoint, ExportResult> s, ObjectStore store) {
+    String after = null;
+    do {
+      after = deletePage(store, Exports.prefix(cx.client()) + s.run() + "/", after).next();
+    } while (after != null);
+    return s.fail("OFFBOARDING_CANCELLED", "The offboarding that this export was for was cancelled.");
   }
 
   // ---- the proof -------------------------------------------------------------------------------

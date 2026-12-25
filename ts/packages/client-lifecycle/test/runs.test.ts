@@ -456,6 +456,36 @@ describe("client-lifecycle on the long runs", () => {
     assert.equal(proofs.value[0]?.noCopyAfter, proofs.value[0]!.purgedAt + 30 * DAY_MS);
   });
 
+  it("an export under way stops when its offboarding is cancelled", async () => {
+    const iso = await freshDb();
+    const p0 = await bootApp(iso.db);
+    const built = await ObjectStores.builder().store("files", memoryStore()).build(p0.boot);
+    assert.ok(built.ok);
+    const files = built.value.get("files")!;
+    const p = await bootApp(iso.db, { env: ONE_STEP_PER_DELIVERY, clock: p0.clock });
+    const reg = await buildRegistry(p.registry().exportStore(built.value, "files"), p.boot);
+    must(reg.onExport("orders", async (s) => {
+      await s.write("orders.json", "application/json", "[]");
+      return s.done(1);
+    }));
+    const platform = platformOf(p, reg);
+    platform.serve(acme);
+    await settle(platform);
+    platform.offboard(acme, inDays(p.clock, 45));
+    platform.dropAnnouncements();
+    must(await reg.reconcile());
+    const run = (await stateOf(reg, acme)).latestExportRunId;
+    assert.ok(run !== undefined);
+    platform.cancelOffboarding(acme);
+    platform.dropAnnouncements();
+    must(await reg.reconcile());
+    await settle(platform);
+    assert.equal((await stateOf(reg, acme)).state, ClientStates.ACTIVE);
+    assert.deepEqual(await keysOf(files, "clients/acme/"), []);
+    const ended = await rows(iso.db, `SELECT error_code FROM fw_long_runs WHERE id = '${run}'`);
+    assert.equal(ended[0]?.["error_code"], "OFFBOARDING_CANCELLED");
+  });
+
   it("a transition whose event cannot be written changes nothing, starts nothing and counts nothing", async () => {
     const iso = await freshDb();
     const p = await bootApp(iso.db);

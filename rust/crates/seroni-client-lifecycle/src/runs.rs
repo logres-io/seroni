@@ -733,6 +733,11 @@ impl ClientRegistry {
             ));
         };
 
+        if step.params.offboarding_id.is_some() && row.offboarding_id != step.params.offboarding_id
+        {
+            return abandon_export(store.as_ref(), step.cx.client(), &step.run_id).await;
+        }
+
         let mut cp = step.checkpoint;
         let hooks = self.inner.hooks_at(HookPoint::OnExport);
         let progress = Progress::new(
@@ -811,6 +816,13 @@ impl ClientRegistry {
                 .map_err(|e| step_err(e.to_string()))?;
             if committed.changed() {
                 self.forget(step.cx.client());
+            } else {
+                let now = read_row(step.tx.conn(), step.cx.client())
+                    .await
+                    .map_err(step_err)?;
+                if now.and_then(|(c, _)| c.offboarding_id).as_ref() != Some(offboarding_id) {
+                    return abandon_export(store.as_ref(), step.cx.client(), &step.run_id).await;
+                }
             }
         }
 
@@ -910,6 +922,28 @@ impl ClientRegistry {
 pub(crate) enum PrefixDeleteError {
     Fatal { code: &'static str, message: String },
     Transient(String),
+}
+
+/// Ends the export of an offboarding that was cancelled meanwhile. The clean-up of the cancellation
+/// may have run already, so what this run wrote is deleted here.
+async fn abandon_export(
+    store: &dyn ObjectStore,
+    client: &ClientId,
+    run_id: &str,
+) -> Result<StepOutcome<ExportCheckpoint, ExportResult>, StepError> {
+    let prefix = format!("{}{run_id}/", export_prefix(client));
+    let mut after = String::new();
+    loop {
+        (_, after) = delete_page(store, &prefix, &after)
+            .await
+            .map_err(|e| step_err(e.to_string()))?;
+        if after.is_empty() {
+            return Ok(StepOutcome::fail(
+                ErrorCode::of("OFFBOARDING_CANCELLED"),
+                "The offboarding that this export was for was cancelled.",
+            ));
+        }
+    }
 }
 
 async fn delete_page(

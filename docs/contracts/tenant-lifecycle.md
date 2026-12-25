@@ -510,7 +510,8 @@ the export.
   `Context`'s client and the stored run id, never from the request. Without a permission named, the
   routes are not mounted and only an operator fetches an export, from the admin section.
 - An export is a copy of everything. Its objects are deleted by the purge, and when an offboarding
-  is cancelled. A signed URL is a credential and is never logged.
+  is cancelled. An export of that offboarding that is still under way then deletes what it wrote and
+  ends with `OFFBOARDING_CANCELLED` (2026-12-25). A signed URL is a credential and is never logged.
 
 ### 9.3 The wait and the timer
 

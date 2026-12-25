@@ -127,6 +127,9 @@ func (r *Registry) exportStep(ctx context.Context, cx fw.Context, s *longrun.Ste
 	if !found {
 		return s.Fail(usecase.MustErrorCode("CLIENT_NOT_FOUND"), "The client is not in the registry."), nil
 	}
+	if s.Params.OffboardingID != "" && row.OffboardingID != s.Params.OffboardingID {
+		return r.abandonExport(ctx, cx, store, s)
+	}
 	cp := s.Checkpoint
 	hooks := r.hooksAt(pointExport)
 	progress := longrun.Progress{Done: int64(cp.Hook), Total: int64(len(hooks))}
@@ -171,6 +174,10 @@ func (r *Registry) exportStep(ctx context.Context, cx fw.Context, s *longrun.Ste
 		}
 		if committed.Changed() {
 			r.forget(cx.Client())
+		} else if row, _, found, err = readRow(ctx, s.Tx.Conn(), cx.Client(), false); err != nil {
+			return none, err
+		} else if !found || row.OffboardingID != s.Params.OffboardingID {
+			return r.abandonExport(ctx, cx, store, s)
 		}
 	}
 	var total int64
@@ -178,6 +185,21 @@ func (r *Registry) exportStep(ctx context.Context, cx fw.Context, s *longrun.Ste
 		total += f.Bytes
 	}
 	return s.Done(exportResult{Manifest: key, Files: len(files), Bytes: total}), nil
+}
+
+// abandonExport ends the export of an offboarding that was cancelled meanwhile. The clean-up of the
+// cancellation may have run already, so what this run wrote is deleted here.
+func (r *Registry) abandonExport(ctx context.Context, cx fw.Context, store objectstore.Store, s *longrun.Step[exportParams, exportCheckpoint, exportResult]) (longrun.Outcome[exportCheckpoint, exportResult], error) {
+	for after := ""; ; {
+		_, next, err := deletePage(ctx, store, r.exportPrefix(cx.Client())+s.Run+"/", after)
+		if err != nil {
+			return longrun.Outcome[exportCheckpoint, exportResult]{}, err
+		}
+		if next == "" {
+			return s.Fail(usecase.MustErrorCode("OFFBOARDING_CANCELLED"), "The offboarding that this export was for was cancelled."), nil
+		}
+		after = next
+	}
 }
 
 func manifestKey(client fw.ClientID, run string) string {
