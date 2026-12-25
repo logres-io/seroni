@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.logres.seroni.filesign.FileSignException;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -16,16 +17,20 @@ import org.bouncycastle.bcpg.BCPGOutputStream;
 import org.bouncycastle.bcpg.CompressionAlgorithmTags;
 import org.bouncycastle.bcpg.HashAlgorithmTags;
 import org.bouncycastle.bcpg.PublicKeyAlgorithmTags;
+import org.bouncycastle.bcpg.SignatureSubpacket;
+import org.bouncycastle.bcpg.sig.KeyFlags;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.openpgp.PGPCompressedDataGenerator;
 import org.bouncycastle.openpgp.PGPKeyPair;
 import org.bouncycastle.openpgp.PGPKeyRingGenerator;
 import org.bouncycastle.openpgp.PGPLiteralData;
 import org.bouncycastle.openpgp.PGPLiteralDataGenerator;
+import org.bouncycastle.openpgp.PGPPublicKey;
 import org.bouncycastle.openpgp.PGPPublicKeyRing;
 import org.bouncycastle.openpgp.PGPPublicKeyRingCollection;
 import org.bouncycastle.openpgp.PGPSignature;
 import org.bouncycastle.openpgp.PGPSignatureGenerator;
+import org.bouncycastle.openpgp.PGPSignatureSubpacketGenerator;
 import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentSignerBuilder;
 import org.bouncycastle.openpgp.operator.jcajce.JcaPGPDigestCalculatorProviderBuilder;
 import org.bouncycastle.openpgp.operator.jcajce.JcaPGPKeyPair;
@@ -46,13 +51,15 @@ class PgpSecurityTest {
     kpg.initialize(2048);
     KeyPair kp = kpg.generateKeyPair();
     PGPKeyPair pgpKp = new JcaPGPKeyPair(PublicKeyAlgorithmTags.RSA_GENERAL, kp, FIXED_TIME);
+    PGPSignatureSubpacketGenerator flags = new PGPSignatureSubpacketGenerator();
+    flags.setKeyFlags(true, KeyFlags.CERTIFY_OTHER | KeyFlags.SIGN_DATA);
     PGPKeyRingGenerator gen =
         new PGPKeyRingGenerator(
             PGPSignature.POSITIVE_CERTIFICATION,
             pgpKp,
             "test@example.com",
             new JcaPGPDigestCalculatorProviderBuilder().setProvider(BC).build().get(HashAlgorithmTags.SHA256),
-            null,
+            flags.generate(),
             null,
             new JcaPGPContentSignerBuilder(pgpKp.getPublicKey().getAlgorithm(), HashAlgorithmTags.SHA256)
                 .setProvider(BC),
@@ -182,5 +189,55 @@ class PgpSecurityTest {
         .isInstanceOf(FileSignException.class)
         .extracting(e -> ((FileSignException) e).reason())
         .isEqualTo(FileSignException.REASON_MALFORMED);
+  }
+
+  @Test
+  void refusesAMessageWhoseFirstPacketNamesAnotherSigner() throws Exception {
+    TestKey key = generateKey();
+    byte[] message =
+        buildBinaryInline(
+            key.keyPair(), HashAlgorithmTags.SHA256, HashAlgorithmTags.SHA256, false, false, false);
+    PgpVerifier.VerifyOptions opts =
+        new PgpVerifier.VerifyOptions(
+            key.keyRing(), List.of(), false, 0, Instant.now().plusSeconds(60));
+    assertThat(PgpVerifier.verifyInline(message, opts).payload()).isEqualTo(PAYLOAD);
+    // Header (2), version, type, hash, algorithm: then the key id.
+    message[7] ^= 1;
+    assertThatThrownBy(() -> PgpVerifier.verifyInline(message, opts))
+        .isInstanceOfSatisfying(
+            FileSignException.class,
+            e -> assertThat(e.reason()).isEqualTo(FileSignException.REASON_INVALID_SIGNATURE));
+  }
+
+  @Test
+  void passesOverASignatureWithACriticalFieldThatIsNotKnown() throws Exception {
+    TestKey key = generateKey();
+    PgpVerifier.VerifyOptions opts =
+        new PgpVerifier.VerifyOptions(
+            key.keyRing(), List.of(), false, 0, Instant.now().plusSeconds(60));
+    PgpVerifier.verifyDetached(detached(key, false), new ByteArrayInputStream(PAYLOAD), opts);
+    byte[] signature = detached(key, true);
+    assertThatThrownBy(
+            () -> PgpVerifier.verifyDetached(signature, new ByteArrayInputStream(PAYLOAD), opts))
+        .isInstanceOfSatisfying(
+            FileSignException.class,
+            e -> assertThat(e.reason()).isEqualTo(FileSignException.REASON_UNTRUSTED_SIGNER));
+  }
+
+  private static byte[] detached(TestKey key, boolean critical) throws Exception {
+    PGPPublicKey pub = key.keyPair().getPublicKey();
+    PGPSignatureGenerator gen =
+        new PGPSignatureGenerator(
+            new JcaPGPContentSignerBuilder(pub.getAlgorithm(), HashAlgorithmTags.SHA256)
+                .setProvider(BC),
+            pub);
+    gen.init(PGPSignature.BINARY_DOCUMENT, key.keyPair().getPrivateKey());
+    PGPSignatureSubpacketGenerator fields = new PGPSignatureSubpacketGenerator();
+    fields.setSignatureCreationTime(false, FIXED_TIME);
+    fields.setIssuerFingerprint(false, pub);
+    fields.addCustomSubpacket(new SignatureSubpacket(99, critical, false, new byte[] {1}) {});
+    gen.setHashedSubpackets(fields.generate());
+    gen.update(PAYLOAD);
+    return gen.generate().getEncoded();
   }
 }

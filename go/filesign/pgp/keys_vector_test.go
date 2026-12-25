@@ -34,13 +34,29 @@ type pgpKeysCase struct {
 	Inline          bool   `json:"inline"`
 	SignatureBase64 string `json:"signatureBase64"`
 	PayloadBase64   string `json:"payloadBase64"`
+	AllowLegacySHA1 bool   `json:"allowLegacySha1,omitempty"`
 	Expect          string `json:"expect"`
 }
 
 func TestConformanceVectors_PGPKeys(t *testing.T) {
 	t.Parallel()
+	runPGPKeys(t, pgpKeysVector)
+}
+
+func TestConformanceVectors_PGPForms(t *testing.T) {
+	t.Parallel()
+	runPGPKeys(t, pgpFormsVector)
+}
+
+func TestConformanceVectors_PGPRules(t *testing.T) {
+	t.Parallel()
+	runPGPKeys(t, pgpRulesVector)
+}
+
+func runPGPKeys(t *testing.T, file string) {
+	t.Helper()
 	var v pgpKeysFile
-	conformance.ReadJSON(t, pgpKeysVector, &v)
+	conformance.ReadJSON(t, file, &v)
 	now, err := time.Parse(time.RFC3339, v.Now)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +76,7 @@ func TestConformanceVectors_PGPKeys(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			opts := pgp.VerifyOptions{KeyRing: ring, VerifyTime: now}
+			opts := pgp.VerifyOptions{KeyRing: ring, VerifyTime: now, AllowLegacySHA1: c.AllowLegacySHA1}
 			got := payload
 			if c.Inline {
 				_, got, err = pgp.VerifyInline(sig, opts)

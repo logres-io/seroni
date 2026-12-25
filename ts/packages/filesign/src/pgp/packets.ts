@@ -857,25 +857,15 @@ export function extractSignatureBytes(
   return err(`unsupported OpenPGP signature algorithm ${sig.pubKeyAlgo}`);
 }
 
+/** What is hashed after the header: version, 0xff and four bytes of length, for v4 and v6 alike (RFC 9580, 5.2.4). */
 export function buildSignatureTrailer(sig: ParsedSignature): Uint8Array {
-  if (sig.version === 4) {
-    const trailer = new Uint8Array(6);
-    const len = sig.hashHeader.byteLength;
-    trailer[0] = 0x04;
-    trailer[1] = 0xff;
-    trailer[2] = (len >>> 24) & 0xff;
-    trailer[3] = (len >>> 16) & 0xff;
-    trailer[4] = (len >>> 8) & 0xff;
-    trailer[5] = len & 0xff;
-    return trailer;
-  }
-  // v6: 0x06 || 0xff || uint64_be(headerLen)
-  const trailer = new Uint8Array(10);
-  const len = BigInt(sig.hashHeader.byteLength);
-  trailer[0] = 0x06;
-  trailer[1] = 0xff;
-  for (let i = 0; i < 8; i++) {
-    trailer[9 - i] = Number((len >> BigInt(i * 8)) & 0xffn);
-  }
-  return trailer;
+  const len = sig.hashHeader.byteLength;
+  return new Uint8Array([
+    sig.version,
+    0xff,
+    (len >>> 24) & 0xff,
+    (len >>> 16) & 0xff,
+    (len >>> 8) & 0xff,
+    len & 0xff,
+  ]);
 }

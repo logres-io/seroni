@@ -128,7 +128,11 @@ Supports verifying files signed by SAP Integration Suite (CPI/BTP), banks, and S
 - **Trust & algorithm checks:**
   - Caller MUST supply explicit pinned ASCII-armored or binary OpenPGP public key(s) (`KeyRing`) and optionally required primary key fingerprint(s).
   - Refuses weak hashes (`MD5`, `SHA-1` unless `AllowLegacySHA1: true`) and expired/revoked signing keys at verification time.
-  - Rejects unsigned trailing garbage around inline messages.
+  - Accepts RSA keys from 2048 bits, ECDSA and Ed25519. Shorter RSA keys, DSA and every other algorithm are refused with `unsupported_alg`.
+  - A key may sign only when its flags say so. Everything in it must be signed by its primary key, and a signing subkey must have signed the primary key in return; otherwise the whole key is left out.
+  - A key revoked because its secret leaked counts as revoked for the time before that as well.
+  - Only signatures over files count (types 0x00 and 0x01), never those over keys.
+  - Rejects unsigned trailing garbage around inline messages and armored signatures.
 
 ## 7. Conformance vectors
 
@@ -140,3 +144,6 @@ Shared fixtures live under `conformance/filesign/` and are verified across Go fr
 - `cms-chains.json`, `cms-name-constraints.json`: which certificate chains make a signer trusted, given one explicit root.
 - `cms-rules.json`: what no signing program writes — certificates that may not issue others, contradicting or repeated attributes and algorithms, and RSA signatures with a wrong padding.
 - `pgp.json`: OpenPGP detached ASCII-armored, detached binary, inline signed, tampered payload, untrusted key.
+- `pgp-forms.json`: what GnuPG writes — RSA, ECDSA and Ed25519 keys, text signatures, compressed, armored and partial messages, expired keys and signatures, damaged files.
+- `pgp-keys.json`, `pgp-rules.json`: which keys may sign a file — subkeys, key flags, cross-signatures, additions by an attacker, revocation, short RSA keys, version 6.
+- `pgp-messages.json`: messages with several signers.

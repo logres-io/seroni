@@ -241,33 +241,40 @@ interface PgpKeysVector {
     inline: boolean;
     signatureBase64: string;
     payloadBase64: string;
+    allowLegacySha1?: boolean;
     expect: string;
   }[];
 }
 
-describe("Conformance: filesign/pgp-keys.json", () => {
-  const vec = readConformanceJson<PgpKeysVector>("filesign/pgp-keys.json");
-  assert.ok(vec.cases.length >= 12, `expected >= 12 pgp-keys cases, got ${vec.cases.length}`);
-  for (const tc of vec.cases) {
-    it(tc.name, async () => {
-      const ring = pgp.parseKeyRing(tc.publicKeyAsc);
-      assert.ok(ring.ok, ring.ok ? "" : ring.error.message);
-      const sig = new Uint8Array(Buffer.from(tc.signatureBase64, "base64"));
-      const payload = new Uint8Array(Buffer.from(tc.payloadBase64, "base64"));
-      const opts = { keyRing: ring.value, verifyTime: vec.now };
-      let reason: string;
-      if (tc.inline) {
-        const res = await pgp.verifyInline(sig, opts);
-        reason = res.ok ? "valid" : res.error.reason;
-        if (res.ok) assert.deepEqual(Buffer.from(res.value.payload), Buffer.from(payload));
-      } else {
-        const res = await pgp.verifyDetached(sig, payload, opts);
-        reason = res.ok ? "valid" : res.error.reason;
-      }
-      assert.equal(reason, tc.expect);
-    });
-  }
-});
+for (const [file, atLeast] of [
+  ["filesign/pgp-keys.json", 12],
+  ["filesign/pgp-forms.json", 47],
+  ["filesign/pgp-rules.json", 24],
+] as const) {
+  describe(`Conformance: ${file}`, () => {
+    const vec = readConformanceJson<PgpKeysVector>(file);
+    assert.ok(vec.cases.length >= atLeast, `expected >= ${atLeast} cases, got ${vec.cases.length}`);
+    for (const tc of vec.cases) {
+      it(tc.name, async () => {
+        const ring = pgp.parseKeyRing(tc.publicKeyAsc);
+        assert.ok(ring.ok, ring.ok ? "" : ring.error.message);
+        const sig = new Uint8Array(Buffer.from(tc.signatureBase64, "base64"));
+        const payload = new Uint8Array(Buffer.from(tc.payloadBase64, "base64"));
+        const opts = { keyRing: ring.value, verifyTime: vec.now, allowLegacySha1: tc.allowLegacySha1 ?? false };
+        let reason: string;
+        if (tc.inline) {
+          const res = await pgp.verifyInline(sig, opts);
+          reason = res.ok ? "valid" : res.error.reason;
+          if (res.ok) assert.deepEqual(Buffer.from(res.value.payload), Buffer.from(payload));
+        } else {
+          const res = await pgp.verifyDetached(sig, payload, opts);
+          reason = res.ok ? "valid" : res.error.reason;
+        }
+        assert.equal(reason, tc.expect);
+      });
+    }
+  });
+}
 
 interface CmsChainsVector {
   now: string;

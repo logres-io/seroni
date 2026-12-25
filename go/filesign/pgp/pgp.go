@@ -136,14 +136,11 @@ func VerifyDetached(sigBytes []byte, payload io.Reader, opts VerifyOptions) (*Ve
 		err    error
 	)
 	if bytes.HasPrefix(trimmed, []byte("-----BEGIN PGP SIGNATURE-----")) {
-		block, decodeErr := armor.Decode(bytes.NewReader(trimmed))
-		if decodeErr != nil {
-			return nil, refuse(ReasonMalformed, "decode armored PGP signature: %v", decodeErr)
+		body, armorErr := onlyArmored(trimmed, openpgp.SignatureType)
+		if armorErr != nil {
+			return nil, armorErr
 		}
-		if block.Type != openpgp.SignatureType {
-			return nil, refuse(ReasonMalformed, "unexpected PGP armor type %q", block.Type)
-		}
-		sig, signer, err = openpgp.VerifyDetachedSignature(opts.KeyRing, payload, block.Body, cfg)
+		sig, signer, err = openpgp.VerifyDetachedSignature(opts.KeyRing, payload, body, cfg)
 	} else {
 		sig, signer, err = openpgp.VerifyDetachedSignature(opts.KeyRing, payload, bytes.NewReader(sigBytes), cfg)
 	}
@@ -151,6 +148,9 @@ func VerifyDetached(sigBytes []byte, payload io.Reader, opts VerifyOptions) (*Ve
 		return nil, classifyPGPError(err)
 	}
 	if err := checkSignatureHash(sig, opts.AllowLegacySHA1); err != nil {
+		return nil, err
+	}
+	if err := checkSigningKey(signer, sig); err != nil {
 		return nil, err
 	}
 	return buildVerified(signer, false, opts)
@@ -192,6 +192,9 @@ func VerifyInline(signedBytes []byte, opts VerifyOptions) (*Verified, []byte, er
 		if err := checkSignatureHash(sig, opts.AllowLegacySHA1); err != nil {
 			return nil, nil, err
 		}
+		if err := checkSigningKey(signer, sig); err != nil {
+			return nil, nil, err
+		}
 		v, err := buildVerified(signer, true, opts)
 		if err != nil {
 			return nil, nil, err
@@ -202,17 +205,37 @@ func VerifyInline(signedBytes []byte, opts VerifyOptions) (*Verified, []byte, er
 	// Binary or ASCII-armored PGP message (-----BEGIN PGP MESSAGE----- or raw packets)
 	var bodyReader io.Reader = bytes.NewReader(signedBytes)
 	if bytes.HasPrefix(trimmed, []byte("-----BEGIN PGP MESSAGE-----")) {
-		md, err := openpgp.ReadMessage(bytes.NewReader(trimmed), opts.KeyRing, nil, cfg)
+		body, err := onlyArmored(trimmed, messageType)
 		if err != nil {
-			return nil, nil, classifyPGPError(err)
+			return nil, nil, err
 		}
-		return finishInlineMessage(md, maxBytes, opts)
+		bodyReader = body
 	}
 	md, err := openpgp.ReadMessage(bodyReader, opts.KeyRing, nil, cfg)
 	if err != nil {
 		return nil, nil, classifyPGPError(err)
 	}
 	return finishInlineMessage(md, maxBytes, opts)
+}
+
+const minRSABits = 2048
+
+const messageType = "PGP MESSAGE"
+
+// onlyArmored reads one armored block that nothing follows: what stands after it is not signed.
+func onlyArmored(trimmed []byte, kind string) (io.Reader, error) {
+	end := []byte("-----END " + kind + "-----")
+	if i := bytes.Index(trimmed, end); i < 0 || i+len(end) != len(trimmed) {
+		return nil, refuse(ReasonMalformed, "the armored %s has no end, or something follows it", kind)
+	}
+	block, err := armor.Decode(bytes.NewReader(trimmed))
+	if err != nil {
+		return nil, refuse(ReasonMalformed, "decode armored %s: %v", kind, err)
+	}
+	if block.Type != kind {
+		return nil, refuse(ReasonMalformed, "unexpected PGP armor type %q", block.Type)
+	}
+	return block.Body, nil
 }
 
 func finishInlineMessage(md *openpgp.MessageDetails, maxBytes int, opts VerifyOptions) (*Verified, []byte, error) {
@@ -235,6 +258,9 @@ func finishInlineMessage(md *openpgp.MessageDetails, maxBytes int, opts VerifyOp
 	if err := checkSignatureHash(md.Signature, opts.AllowLegacySHA1); err != nil {
 		return nil, nil, err
 	}
+	if err := checkSigningKey(md.SignedBy.Entity, md.Signature); err != nil {
+		return nil, nil, err
+	}
 	v, err := buildVerified(md.SignedBy.Entity, true, opts)
 	if err != nil {
 		return nil, nil, err
@@ -248,6 +274,41 @@ func checkSignatureHash(sig *packet.Signature, allowSHA1 bool) error {
 	}
 	if !isAllowedHash(sig.Hash, allowSHA1) {
 		return refuse(ReasonUnsupportedAlg, "weak PGP hash algorithm %s refused", sig.Hash)
+	}
+	return nil
+}
+
+// checkSigningKey refuses short and outdated keys. The library has settings for them, but its
+// functions that verify with an EntityList do not read them.
+func checkSigningKey(signer *openpgp.Entity, sig *packet.Signature) error {
+	if signer == nil || signer.PrimaryKey == nil {
+		return refuse(ReasonUntrustedSigner, "nil PGP signer")
+	}
+	if err := checkKeyStrength(signer.PrimaryKey); err != nil {
+		return err
+	}
+	for i := range signer.Subkeys {
+		key := signer.Subkeys[i].PublicKey
+		if sig.IssuerKeyId != nil && key.KeyId == *sig.IssuerKeyId {
+			if err := checkKeyStrength(key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func checkKeyStrength(key *packet.PublicKey) error {
+	algo := key.PubKeyAlgo
+	if algo == packet.PubKeyAlgoECDSA || algo == packet.PubKeyAlgoEdDSA || algo == packet.PubKeyAlgoEd25519 {
+		return nil
+	}
+	if algo != packet.PubKeyAlgoRSA && algo != packet.PubKeyAlgoRSASignOnly {
+		return refuse(ReasonUnsupportedAlg, "PGP key algorithm %d refused", algo)
+	}
+	bits, err := key.BitLength()
+	if err != nil || bits < minRSABits {
+		return refuse(ReasonUnsupportedAlg, "RSA key of %d bits refused (min %d)", bits, minRSABits)
 	}
 	return nil
 }
@@ -267,7 +328,7 @@ func packetConfig(opts VerifyOptions) *packet.Config {
 	}
 	cfg := &packet.Config{
 		DefaultHash:                 crypto.SHA256,
-		MinRSABits:                  2048,
+		MinRSABits:                  minRSABits,
 		RejectHashAlgorithms:        rejectHashes,
 		RejectMessageHashAlgorithms: rejectHashes,
 		MaxDecompressedMessageSize:  &maxDecomp,
@@ -319,6 +380,9 @@ func buildVerified(signer *openpgp.Entity, inline bool, opts VerifyOptions) (*Ve
 func classifyPGPError(err error) error {
 	if errors.Is(err, pgperrors.ErrUnknownIssuer) {
 		return refuse(ReasonUntrustedSigner, "%v", err)
+	}
+	if errors.Is(err, pgperrors.ErrKeyExpired) {
+		return refuse(ReasonInvalidSignature, "%v", err)
 	}
 	msg := err.Error()
 	switch {
