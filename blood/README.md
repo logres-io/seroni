@@ -788,6 +788,10 @@ priv fn cut() -> Vec<seroni.partitions.Table> {
   read back and compared, listed in `fw_partition_archives`, and only then dropped. When the store fails, the table stays there detached and
   the next pass goes on with it; `fw_partition_failures_total{step="archive"}` counts that. Nothing reads an archive back into a table.
   Without archives provide `Stores.None`.
+- `WithAdmin("orders", pool, cut())` adds the operators' API under `/api/admin/partitions`: the tables with their partitions, sizes and last
+  pass, their archives, a pass now, and partitions for a time in the past, for an import. It needs the tier `ANCHOR` and
+  `{application}:admin:partitions:view` or `manage` (`ADMIN_ACTIONS`): never give those to a role that administrators of a client hand out. For
+  the OpenAPI document there is `admin_routes("orders")`. In code of your own use `status`, `archives`, `run_pass` and `ensure`.
 - Ask for a time with `id >= lo AND id < hi` from `id_range("rdg", from, to)`. A condition on another column reads every partition.
 - What is right only because of a unique key without a time in it, such as idempotency keys, cannot be cut like this.
 
@@ -1166,6 +1170,7 @@ A test provides `seroni.trace.Spans.None`.
 | `measure/*.json` | every case, and the two tables | |
 | `httpclient/circuit-breaker.json` | every policy, outcome and case | |
 | `partitions/bounds.json` | every case | |
+| `admin/partitions.json` | the gate, the documents, the refusals, and the durations that are whole days | the navigation: there is no console here |
 | `document-links/links.json` | every case | |
 | `filesign/fcsig-v1.json`, `zip-v1.json` | all 21 cases, 8 with another result | the policies `hybrid` and `pq` accept nothing without ML-DSA-65, so four genuine and four wrong files are refused with `policy_not_met`. The wrong ones are refused for the right reason under `classical` |
 | `filesign/cms-*.json`, `pgp*.json` | not run | those formats are not built |
@@ -1205,7 +1210,6 @@ A test provides `seroni.trace.Spans.None`.
 - **A step of a long run must not trap, and must stop by itself**, for the same reasons.
 - **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no
   `GET {prefix}/long-runs/{id}/live`.
-- **Operators have no page or API for partitions yet.** `seroni.partitions.run_pass` and `ensure` are for a route or a command of your own.
 - **An archived partition is cut by its size before compression**, into objects of 32 MiB of text, because Blood compresses a value only as a
   whole. The other languages cut at 16 MiB after compression. Both read the same.
 - **The pages for workflows** open a run as a page of its own, not in a drawer, show the

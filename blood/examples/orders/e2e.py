@@ -461,7 +461,7 @@ try:
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 3: parcel-sent, mail-outcomes, client-lifecycle" in said), (0, [], True))
     code, said = sync()
     check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "meters", "process-scenarios", "resources"]))
-    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read", "orders:sales:contact:read", "orders:admin:colours:edit"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")] + ["orders:admin:clients:" + a for a in ("view", "manage")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
+    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read", "orders:sales:contact:read", "orders:admin:colours:edit"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")] + ["orders:admin:%s:%s" % (s, a) for s in ("partitions", "clients") for a in ("view", "manage")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
     check("so agents can get tokens", "so no agent gets a token" in said, False)
     check("and the address that agents get tokens for", synced[10][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
@@ -968,6 +968,14 @@ try:
     listed = {c["client"]: c["state"] for c in desk("GET", "")[1]["items"]}
     check("an operator sees the clients", (listed["archive"], len(listed) > 3, desk("GET", "", tier=None)[1]["error"]), ("ACTIVE", True, "FORBIDDEN"))
     check("and compares them with the platform", (desk("POST", "/reconcile")[1]["listed"], desk("POST", "/archive/retry")[1]["error"], desk("POST", "/archive/purge-without-export", '{"confirm":"archive"}')[1]["error"], desk("POST", "/archive/purge-without-export", '{"confirm":"x"}')[0]), (len(clients), "NOTHING_TO_RESTART", "NOTHING_TO_FORCE", 422))
+    # The tables that are cut into partitions hold the rows of every client, so they are for operators too.
+    def cut(method, path="", body="", tier="ANCHOR"):
+        r = raw(method, "/api/admin/partitions" + path, body, Content_Type="application/json", Authorization="Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:admin:partitions:view orders:admin:partitions:manage", "clients": ["clt_8:quiet"], "sub": "prn_desk", **({"tier": tier} if tier else {})}))
+        return r.status, json.loads(r.text)
+    tables = {t["name"]: t for t in cut("GET")[1]["tables"]}
+    check("an operator sees the tables with partitions", (len(tables), all(t["healthy"] for t in tables.values()), tables["public.fw_long_runs"]["retention"], cut("GET", tier=None)[1]["error"]), (6, True, {"kind": "DROP", "after": "PT4368H"}, "FORBIDDEN"))
+    check("makes partitions for old rows", (cut("POST", "/fw_long_runs/ensure", '{"from":"2020-01-06T00:00:00Z","to":"2020-01-13T00:00:00Z"}'), cut("GET", "/fw_long_runs")[1]["partitions"][0]["position"], cut("GET", "/nothing")[1]["error"]), ((200, {"created": 2, "alreadyDue": 2}), "PAST", "PARTITION_TABLE_NOT_FOUND"))
+    check("and lets the old ones go", (cut("POST", "/passes", '{"table":"fw_long_runs"}'), (lambda p: (p["dropped"], p["trigger"], p["actor"]))(cut("GET", "/public.fw_long_runs")[1]["lastPass"])), ((200, {"results": [{"table": "public.fw_long_runs", "created": 0, "dropped": 2, "archived": 0, "failed": []}]}), (2, "MANUAL", "prn_desk")))
     # And in the end it leaves, and everything of it is deleted.
     his = rows("SELECT id FROM orders WHERE client_id = 'archive' ORDER BY id LIMIT 1")
     rows("UPDATE orders SET phone_sealed = NULL WHERE client_id = 'archive'")

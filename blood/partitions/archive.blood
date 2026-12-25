@@ -16,7 +16,7 @@ priv fn detach(mut db: pg.Conn, place: Place, name: str) needs { std.sys.Net, st
 priv const DETACHED: str = r"SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = $1 AND c.relkind = 'r' AND NOT c.relispartition AND obj_description(c.oid, 'pg_class') = $2 ORDER BY c.relname"
 /// Those that an earlier pass detached and did not get to drop.
-priv fn detached(mut db: pg.Conn, t: Table, place: Place) -> Vec<(i64, str)> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+fn detached(mut db: pg.Conn, t: Table, place: Place) -> Vec<(i64, str)> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
     let out: Vec<(i64, str)> = []
     for r in rows(mut db, seroni.data.Statement.new(DETACHED).bind(place.schema).bind(place.mark()))? {
         let name = r.text(0) ?? ""

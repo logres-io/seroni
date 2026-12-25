@@ -1,0 +1,215 @@
+/// The operators' API: the documents that every language gives, and its routes on a real PostgreSQL (`SERONI_TEST_DATABASE_URL`).
+namespace seroni.partitions
+
+@derive(std.Json)
+priv struct SeenKey { kind: str, column: str, prefix: str = "", r#type: str = "" }
+@derive(std.Json)
+priv struct SeenRetention { kind: str, afterSeconds: i64 = 0, store: str = "" }
+@derive(std.Json)
+priv struct SeenTable {
+    name: str, database: Option<str>, key: SeenKey, interval: str, ahead: i32, retention: SeenRetention, healthy: bool, lastPass: Option<AdminPartitionLastPass>,
+    partitions: Vec<AdminPartition>, detached: Vec<str>, strays: Vec<str>, bytes: i64, rows: Option<i64>, partitionsWithoutEstimate: i32,
+}
+@derive(std.Json)
+priv struct WantDocuments { summary: std.json.Value, table: std.json.Value }
+@derive(std.Json)
+priv struct Projection { name: str, input: SeenTable, expect: WantDocuments }
+@derive(std.Json)
+priv struct Spelt { seconds: std.json.Value, iso: str }
+@derive(std.Json)
+priv struct Gate { name: str, tier: Option<str> = .None, permissions: Vec<str>, view: bool, manage: bool, navigation: bool }
+@derive(std.Json)
+priv struct WantRefusal { status: u16, error: str = "" }
+@derive(std.Json)
+priv struct Refusal { name: str, r#method: str, path: str, body: Option<std.json.Value> = .None, expect: WantRefusal }
+@derive(std.Json)
+priv struct WantOperation { id: str, r#method: str, path: str, permission: str }
+@derive(std.Json)
+priv struct AdminVector { description: str, howToRun: str, application: str, operations: Vec<WantOperation>, gate: Vec<Gate>, durations: Vec<Spelt>, projection: Vec<Projection>, refusals: Vec<Refusal> }
+priv fn vector() -> AdminVector needs { std.sys.Fs } fails { seroni.Error } {
+    let text = std.sys.Fs.read_text("../conformance/admin/partitions.json") catch { _ => fail broken("the vector cannot be read") }
+    std.json.decode<AdminVector>(text) catch { e => fail broken("$e") }
+}
+
+/// With the members in the order of their names.
+priv fn sorted(v: std.json.Value) -> str {
+    match v {
+        .Object { keys, values } => {
+            let all: Vec<str> = []
+            for i in 0..keys.len() { all.push("${std.json.encode(keys[i])}:${sorted(values[i])}") }
+            all.sort()
+            "{${std.text.join(all, ",")}}"
+        }
+        .List { items } => "[${std.text.join([sorted(items[i]) for i in 0..items.len()], ",")}]"
+        _ => "$v"
+    }
+}
+priv fn same(want: std.json.Value, got: str) -> bool { sorted(want) == sorted(std.json.decode<std.json.Value>(got) catch { _ => return false }) }
+
+test "partitions.json: documents and durations" {
+    provide { std.sys.Host } {
+        let v = vector()?
+        assert v.projection.len() == 4
+        for p in v.projection {
+            let i = p.input.clone()
+            let by: By = if i.key.kind == "ID" { .Id { column: i.key.column.clone(), prefix: i.key.prefix.clone() } } else if i.key.r#type == "DATE" { .DateColumn(i.key.column.clone()) } else { .Column(i.key.column.clone()) }
+            let days = i.retention.afterSeconds / 86400
+            let r: Retention = match i.retention.kind { "KEEP" => .KeepForever, "DROP" => .DropAfterDays(days), _ => .ArchiveThenDropAfterDays(days, i.retention.store.clone()) }
+            let t = AdminPartitionTable {
+                name: i.name.clone(), database: i.database.clone(), key: key_of(by), interval: i.interval.clone(), ahead: i.ahead, retention: retention_of(r), healthy: i.healthy, lastPass: i.lastPass.clone(),
+                partitions: i.partitions.clone(), detached: i.detached.clone(), strays: i.strays.clone(), bytes: i.bytes, rows: i.rows, partitionsWithoutEstimate: i.partitionsWithoutEstimate,
+            }
+            assert same(p.expect.table, std.json.encode(t))
+            assert same(p.expect.summary, std.json.encode(summary_of(t)))
+        }
+        // Rows are kept for whole days here.
+        let whole: u64 = 0
+        for d in v.durations {
+            let s = std.num.parse_i64("${d.seconds}") ?? continue
+            if s == 0 || s % 86400 != 0 { continue }
+            whole += 1
+            assert retention_of(.DropAfterDays(s / 86400)).after == .Some(d.iso.clone())
+        }
+        assert whole == 3
+    }
+}
+
+/// `Authorization` is the caller: a tier, and what they may, with commas.
+priv layer Staff: seroni.http.Callers {
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        let parts: Vec<str> = [p.clone() for p in (head.header("authorization") ?? "").split(",")]
+        seroni.http.Caller { context: seroni.Context { client: "acme", principal: .Some("prn_1"), correlation: "c", tier: if parts[0].is_empty() { .None } else { .Some(parts[0].clone()) }, permissions: [p.clone() for p in parts[1..]] } }
+    }
+    fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
+}
+priv layer Home: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("home", "/", .Public)] }
+    fn handle(_call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.empty(204) }
+}
+priv fn visit(who: str, method: str, path: str, body: str = "") -> seroni.http.Answer needs {
+    seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock
+} { seroni.http.read_answer(seroni.http.send("$method $path HTTP/1.1\r\nHost: a\r\nAuthorization: $who\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body") ?? "HTTP/1.1 998 x\r\n\r\n") }
+@derive(std.Json)
+priv struct WrongAnswer { error: str = "" }
+priv fn refusal(a: seroni.http.Answer) -> str { "${a.status} ${(std.json.decode<WrongAnswer>(a.body) catch { _ => WrongAnswer {} }).error}".trim() }
+
+priv const CUT: str = r#"DROP SCHEMA IF EXISTS padmin CASCADE; CREATE SCHEMA padmin; SET search_path = padmin;
+CREATE TABLE readings (id text COLLATE "C" PRIMARY KEY, v int) PARTITION BY RANGE (id);
+CREATE TABLE samples (at timestamptz NOT NULL, v int) PARTITION BY RANGE (at);"#
+/// Both tables with their partitions, one that is not ours, and one table that PostgreSQL has looked at.
+priv fn begin_with(pool: sql.pg.Pool, tables: Vec<Table>) needs {
+    seroni.objectstore.Stores, seroni.http.RequestLog, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let lease = seroni.data.take(pool) catch { e => fail broken("$e") }
+    defer seroni.data.give(pool, move lease)
+    run(mut lease.conn, CUT)?
+    let _ = seroni.data.migrate(mut lease.conn, migrations()) catch { e => fail broken("$e") }
+    let _ = prepare(mut lease.conn, tables) catch { e => fail broken("$e") }
+    run(mut lease.conn, "CREATE TABLE odd PARTITION OF readings FOR VALUES FROM ('a') TO ('b'); INSERT INTO samples VALUES ('2026-11-14Z', 1); ANALYZE samples")?
+}
+priv fn set_aside(pool: sql.pg.Pool, t: Table, name: str) needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let lease = seroni.data.take(pool) catch { e => fail broken("$e") }
+    defer seroni.data.give(pool, move lease)
+    detach(mut lease.conn, placed(mut lease.conn, t)?, name)?
+}
+priv fn none_yet(pool: sql.pg.Pool) -> AdminPartitionTable needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let lease = seroni.data.take(pool) catch { e => fail broken("$e") }
+    defer seroni.data.give(pool, move lease)
+    run(mut lease.conn, "CREATE TABLE bare (at timestamptz NOT NULL) PARTITION BY RANGE (at)")?
+    status(mut lease.conn, [table("bare", .Column("at"), .Day, .KeepForever)])?[0].clone()
+}
+priv const BASE: str = "/api/admin/partitions"
+
+test "operators see the tables, make partitions and run a pass" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let v = vector()?
+        let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+        let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url("$url${if url.contains("?") { "&" } else { "?" }}options=-csearch_path%3Dpadmin")?)
+        config.max_size = 2
+        let pool = sql.pg.Pool.open(config)?
+        defer sql.pg.Pool.close(move pool)
+        let tables: Vec<Table> = [Table { name: "readings", by: by_id("rdg"), interval: .Month, ahead: 2, retention: .ArchiveThenDropAfterDays(90, "cold") }, Table { name: "samples", by: .Column("at"), interval: .Week, ahead: 2, retention: .KeepForever }]
+        provide { Desk, seroni.metrics.Metrics.Memory(metrics(), 100), seroni.locks.Locks.Memory, seroni.objectstore.Stores.None, seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("cold")) } { provide { seroni.objectstore.Stores.With("cold"), Staff, Home, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.Limiters.Memory(1000), seroni.Ids.Live, seroni.trace.Spans.None } { provide { WithAdmin("acme", pool, tables) } {
+            Hand.at(NOVEMBER_14)
+            begin_with(pool, tables)?
+            let boss = "ANCHOR,acme:admin:partitions:view,acme:admin:partitions:manage"
+            // Whatever is right for the vector's `public` is asked of this schema.
+            for r in v.refusals {
+                let body = match r.body { .Some(b) => "$b", .None => "" }
+                assert refusal(visit(boss, r.r#method, r.path.replace("public.", "padmin."), body)) == "${r.expect.status} ${r.expect.error}".trim()
+            }
+            assert v.refusals.len() == 10
+            assert [r.id.clone() for r in admin_routes("acme")].len() == v.operations.len()
+            for g in v.gate {
+                let who = std.text.join([g.tier.clone() ?? "", std.text.join(g.permissions, ",")], ",")
+                for o in v.operations {
+                    let may = if o.permission == "view" { g.view } else { g.manage }
+                    let body = if o.id == "ensureAdminPartitions" { "{\"from\":\"2026-11-14T00:00:00Z\",\"to\":\"2026-11-14T00:00:00Z\"}" } else if o.id == "runAdminPartitionPass" { "{\"table\":\"samples\"}" } else { "" }
+                    assert refusal(visit(who, o.r#method, o.path.replace("{table}", "samples"), body)) == if may { "200" } else { "403 FORBIDDEN" }
+                }
+            }
+
+            // Moments that cannot be read, and those that no partition can have.
+            for body in ["{\"from\":\"yesterday\",\"to\":\"2026-11-14T00:00:00Z\"}", "{}", "{\"from\":1,\"to\":2}"] { assert refusal(visit(boss, "POST", "$BASE/readings/ensure", body)) == "400 VALIDATION" }
+            assert visit(boss, "POST", "$BASE/readings/ensure", "{\"from\":\"2026-01-01T00:00:00Z\",\"to\":\"9999-12-31T00:00:00Z\"}").status == 400
+
+            // Two old months, which the next pass writes away.
+            let old = visit(boss, "POST", "$BASE/readings/ensure", "{\"from\":\"2026-05-10T00:00:00Z\",\"to\":\"2026-06-01T00:00:00Z\"}")
+            assert old.body == "{\"created\":2,\"alreadyDue\":2}"
+            let one = std.json.decode<AdminPartitionTable>(visit(boss, "GET", "$BASE/readings").body)?
+            assert one.name == "padmin.readings" && one.healthy && one.strays == ["padmin.odd"] && one.detached.is_empty() && one.rows is .None && one.partitionsWithoutEstimate == 5
+            assert [p.name.clone() for p in one.partitions] == ["readings_p20260501", "readings_p20260601", "readings_p20261101", "readings_p20261201", "readings_p20270101"]
+            assert [p.position.clone() for p in one.partitions] == ["PAST", "PAST", "CURRENT", "FUTURE", "FUTURE"]
+            assert one.partitions[0].from == "2026-05-01T00:00:00Z" && one.partitions[0].to == "2026-06-01T00:00:00Z" && one.partitions[0].removalDue == .Some("2026-08-30T00:00:00Z")
+            let sum: i64 = 0
+            for p in one.partitions { sum += p.bytes }
+            assert one.partitions[0].bytes > 0 && one.bytes == sum
+            let list = std.json.decode<AdminPartitionTableList>(visit(boss, "GET", BASE).body)?
+            assert [t.name.clone() for t in list.tables] == ["padmin.readings", "padmin.samples"]
+            assert list.tables[0].oldestFrom == .Some("2026-05-01T00:00:00Z") && list.tables[0].nextRemovalDue == .Some("2026-08-30T00:00:00Z") && list.tables[0].partitionCount == 5
+            assert list.tables[1].rows == .Some(1) && list.tables[1].nextRemovalDue is .None && list.tables[1].retention.kind == "KEEP" && list.tables[1].interval == "WEEK"
+
+            Hand.clear()
+            let ran = visit(boss, "POST", "$BASE/passes", "{\"table\":\"padmin.readings\"}")
+            assert ran.body == "{\"results\":[{\"table\":\"padmin.readings\",\"created\":0,\"dropped\":2,\"archived\":2,\"failed\":[]}]}"
+            assert Hand.said().contains("manual pass principal=prn_1")
+            let after = std.json.decode<AdminPartitionTable>(visit(boss, "GET", "$BASE/padmin.readings").body)?
+            assert after.lastPass == .Some(AdminPartitionLastPass { endedAt: "2026-11-14T00:00:00Z", ensure: "OK", retention: "OK", archive: "OK", created: 0, dropped: 2, archived: 2, trigger: .Some("MANUAL"), actor: .Some("prn_1") })
+            assert after.partitions.len() == 3
+
+            // Their archives, one page at a time; and a partition that was made again shows its own.
+            let first = std.json.decode<PageAdminPartitionArchive>(visit(boss, "GET", "$BASE/readings/archives?limit=1").body)?
+            assert first == PageAdminPartitionArchive {
+                items: [AdminPartitionArchive { table: "padmin.readings", partition: "readings_p20260601", from: .Some("2026-06-01T00:00:00Z"), to: .Some("2026-07-01T00:00:00Z"), objects: 1, rows: 0, bytes: first.items[0].bytes, archivedAt: "2026-11-14T00:00:00Z", key: archive_key("padmin", "readings", "readings_p20260601") }],
+                nextCursor: .Some("readings_p20260601"),
+            }
+            let rest = std.json.decode<PageAdminPartitionArchive>(visit(boss, "GET", "$BASE/readings/archives?after=readings_p20260601").body)?
+            assert [a.partition.clone() for a in rest.items] == ["readings_p20260501"] && rest.nextCursor is .None
+            assert visit(boss, "GET", "$BASE/samples/archives").body == "{\"items\":[]}" && visit(boss, "GET", "$BASE/readings/archives?limit=x").status == 400
+            assert visit(boss, "POST", "$BASE/readings/ensure", "{\"from\":\"2026-05-10T00:00:00Z\",\"to\":\"2026-05-10T00:00:00Z\"}").body == "{\"created\":1,\"alreadyDue\":1}"
+            let again = std.json.decode<AdminPartitionTable>(visit(boss, "GET", "$BASE/readings").body)?
+            assert again.partitions[0].archived == .Some(AdminPartitionArchived { objects: 1, rows: 0, bytes: rest.items[0].bytes, archivedAt: "2026-11-14T00:00:00Z" }) && again.partitions[1].archived is .None
+
+            // One that waits for its archive is told, and its name is not free. A month later the next partition is missing.
+            set_aside(pool, tables[0], "readings_p20260501")?
+            assert std.json.decode<AdminPartitionTable>(visit(boss, "GET", "$BASE/readings").body)?.detached == ["padmin.readings_p20260501"]
+            assert refusal(visit(boss, "POST", "$BASE/readings/ensure", "{\"from\":\"2026-05-10T00:00:00Z\",\"to\":\"2026-05-10T00:00:00Z\"}")) == "409 PARTITION_DETACHED_LEFTOVER"
+            Hand.at(NOVEMBER_14 + 17)
+            assert [p.position.clone() for p in std.json.decode<AdminPartitionTable>(visit(boss, "GET", "$BASE/readings").body)?.partitions] == ["PAST", "CURRENT", "FUTURE"]
+            // Without partitions there are no rows, which is something else than not to know.
+            let none = none_yet(pool)?
+            assert none.rows == .Some(0) && none.partitions.is_empty() && !none.healthy && none.lastPass is .None
+            Hand.at(NOVEMBER_14 + 60)
+            assert !std.json.decode<AdminPartitionTable>(visit(boss, "GET", "$BASE/readings").body)?.healthy
+
+            // Refused while another pass runs.
+            let .Some(held) = seroni.locks.Locks.take("svc:fw-partitions", 60000)? else { assert false; return }
+            assert refusal(visit(boss, "POST", "$BASE/passes", "{}")) == "409 PARTITION_PASS_RUNNING"
+            let _ = seroni.locks.Locks.release(held)?
+        } } }
+        let lease = pool.acquire()?
+        defer sql.pg.Pool.release(pool, move lease)
+        let _ = lease.conn.simple_query("DROP SCHEMA padmin CASCADE")?
+    }
+}

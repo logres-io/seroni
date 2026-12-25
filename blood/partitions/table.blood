@@ -150,7 +150,6 @@ fn lock_key(schema: str, table: str) -> i64 {
 }
 
 /// Whether all of a partition is older than its rows are kept. Whatever is declared, the current one and those after it never are.
-fn due(t: Table, start: i64, now: std.time.Timestamp) -> bool {
-    let days = std.num.max(t.retention.days() ?? return false, span(t.interval))
-    next_of(t.interval, start) + days <= day_of(now)
-}
+fn due(t: Table, start: i64, now: std.time.Timestamp) -> bool { (due_on(t, start) ?? return false) <= day_of(now) }
+/// The first day on which it is.
+fn due_on(t: Table, start: i64) -> Option<i64> { .Some(next_of(t.interval, start) + std.num.max(t.retention.days()?, span(t.interval))) }

@@ -238,6 +238,7 @@ branches, use a workflow.
   `prepare`, `keep` and `PartitionsCheck` get. It cannot be done later. Never write a loop with `DELETE`.
 - How long rows are kept, and whether they are archived first (`.ArchiveThenDropAfterDays(days, store)`), is the user's decision: ask, and do not
   choose a number yourself. Use `.KeepForever` until you know. An archive has everything of the rows, also of a client that left.
+- `seroni.partitions.WithAdmin(application, pool, tables)` is the API for operators. Its permissions are for the platform's operators only, never for a client's roles.
 
 ## A document for somebody without an account
 

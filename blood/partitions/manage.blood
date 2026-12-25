@@ -9,7 +9,12 @@ priv const YEAR_2200: i64 = 84006
 
 /// A table as the database knows it.
 @derive(Eq, Show)
-struct Place { schema: str, table: str }
+struct Place {
+    schema: str, table: str,
+    /// Whether the tables of this package are there.
+    archives: bool, passes: bool,
+}
+priv fn Place.of(r: seroni.data.Row) -> Place { Place { schema: r.text(0) ?? "", table: r.text(1) ?? "", archives: r.bool(3) ?? false, passes: r.bool(4) ?? false } }
 fn Place.text(p: Place) -> str { "${p.schema}.${p.table}" }
 fn Place.sql(p: Place) -> str { "\"${p.schema}\".\"${p.table}\"" }
 fn Place.piece(p: Place, name: str) -> str { "\"${p.schema}\".\"$name\"" }
@@ -34,8 +39,7 @@ pub fn prepare(mut db: pg.Conn, tables: [Table]) -> Vec<str> needs { seroni.obje
         known.push(place.text())
         if t.retention.store() is .Some(s) {
             if !seroni.objectstore.Stores.names().contains(s) { wrong.push("table ${t.name}: there is no object store '$s' for its archives"); continue }
-            let there = rows(mut db, seroni.data.Statement.new("SELECT to_regclass('fw_partition_archives') IS NOT NULL")) catch { e => fail wrong_with(reason(e)) }
-            if !(there[0].bool(0) ?? false) { wrong.push("table ${t.name}: fw_partition_archives does not exist; run the migrations of seroni.partitions first"); continue }
+            if !place.archives { wrong.push("table ${t.name}: fw_partition_archives does not exist; run the migrations of seroni.partitions first"); continue }
         }
         match (try make(mut db, t, place, coming(t))) {
             .Ok(names) => { for n in names { made.push(n.clone()) } }
@@ -54,7 +58,8 @@ priv fn coming(t: Table) -> Vec<i64> needs { std.sys.Clock } {
     all
 }
 
-priv const FIND: str = r"SELECT n.nspname, c.relname, c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = to_regclass($1)"
+priv const FIND: str = r"SELECT n.nspname, c.relname, c.relkind::text, to_regclass('fw_partition_archives') IS NOT NULL, to_regclass('fw_partition_passes') IS NOT NULL
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = to_regclass($1)"
 priv const KEY: str = r"SELECT pt.partstrat::text = 'r' AND pt.partnatts = 1, coalesce(a.attname::text, ''), coalesce(format_type(a.atttypid, NULL), ''),
        coalesce(co.collname::text, ''), coalesce(cc.collname::text, ''),
        EXISTS (SELECT 1 FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = pt.partrelid AND pg_get_expr(c.relpartbound, c.oid) = 'DEFAULT')
@@ -72,7 +77,7 @@ priv fn checked(mut db: pg.Conn, t: Table) -> Place needs { std.sys.Net, std.sys
     let want = "CREATE TABLE ${t.name} ($column $kind NOT NULL, …) PARTITION BY RANGE ($column)"
     let found = rows(mut db, seroni.data.Statement.new(FIND).bind(quoted(t.name))) catch { e => fail wrong_with(reason(e)) }
     if found.is_empty() { fail wrong_with("it does not exist; make it in a migration: $want") }
-    let place = Place { schema: found[0].text(0) ?? "", table: found[0].text(1) ?? "" }
+    let place = Place.of(found[0])
     if (found[0].text(2) ?? "") != "p" { fail wrong_with("it is not cut into partitions, and a table cannot be changed into one that is: $want") }
     let keys = rows(mut db, seroni.data.Statement.new(KEY).bind(place.sql())) catch { e => fail wrong_with(reason(e)) }
     let key = keys[0].clone()
@@ -166,7 +171,7 @@ priv fn ensure_in(mut db: pg.Conn, tables: Vec<Table>, name: str, from: std.time
     Ensured { made: make(mut db, t, place, starts)?, already_due: old }
 }
 /// By the name as declared, or with the schema.
-priv fn declared(mut db: pg.Conn, tables: Vec<Table>, name: str) -> (Table, Place) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+fn declared(mut db: pg.Conn, tables: Vec<Table>, name: str) -> (Table, Place) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
     for t in tables {
         if t.name != name && !name.ends_with(".${t.name}") { continue }
         let place = placed(mut db, t)?
@@ -174,10 +179,10 @@ priv fn declared(mut db: pg.Conn, tables: Vec<Table>, name: str) -> (Table, Plac
     }
     fail seroni.not_found("PARTITION_TABLE_NOT_FOUND", "There is no such table with partitions.")
 }
-priv fn placed(mut db: pg.Conn, t: Table) -> Place needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+fn placed(mut db: pg.Conn, t: Table) -> Place needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
     let found = rows(mut db, seroni.data.Statement.new(FIND).bind(quoted(t.name)))?
     if found.is_empty() { fail broken("the table ${t.name} is gone") }
-    Place { schema: found[0].text(0) ?? "", table: found[0].text(1) ?? "" }
+    Place.of(found[0])
 }
 priv fn asked(cx: seroni.Context, what: str, text: str) needs { seroni.http.RequestLog } {
     seroni.http.RequestLog.line("info partitions: manual $what principal=${cx.principal ?? ""} kind=${cx.kind} tier=${cx.tier ?? ""} correlation=${cx.correlation} $text")
@@ -328,7 +333,7 @@ priv fn record(mut db: pg.Conn, t: Table, p: Passed, by: Option<Option<str>>) ne
     let _ = seroni.data.exec(mut db, s) catch { e => fail broken("$e") }
 }
 
-priv fn broken(why: str) -> seroni.Error { seroni.internal("PARTITIONS", why) }
+fn broken(why: str) -> seroni.Error { seroni.internal("PARTITIONS", why) }
 /// Outside every trace.
 fn rows(mut db: pg.Conn, s: seroni.data.Statement) -> Vec<seroni.data.Row> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
     seroni.data.query(mut db, s) catch { e => fail broken("$e") }

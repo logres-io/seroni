@@ -1,0 +1,196 @@
+/// What the tables, their partitions and their archives look like now (partitions contract, section 10), in the form that the
+/// operators' API answers with. No row is counted, and a table takes five statements however many partitions it has.
+namespace seroni.partitions
+
+@derive(std.Json, seroni.http.Described, Eq, Show)
+pub struct AdminPartitionKey {
+    /// `ID` or `COLUMN`.
+    pub kind: str, pub column: str,
+    @std.Json(omit_empty: true) pub prefix: Option<str> = .None,
+    /// `TIMESTAMPTZ` or `DATE`.
+    @std.Json(rename: "type", omit_empty: true) pub holds: Option<str> = .None,
+}
+@derive(std.Json, seroni.http.Described, Eq, Show)
+pub struct AdminPartitionRetention {
+    /// `DROP`, `ARCHIVE_THEN_DROP` or `KEEP`.
+    pub kind: str,
+    @std.Json(omit_empty: true) @seroni.http.Described(format: "duration") pub after: Option<str> = .None,
+    @std.Json(omit_empty: true) pub store: Option<str> = .None,
+}
+/// Only the last one is kept: it is not a history. A step is `OK`, `FAILED` or, where it does not apply, `SKIPPED`.
+@derive(std.Json, seroni.http.Described, Eq, Show)
+pub struct AdminPartitionLastPass {
+    @seroni.http.Described(format: "date-time") pub endedAt: str,
+    pub ensure: str, pub retention: str, pub archive: str, pub created: i32, pub dropped: i32, pub archived: i32,
+    /// `LOOP` or `MANUAL`, and for the second who asked.
+    @std.Json(omit_empty: true) pub trigger: Option<str> = .None,
+    @std.Json(omit_empty: true) pub actor: Option<str> = .None,
+}
+@derive(std.Json, seroni.http.Described, Eq, Show)
+pub struct AdminPartitionArchived { pub objects: i32, pub rows: i64, pub bytes: i64, @seroni.http.Described(format: "date-time") pub archivedAt: str }
+@derive(std.Json, seroni.http.Described, Eq, Show)
+pub struct AdminPartition {
+    pub name: str,
+    @seroni.http.Described(format: "date-time") pub from: str,
+    /// Not in it any more.
+    @seroni.http.Described(format: "date-time") pub to: str,
+    /// `PAST`, `CURRENT` or `FUTURE`.
+    pub position: str,
+    pub bytes: i64,
+    /// What PostgreSQL estimates; absent until it has looked at the partition.
+    @std.Json(omit_empty: true) pub rows: Option<i64> = .None,
+    @std.Json(omit_empty: true) @seroni.http.Described(format: "date-time") pub removalDue: Option<str> = .None,
+    @std.Json(omit_empty: true) pub archived: Option<AdminPartitionArchived> = .None,
+}
+@derive(std.Json, seroni.http.Described, Eq, Show)
+pub struct AdminPartitionTable {
+    pub name: str,
+    /// Another database than the service's own. Always absent here.
+    @std.Json(omit_empty: true) pub database: Option<str> = .None,
+    pub key: AdminPartitionKey, pub interval: str, pub ahead: i32, pub retention: AdminPartitionRetention, pub healthy: bool,
+    @std.Json(omit_empty: true) pub lastPass: Option<AdminPartitionLastPass> = .None,
+    /// The oldest first.
+    pub partitions: Vec<AdminPartition>,
+    /// Those that wait for their archive, and partitions with a name that this package does not give.
+    pub detached: Vec<str>, pub strays: Vec<str>,
+    pub bytes: i64,
+    /// The sum of the estimates; absent when there are partitions and none has one.
+    @std.Json(omit_empty: true) pub rows: Option<i64> = .None,
+    pub partitionsWithoutEstimate: i32,
+}
+@derive(std.Json, seroni.http.Described, Eq, Show)
+pub struct AdminPartitionTableSummary {
+    pub name: str,
+    @std.Json(omit_empty: true) pub database: Option<str> = .None,
+    pub key: AdminPartitionKey, pub interval: str, pub ahead: i32, pub retention: AdminPartitionRetention, pub healthy: bool,
+    @std.Json(omit_empty: true) pub lastPass: Option<AdminPartitionLastPass> = .None,
+    pub partitionCount: i32, pub bytes: i64,
+    @std.Json(omit_empty: true) pub rows: Option<i64> = .None,
+    pub partitionsWithoutEstimate: i32,
+    @std.Json(omit_empty: true) @seroni.http.Described(format: "date-time") pub oldestFrom: Option<str> = .None,
+    @std.Json(omit_empty: true) @seroni.http.Described(format: "date-time") pub nextRemovalDue: Option<str> = .None,
+}
+@derive(std.Json, seroni.http.Described, Eq, Show)
+pub struct AdminPartitionArchive {
+    pub table: str, pub partition: str,
+    @std.Json(omit_empty: true) @seroni.http.Described(format: "date-time") pub from: Option<str> = .None,
+    @std.Json(omit_empty: true) @seroni.http.Described(format: "date-time") pub to: Option<str> = .None,
+    pub objects: i32, pub rows: i64, pub bytes: i64,
+    @seroni.http.Described(format: "date-time") pub archivedAt: str,
+    /// The first object in the store. The others are beside it.
+    pub key: str,
+}
+@derive(std.Json, seroni.http.Described, Eq, Show)
+pub struct PageAdminPartitionArchive { pub items: Vec<AdminPartitionArchive>, @std.Json(omit_empty: true) pub nextCursor: Option<str> = .None }
+
+fn key_of(by: By) -> AdminPartitionKey {
+    match by {
+        .Id { column, prefix } => AdminPartitionKey { kind: "ID", column: column.clone(), prefix: .Some(prefix.clone()) }
+        .Column(c) => AdminPartitionKey { kind: "COLUMN", column: c.clone(), holds: .Some("TIMESTAMPTZ") }
+        .DateColumn(c) => AdminPartitionKey { kind: "COLUMN", column: c.clone(), holds: .Some("DATE") }
+    }
+}
+fn retention_of(r: Retention) -> AdminPartitionRetention {
+    let kind = match r { .DropAfterDays(_) => "DROP", .ArchiveThenDropAfterDays(_, _) => "ARCHIVE_THEN_DROP", .KeepForever => "KEEP" }
+    AdminPartitionRetention { kind, after: if r.days() is .Some(d) { .Some("PT${d * 24}H") } else { .None }, store: r.store() }
+}
+fn summary_of(t: AdminPartitionTable) -> AdminPartitionTableSummary {
+    let next: Option<str> = .None
+    // Moments of one form sort as text.
+    for p in t.partitions { if p.removalDue is .Some(d) { if d < (next.clone() ?? "~") { next = .Some(d.clone()) } } }
+    AdminPartitionTableSummary {
+        name: t.name.clone(), database: t.database.clone(), key: t.key.clone(), interval: t.interval.clone(), ahead: t.ahead, retention: t.retention.clone(), healthy: t.healthy, lastPass: t.lastPass.clone(),
+        partitionCount: t.partitions.len().to_i32(), bytes: t.bytes, rows: t.rows, partitionsWithoutEstimate: t.partitionsWithoutEstimate,
+        oldestFrom: if t.partitions.is_empty() { .None } else { .Some(t.partitions[0].from.clone()) }, nextRemovalDue: next,
+    }
+}
+
+/// Every table, in the order in which they are declared.
+pub fn status(mut db: pg.Conn, tables: Vec<Table>) -> Vec<AdminPartitionTable> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let all: Vec<AdminPartitionTable> = []
+    for t in tables { all.push(look_at(mut db, t, placed(mut db, t)?)?) }
+    all
+}
+/// One table, by its name as declared or with its schema.
+pub fn table_status(mut db: pg.Conn, tables: Vec<Table>, name: str) -> AdminPartitionTable needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let (t, place) = declared(mut db, tables, name)?
+    look_at(mut db, t, place)?
+}
+
+// A partition that is dropped at this moment has no size any more.
+priv const SIZES: str = r"SELECT n.nspname, c.relname, pg_total_relation_size(c.oid)::bigint, CASE WHEN c.reltuples >= 0 THEN c.reltuples::bigint END
+FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE i.inhparent = to_regclass($1) ORDER BY c.relname"
+priv const ON_RECORD: str = r"SELECT partition_name, count(*)::int, sum(row_count)::bigint, sum(byte_count)::bigint, (extract(epoch FROM max(archived_at)) * 1000000)::bigint
+FROM fw_partition_archives WHERE table_name = $1 GROUP BY partition_name"
+priv const LAST: str = r"SELECT (extract(epoch FROM ended_at) * 1000000)::bigint, ensure_status, retention_status, archive_status, created, dropped, archived, pass_trigger, actor
+FROM fw_partition_passes WHERE table_name = $1"
+priv fn moment(r: seroni.data.Row, column: u64) -> str fails { seroni.data.BadColumn } { seroni.instant_text(std.time.Timestamp { ns: r.i64(column)? * 1000 }) }
+priv fn number(r: seroni.data.Row, column: u64) -> Option<i64> fails { seroni.data.BadColumn } {
+    let text = match r.opt_text(column)? { .Some(t) => t, .None => return .None }
+    .Some(std.num.parse_i64(text) ?? fail seroni.data.BadColumn { column, wanted: "a whole number" })
+}
+priv fn day_text(day: i64) -> str { seroni.instant_text(instant_of(day)) }
+
+priv fn look_at(mut db: pg.Conn, t: Table, place: Place) -> AdminPartitionTable needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let sizes = rows(mut db, seroni.data.Statement.new(SIZES).bind(place.sql()))?
+    let on_record = if place.archives { rows(mut db, seroni.data.Statement.new(ON_RECORD).bind(place.text()))? } else { [] }
+    let loose = detached(mut db, t, place)?
+    let last = if place.passes { rows(mut db, seroni.data.Statement.new(LAST).bind(place.text()))? } else { [] }
+    shown(t, place, sizes, on_record, loose, last, day_of(std.sys.Clock.wall())) catch { e => fail seroni.data.bad_column(e) }
+}
+priv fn shown(t: Table, place: Place, sizes: Vec<seroni.data.Row>, on_record: Vec<seroni.data.Row>, loose: Vec<(i64, str)>, last: Vec<seroni.data.Row>, today: i64) -> AdminPartitionTable fails { seroni.data.BadColumn } {
+    let out = AdminPartitionTable {
+        name: place.text(), key: key_of(t.by), interval: match t.interval { .Day => "DAY", .Week => "WEEK", .Month => "MONTH", .Year => "YEAR" }, ahead: t.ahead.to_i32(),
+        retention: retention_of(t.retention), healthy: false, partitions: [], detached: ["${place.schema}.$n" for (_, n) in loose], strays: [], bytes: 0, partitionsWithoutEstimate: 0,
+    }
+    let known: i64 = 0
+    let next = next_of(t.interval, start_of(t.interval, today))
+    for r in sizes {
+        let (schema, name) = (r.text(0)?, r.text(1)?)
+        let start = start_in(place.table, t.interval, name)
+        let .Some(bytes) = number(r, 2)? else { continue }
+        if schema != place.schema || start is .None { out.strays.push("$schema.$name"); continue }
+        let from = start ?? 0
+        let to = next_of(t.interval, from)
+        if from == next { out.healthy = true }
+        let p = AdminPartition { name, from: day_text(from), to: day_text(to), position: if from > today { "FUTURE" } else if to > today { "CURRENT" } else { "PAST" }, bytes, rows: number(r, 3)? }
+        if due_on(t, from) is .Some(day) { p.removalDue = .Some(day_text(day)) }
+        for a in on_record {
+            if a.text(0)? == p.name { p.archived = .Some(AdminPartitionArchived { objects: a.i64(1)?.to_i32(), rows: a.i64(2)?, bytes: a.i64(3)?, archivedAt: moment(a, 4)? }) }
+        }
+        if p.rows is .Some(n) { known += n } else { out.partitionsWithoutEstimate += 1 }
+        out.bytes += bytes
+        out.partitions.push(p)
+    }
+    if out.partitions.is_empty() || out.partitionsWithoutEstimate.to_i64() < out.partitions.len().to_i64() { out.rows = .Some(known) }
+    for l in last {
+        out.lastPass = .Some(AdminPartitionLastPass {
+            endedAt: moment(l, 0)?, ensure: l.text(1)?, retention: l.text(2)?, archive: l.text(3)?, created: l.i64(4)?.to_i32(), dropped: l.i64(5)?.to_i32(), archived: l.i64(6)?.to_i32(),
+            trigger: l.opt_text(7)?, actor: l.opt_text(8)?,
+        })
+    }
+    out
+}
+
+pub const MAX_ARCHIVES: i64 = 200
+priv const ARCHIVES: str = r"SELECT partition_name, count(*)::int, sum(row_count)::bigint, sum(byte_count)::bigint, (extract(epoch FROM max(archived_at)) * 1000000)::bigint,
+       coalesce(max(object_key) FILTER (WHERE part = 1), '')
+FROM fw_partition_archives WHERE table_name = $1 AND ($2 = '' OR partition_name < $2) GROUP BY partition_name ORDER BY partition_name DESC LIMIT $3"
+/// The archived partitions of a table, the newest first. `after` is the `nextCursor` of the page before, or empty.
+pub fn archives(mut db: pg.Conn, tables: Vec<Table>, name: str, after: str = "", limit: i64 = 50) -> PageAdminPartitionArchive needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    let (t, place) = declared(mut db, tables, name)?
+    if !place.archives { return PageAdminPartitionArchive { items: [] } }
+    let most = std.num.max(1, std.num.min(limit, MAX_ARCHIVES))
+    let found = rows(mut db, seroni.data.Statement.new(ARCHIVES).bind(place.text()).bind(after).bind(most + 1))?
+    listed(t, place, found, most.to_u64()) catch { e => fail seroni.data.bad_column(e) }
+}
+priv fn listed(t: Table, place: Place, found: Vec<seroni.data.Row>, most: u64) -> PageAdminPartitionArchive fails { seroni.data.BadColumn } {
+    let page = PageAdminPartitionArchive { items: [] }
+    for r in found {
+        if page.items.len() == most { page.nextCursor = .Some(page.items[most - 1].partition.clone()); break }
+        let a = AdminPartitionArchive { table: place.text(), partition: r.text(0)?, objects: r.i64(1)?.to_i32(), rows: r.i64(2)?, bytes: r.i64(3)?, archivedAt: moment(r, 4)?, key: r.text(5)? }
+        if start_in(place.table, t.interval, a.partition) is .Some(s) { a.from = .Some(day_text(s)); a.to = .Some(day_text(next_of(t.interval, s))) }
+        page.items.push(a)
+    }
+    page
+}

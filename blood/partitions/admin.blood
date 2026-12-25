@@ -1,0 +1,85 @@
+/// The operators' API for partitions, under `/api/admin/partitions` (partitions contract, section 13). A partition holds the rows of
+/// every client, so it is for operators of the platform only.
+namespace seroni.partitions
+
+@derive(std.Json, seroni.http.Described)
+pub struct AdminPartitionTableList { pub tables: Vec<AdminPartitionTableSummary> }
+@derive(std.Json, seroni.http.Described)
+priv struct AdminPartitionPassBody { @seroni.http.Described(max_length: 200) table: str = "" }
+/// `failed` has those of `ensure`, `retention` and `archive` that went wrong. The log has the reason.
+@derive(std.Json, seroni.http.Described)
+pub struct AdminPartitionPassResult { pub table: str, pub created: i64, pub dropped: i64, pub archived: i64, pub failed: Vec<str> }
+@derive(std.Json, seroni.http.Described)
+pub struct AdminPartitionPassResults { pub results: Vec<AdminPartitionPassResult> }
+@derive(std.Json, seroni.http.Described)
+priv struct AdminPartitionEnsureBody { @seroni.http.Described(format: "date-time") from: str, @seroni.http.Described(format: "date-time") to: str }
+/// `alreadyDue` are so old that the next pass removes them.
+@derive(std.Json, seroni.http.Described)
+pub struct AdminPartitionEnsureResult { pub created: i64, pub alreadyDue: i64 }
+
+/// `{application}:admin:partitions:{action}`, for the roles that you sync. Never give one to a role that administrators of a client hand out.
+pub fn admin_permission(application: str, action: str) -> str { "$application:admin:partitions:$action" }
+/// See the tables and archives; run a pass and make partitions.
+pub const ADMIN_ACTIONS: [str; 2] = ["view", "manage"]
+
+/// The routes, for the OpenAPI document as well.
+pub fn admin_routes(application: str) -> Vec<seroni.http.Route> {
+    let manage: seroni.http.Access = .Permission(admin_permission(application, "manage"))
+    let all = seroni.http.group("/api/admin/partitions", .Permission(admin_permission(application, "view"))).tag("admin").error(403, "FORBIDDEN", "this is for platform operators only")
+    let one = all.group("/{table}").error(404, "PARTITION_TABLE_NOT_FOUND", "no declared table has this name")
+    [
+        all.get("listAdminPartitions", "").describe("List the partitioned tables: declaration, health, last pass and totals").answers(200, seroni.http.model<AdminPartitionTableList>()),
+        all.post("runAdminPartitionPass", "/passes", manage).describe("Make and remove partitions now, of one table or all").takes(seroni.http.model<AdminPartitionPassBody>()).answers(200, seroni.http.model<AdminPartitionPassResults>())
+            .error(404, "PARTITION_TABLE_NOT_FOUND", "no declared table has this name").error(409, "PARTITION_PASS_RUNNING", "another pass is running; a manual pass is refused, never queued"),
+        one.get("getAdminPartitionTable", "").describe("Read one partitioned table with its partitions").answers(200, seroni.http.model<AdminPartitionTable>()),
+        one.get("listAdminPartitionArchives", "/archives").describe("List the archived partitions of a table, newest first")
+            .query(seroni.http.int32("limit").or("50")).query(seroni.http.text("after").optional()).answers(200, seroni.http.model<PageAdminPartitionArchive>()),
+        one.post("ensureAdminPartitions", "/ensure", manage).describe("Make the partitions of a time").takes(seroni.http.model<AdminPartitionEnsureBody>()).answers(200, seroni.http.model<AdminPartitionEnsureResult>())
+            .error(400, "PARTITION_RANGE_INVALID", "the range ends before it starts, or lies outside 1970 to 2200").error(400, "PARTITION_RANGE_TOO_LARGE", "the range needs more partitions than one call creates")
+            .error(409, "PARTITION_DETACHED_LEFTOVER", "a detached table has the name of a partition in the range"),
+    ]
+}
+
+/// Adds the operators' routes, for the same tables that `keep` looks after.
+pub layer WithAdmin(application: str, pool: sql.pg.Pool, tables: Vec<Table>): seroni.http.Api needs {
+    seroni.http.Api, seroni.objectstore.Stores, seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = around_routes()
+        for r in admin_routes(application) { all.push(r.clone()) }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if ![r.id.clone() for r in admin_routes(application)].contains(call.route) { return around_handle(call)? }
+        administer(pool, tables, call)?
+    }
+}
+priv fn around_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn around_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }
+
+priv fn administer(pool: sql.pg.Pool, tables: Vec<Table>, call: seroni.http.Call) -> http.Response needs {
+    seroni.objectstore.Stores, seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error, seroni.http.Refused } {
+    let cx = call.caller()?
+    if cx.tier != .Some("ANCHOR") { fail seroni.authorization("FORBIDDEN", "This is for platform operators only.") }
+    if call.route == "runAdminPartitionPass" {
+        // Before a connection is held here: a pass takes its own.
+        let b: AdminPartitionPassBody = call.json()?
+        let done = run_pass(pool, cx, tables, if b.table.is_empty() { .None } else { .Some(b.table.clone()) })?
+        return http.Response.json(200, AdminPartitionPassResults { results: [AdminPartitionPassResult { table: p.table.clone(), created: p.made.to_i64(), dropped: p.dropped.to_i64(), archived: p.archived.to_i64(), failed: p.failed.clone() } for p in done] })
+    }
+    let lease = seroni.data.take(pool) catch { e => fail broken("$e") }
+    defer seroni.data.give(pool, move lease)
+    if call.route == "listAdminPartitions" { return http.Response.json(200, AdminPartitionTableList { tables: [summary_of(t) for t in status(mut lease.conn, tables)?] }) }
+    let name = call.param("table")?
+    match call.route {
+        "getAdminPartitionTable" => http.Response.json(200, table_status(mut lease.conn, tables, name)?)
+        "listAdminPartitionArchives" => http.Response.json(200, archives(mut lease.conn, tables, name, call.query("after") ?? "", call.query_int("limit") ?? 50)?)
+        _ => {
+            let b: AdminPartitionEnsureBody = call.json()?
+            let done = ensure(mut lease.conn, cx, tables, name, moment_in("from", b.from)?, moment_in("to", b.to)?)?
+            http.Response.json(200, AdminPartitionEnsureResult { created: done.made.len().to_i64(), alreadyDue: done.already_due.to_i64() })
+        }
+    }
+}
+priv fn moment_in(field: str, text: str) -> std.time.Timestamp fails { seroni.http.Refused } { std.time.parse_rfc3339(text) catch { _ => fail seroni.http.invalid(field, "INVALID_INSTANT", "must be an RFC 3339 time") } }
