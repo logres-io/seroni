@@ -216,6 +216,7 @@ public final class ClientLifecycle {
         OpenApi.name(d, PurgeRecord.class, "AdminClientPurgeRecord");
         OpenApi.name(d, HookCount.class, "AdminClientHookCount");
         OpenApi.name(d, Reconciled.class, "AdminClientsReconciled");
+        OpenApi.name(d, ConfirmDateBody.class, "AdminClientConfirmDateBody");
         OpenApi.name(d, PurgeWithoutExportBody.class, "AdminClientPurgeWithoutExportBody");
         Admin.section(d, adminOps.section());
       }
@@ -489,7 +490,7 @@ public final class ClientLifecycle {
       Operation<NoBody, ClientList> list,
       Operation<NoBody, ClientDetail> get,
       Operation<NoBody, ClientView> retry,
-      Operation<NoBody, ClientView> confirm,
+      Operation<ConfirmDateBody, ClientView> confirm,
       Operation<NoBody, Reconciled> reconcile,
       Operation<NoBody, RunView> export,
       Operation<NoBody, ExportView> readExport,
@@ -528,8 +529,12 @@ public final class ClientLifecycle {
             .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
             .error(409, "NOTHING_TO_RESTART", "no failed transition waits for an operator")
             .build();
-    Operation<NoBody, ClientView> confirm =
-        Operation.post(ADMIN_BASE + "/{client}/confirm-date", ClientView.class)
+    Operation<ConfirmDateBody, ClientView> confirm =
+        Operation.post(
+                ADMIN_BASE + "/{client}/confirm-date",
+                Validator.of(ConfirmDateBody.class)
+                    .field("confirm", ConfirmDateBody::confirm, Rules.maxLength(100)),
+                ClientView.class)
             .id("confirmAdminClientPurgeDate")
             .summary("Confirm an offboarding date nearer than the minimum wait")
             .tag("admin")
@@ -537,6 +542,7 @@ public final class ClientLifecycle {
             .permission(manage)
             .operatorsOnly()
             .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
+            .error(422, "CONFIRMATION_MISMATCH", "the confirmation is not the client's code")
             .error(409, "NOTHING_TO_CONFIRM", "no offboarding date waits for a confirmation")
             .build();
     Operation<NoBody, Reconciled> reconcile =
@@ -698,6 +704,9 @@ public final class ClientLifecycle {
         a.confirm(),
         r -> {
           ClientId client = clientIn(r);
+          if (!client.value().equals(r.body().confirm())) {
+            return Outcome.failed(422, "CONFIRMATION_MISMATCH", "Type the client's code to confirm.");
+          }
           UseCaseResult<ClientEvent> out = registry.confirmPurgeDate(r.context(), client);
           return out instanceof UseCaseResult.Failed<ClientEvent> ? failed(out) : view(registry, client);
         });

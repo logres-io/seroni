@@ -135,6 +135,7 @@ const ExportView = Rec("ExportView", {
     }),
   ),
 });
+const ConfirmDateBody = Rec("AdminClientConfirmDateBody", { confirm: Text({ maxLength: 100 }) });
 const PurgeBody = Rec("AdminClientPurgeWithoutExportBody", { confirm: Text({ maxLength: 100 }) });
 
 const BASE = "/api/admin/clients";
@@ -249,9 +250,11 @@ export function clientsAdmin(application: ApplicationCode): ClientsAdmin {
     tags,
     auth: manage,
     params,
+    body: ConfirmDateBody,
     response: Client,
     errors: [
       NOT_FOUND,
+      { status: 422, code: "CONFIRMATION_MISMATCH", message: "the confirmation is not the client's code" },
       { status: 409, code: "NOTHING_TO_CONFIRM", message: "no offboarding date waits for a confirmation" },
     ],
   });
@@ -310,6 +313,14 @@ export function clientsAdmin(application: ApplicationCode): ClientsAdmin {
   const failed = (logger: Logger, op: string, e: LifecycleError): Result<never, ServiceError> => {
     if (e.kind !== "use-case") return internal(logger, op, e.kind, e.message);
     return e.error.httpStatus >= 500 ? internal(logger, op, e.error.code, e.error.message) : err(e.error);
+  };
+
+  /** The refusal when what the operator typed is not the client's code. */
+  const confirmed = (raw: string, typed: string): Result<never, ServiceError> | undefined => {
+    const client = clientOf(raw);
+    return client.ok && typed !== client.value
+      ? err(serviceError(422, "CONFIRMATION_MISMATCH", "Type the client's code to confirm."))
+      : undefined;
   };
 
   return {
@@ -371,7 +382,8 @@ export function clientsAdmin(application: ApplicationCode): ClientsAdmin {
         ),
         bind(
           confirmDate,
-          ({ ctx, params: p }) => act(confirmDate.id, p.client, (c) => registry.confirmPurgeDate(ctx, c)),
+          async ({ ctx, params: p, body }) =>
+            confirmed(p.client, body.confirm) ?? act(confirmDate.id, p.client, (c) => registry.confirmPurgeDate(ctx, c)),
           opts,
         ),
         bind(
@@ -416,13 +428,8 @@ export function clientsAdmin(application: ApplicationCode): ClientsAdmin {
         ),
         bind(
           purge,
-          async ({ ctx, params: p, body }) => {
-            const client = clientOf(p.client);
-            if (client.ok && body.confirm !== client.value) {
-              return err(serviceError(422, "CONFIRMATION_MISMATCH", "Type the client's code to confirm."));
-            }
-            return act(purge.id, p.client, (c) => registry.purgeWithoutExport(ctx, c));
-          },
+          async ({ ctx, params: p, body }) =>
+            confirmed(p.client, body.confirm) ?? act(purge.id, p.client, (c) => registry.purgeWithoutExport(ctx, c)),
           opts,
         ),
       ];

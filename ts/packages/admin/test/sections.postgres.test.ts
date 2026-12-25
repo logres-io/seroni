@@ -472,11 +472,12 @@ describe("the clients section", () => {
       assert.equal((await s.send(operator, "GET", `${base}/acme/export/files/orders/none.json`)).status, 404);
 
       for (const [act, code] of [["retry", "NOTHING_TO_RESTART"], ["confirm-date", "NOTHING_TO_CONFIRM"]] as const) {
-        const a = await s.send(operator, "POST", `${base}/acme/${act}`);
+        const a = await s.send(operator, "POST", `${base}/acme/${act}`, act === "confirm-date" ? { confirm: "acme" } : undefined);
         assert.deepEqual([a.status, a.code], [409, code]);
         const op = part.section.operations.find((o) => o.path === `${base}/{client}/${act}`);
         assert.ok(op?.errors?.some((e) => e.status === 409 && e.code === code), `the document of ${act}`);
       }
+      assert.equal((await s.send(operator, "POST", `${base}/acme/confirm-date`, { confirm: "acm" })).code, "CONFIRMATION_MISMATCH");
       assert.equal((await s.send(operator, "POST", `${base}/acme/purge-without-export`, { confirm: "acm" })).code, "CONFIRMATION_MISMATCH");
       assert.equal((await s.send(operator, "POST", `${base}/acme/purge-without-export`, { confirm: "acme" })).code, "NOTHING_TO_FORCE");
       const reconciled = await s.send(operator, "POST", `${base}/reconcile`);
@@ -484,7 +485,7 @@ describe("the clients section", () => {
 
       const user: Caller = { tier: "CLIENT", client: "acme", permissions: ["orders:admin:*:*"] };
       for (const [method, path, sent] of [
-        ["GET", base], ["GET", `${base}/acme`], ["POST", `${base}/acme/retry`], ["POST", `${base}/acme/confirm-date`],
+        ["GET", base], ["GET", `${base}/acme`], ["POST", `${base}/acme/retry`], ["POST", `${base}/acme/confirm-date`, { confirm: "acme" }],
         ["POST", `${base}/reconcile`], ["POST", `${base}/acme/export`], ["GET", `${base}/acme/export`], ["GET", file],
         ["POST", `${base}/acme/purge-without-export`, { confirm: "acme" }],
       ] as const) {

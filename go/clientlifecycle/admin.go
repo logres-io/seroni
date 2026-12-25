@@ -3,6 +3,7 @@ package clientlifecycle
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"time"
 
@@ -77,7 +78,7 @@ type ClientView struct {
 	PendingTransition      string    `json:"pendingTransition,omitzero"`
 	FailureCode            string    `json:"failureCode,omitzero"`
 	FailureAt              time.Time `json:"failureAt,omitzero"`
-	Failures               int       `json:"failures"`
+	Failures               int32     `json:"failures"`
 	UpdatedAt              time.Time `json:"updatedAt"`
 }
 
@@ -91,7 +92,7 @@ func ViewOf(c Client) ClientView {
 		PurgeAt: c.PurgeAt, DateConfirmedBy: c.DateConfirmedBy, ExportedAt: c.ExportedAt, ExportRunID: c.ExportRunID,
 		LatestExportRunID: c.LatestExportRunID, PurgeForcedBy: c.PurgeForcedBy, PurgeStartedAt: c.PurgeStartedAt,
 		KeyDestroyedAt: c.KeyDestroyedAt, PurgedAt: c.PurgedAt, RunID: c.RunID, RunTransition: c.RunTransition,
-		PendingTransition: c.PendingTransition, FailureCode: c.FailureCode, FailureAt: c.FailureAt, Failures: c.Failures,
+		PendingTransition: c.PendingTransition, FailureCode: c.FailureCode, FailureAt: c.FailureAt, Failures: int32(min(c.Failures, math.MaxInt32)),
 		UpdatedAt: c.UpdatedAt,
 	}
 }
@@ -101,10 +102,29 @@ type ClientList struct {
 	Items []ClientView `json:"items"`
 }
 
+// ReconciledView is what one pass of the reconcile did, as the admin section answers it.
+type ReconciledView struct {
+	Listed      int32 `json:"listed"`
+	Differences int32 `json:"differences"`
+	Failures    int32 `json:"failures"`
+	Purges      int32 `json:"purges"`
+	Reports     int32 `json:"reports"`
+}
+
+func reconciledView(r Reconciled) ReconciledView {
+	n := func(v int) int32 { return int32(min(v, math.MaxInt32)) }
+	return ReconciledView{Listed: n(r.Listed), Differences: n(r.Differences), Failures: n(r.Failures), Purges: n(r.Purges), Reports: n(r.Reports)}
+}
+
 // ClientDetail is one client with the proofs of its purges.
 type ClientDetail struct {
 	Client ClientView    `json:"client"`
 	Proofs []PurgeRecord `json:"proofs"`
+}
+
+// ConfirmDateBody confirms an offboarding date that is too near: the operator types the client's code.
+type ConfirmDateBody struct {
+	Confirm string `json:"confirm"`
 }
 
 // PurgeWithoutExportBody confirms a purge without an export: the operator types the client's code.
@@ -113,13 +133,14 @@ type PurgeWithoutExportBody struct {
 }
 
 type adminOperations struct {
-	listOp             httpfw.Operation[httpfw.NoBody, ClientList]
-	getOp              httpfw.Operation[httpfw.NoBody, ClientDetail]
-	retryOp, confirmOp httpfw.Operation[httpfw.NoBody, ClientView]
-	reconcileOp        httpfw.Operation[httpfw.NoBody, Reconciled]
-	exportOp           httpfw.Operation[httpfw.NoBody, longrun.RunView]
-	readExportOp       httpfw.Operation[httpfw.NoBody, ExportView]
-	purgeOp            httpfw.Operation[PurgeWithoutExportBody, ClientView]
+	listOp       httpfw.Operation[httpfw.NoBody, ClientList]
+	getOp        httpfw.Operation[httpfw.NoBody, ClientDetail]
+	retryOp      httpfw.Operation[httpfw.NoBody, ClientView]
+	confirmOp    httpfw.Operation[ConfirmDateBody, ClientView]
+	reconcileOp  httpfw.Operation[httpfw.NoBody, ReconciledView]
+	exportOp     httpfw.Operation[httpfw.NoBody, longrun.RunView]
+	readExportOp httpfw.Operation[httpfw.NoBody, ExportView]
+	purgeOp      httpfw.Operation[PurgeWithoutExportBody, ClientView]
 }
 
 var clientPath = httpfw.Path[string]("client")
@@ -135,7 +156,8 @@ func declareAdmin(adm *admin.Declared) *adminOperations {
 	httpfw.NameType[ClientDetail](web, "AdminClientDetail")
 	httpfw.NameType[PurgeRecord](web, "AdminClientPurgeRecord")
 	httpfw.NameType[HookCount](web, "AdminClientHookCount")
-	httpfw.NameType[Reconciled](web, "AdminClientsReconciled")
+	httpfw.NameType[ReconciledView](web, "AdminClientsReconciled")
+	httpfw.NameType[ConfirmDateBody](web, "AdminClientConfirmDateBody")
 	httpfw.NameType[PurgeWithoutExportBody](web, "AdminClientPurgeWithoutExportBody")
 	view, manage := permission(ViewPermission(app)), permission(ManagePermission(app))
 	o := &adminOperations{}
@@ -151,12 +173,14 @@ func declareAdmin(adm *admin.Declared) *adminOperations {
 		Path(clientPath).Permission(manage).OperatorsOnly().
 		Error(http.StatusNotFound, "CLIENT_NOT_FOUND", "the registry has no such client").
 		Error(http.StatusConflict, "NOTHING_TO_RESTART", "no failed transition waits for an operator").Build()
-	o.confirmOp = httpfw.PostNoBody[ClientView](adminBase+"/{client}/confirm-date").
+	o.confirmOp = httpfw.Post[ConfirmDateBody, ClientView](adminBase+"/{client}/confirm-date",
+		validate.Of(validate.FieldOf(func(b *ConfirmDateBody) *string { return &b.Confirm }, validate.MaxLength(100)))).
 		ID("confirmAdminClientPurgeDate").Summary("Confirm an offboarding date nearer than the minimum wait").Tag("admin").
 		Path(clientPath).Permission(manage).OperatorsOnly().
 		Error(http.StatusNotFound, "CLIENT_NOT_FOUND", "the registry has no such client").
+		Error(http.StatusUnprocessableEntity, "CONFIRMATION_MISMATCH", "the confirmation is not the client's code").
 		Error(http.StatusConflict, "NOTHING_TO_CONFIRM", "no offboarding date waits for a confirmation").Build()
-	o.reconcileOp = httpfw.PostNoBody[Reconciled](adminBase + "/reconcile").
+	o.reconcileOp = httpfw.PostNoBody[ReconciledView](adminBase + "/reconcile").
 		ID("reconcileAdminClients").Summary("Compare the registry with the platform's listing now").Tag("admin").
 		Permission(manage).OperatorsOnly().Build()
 	o.exportOp = httpfw.PostNoBody[longrun.RunView](adminBase+"/{client}/export").
@@ -255,9 +279,22 @@ func (r *Registry) bindAdmin(rt *httpfw.Routes, o *adminOperations) {
 		}
 	}
 	rt.Bind(httpfw.Handle(o.retryOp, act(r.RetryTransition)))
-	rt.Bind(httpfw.Handle(o.confirmOp, act(r.ConfirmPurgeDate)))
-	rt.Bind(httpfw.Handle(o.reconcileOp, func(ctx context.Context, _ fw.Context, _ httpfw.In[httpfw.NoBody]) (Reconciled, error) {
-		return r.Reconcile(ctx)
+	rt.Bind(httpfw.Handle(o.confirmOp, func(ctx context.Context, cx fw.Context, in httpfw.In[ConfirmDateBody]) (ClientView, error) {
+		_, client, err := operatorFor(cx, in.Params)
+		if err != nil {
+			return ClientView{}, err
+		}
+		if in.Body.Confirm != client.String() {
+			return ClientView{}, confirmationMismatch()
+		}
+		if err := r.ConfirmPurgeDate(ctx, cx, client); err != nil {
+			return ClientView{}, err
+		}
+		return r.view(ctx, client)
+	}))
+	rt.Bind(httpfw.Handle(o.reconcileOp, func(ctx context.Context, _ fw.Context, _ httpfw.In[httpfw.NoBody]) (ReconciledView, error) {
+		out, err := r.Reconcile(ctx)
+		return reconciledView(out), err
 	}))
 	rt.Bind(httpfw.Handle(o.exportOp, func(ctx context.Context, cx fw.Context, in httpfw.In[httpfw.NoBody]) (longrun.RunView, error) {
 		ocx, client, err := operatorFor(cx, in.Params)
@@ -292,7 +329,7 @@ func (r *Registry) bindAdmin(rt *httpfw.Routes, o *adminOperations) {
 			return ClientView{}, err
 		}
 		if in.Body.Confirm != client.String() {
-			return ClientView{}, httpfw.NewError(http.StatusUnprocessableEntity, "CONFIRMATION_MISMATCH", "Type the client's code to confirm.")
+			return ClientView{}, confirmationMismatch()
 		}
 		if err := r.PurgeWithoutExport(ctx, cx, client); err != nil {
 			return ClientView{}, err
@@ -313,6 +350,10 @@ func (r *Registry) bindAdmin(rt *httpfw.Routes, o *adminOperations) {
 		}
 		return r.redirectToFile(w, req, cx.ForClient(client), req.PathValue("hook"), req.PathValue("name"))
 	})
+}
+
+func confirmationMismatch() error {
+	return httpfw.NewError(http.StatusUnprocessableEntity, "CONFIRMATION_MISMATCH", "Type the client's code to confirm.")
 }
 
 // RetryTransition starts a client's failed transition again (an operator's act: cx is a platform

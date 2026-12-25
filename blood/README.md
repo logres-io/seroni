@@ -1029,7 +1029,7 @@ platform with `admin_permission(application, "view")` or `"manage"`:
 | `GET /` and `GET /{client}` | every client with its state, its last failure and its dates; one client with the proofs of its purges |
 | `POST /reconcile` | compare with the platform now |
 | `POST /{client}/retry` | begin a transition again that failed too often |
-| `POST /{client}/confirm-date` | let the purge keep a date that is nearer than `client-lifecycle.min-wait` |
+| `POST /{client}/confirm-date` | with the client's code in `confirm`: let the purge keep a date that is nearer than `client-lifecycle.min-wait` |
 | `POST /{client}/export`, `GET /{client}/export` and its files | an export for the client. Not there without `export_store` |
 | `POST /{client}/purge-without-export` | with the client's code in `confirm` |
 

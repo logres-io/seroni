@@ -968,6 +968,7 @@ try:
     listed = {c["client"]: c["state"] for c in desk("GET", "")[1]["items"]}
     check("an operator sees the clients", (listed["archive"], len(listed) > 3, desk("GET", "", tier=None)[1]["error"]), ("ACTIVE", True, "FORBIDDEN"))
     check("and compares them with the platform", (desk("POST", "/reconcile")[1]["listed"], desk("POST", "/archive/retry")[1]["error"], desk("POST", "/archive/purge-without-export", '{"confirm":"archive"}')[1]["error"], desk("POST", "/archive/purge-without-export", '{"confirm":"x"}')[0]), (len(clients), "NOTHING_TO_RESTART", "NOTHING_TO_FORCE", 422))
+    check("whose near date they confirm with its code", [desk("POST", "/archive/confirm-date", said)[1]["error"] for said in ('{"confirm":"x"}', '{"confirm":"archive"}')], ["CONFIRMATION_MISMATCH", "NOTHING_TO_CONFIRM"])
     # The tables that are cut into partitions hold the rows of every client, so they are for operators too.
     def cut(method, path="", body="", tier="ANCHOR"):
         r = raw(method, "/api/admin/partitions" + path, body, Content_Type="application/json", Authorization="Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:admin:partitions:view orders:admin:partitions:manage", "clients": ["clt_8:quiet"], "sub": "prn_desk", **({"tier": tier} if tier else {})}))

@@ -971,6 +971,14 @@ describe("client-lifecycle live PostgreSQL 18 integration", () => {
     assert.equal((await answer(await send(JSON.stringify({ confirm: "x".repeat(100) }))))[0], 422);
     const [plain, plainBody] = await answer(await send('{"confirm":"acme"}', "text/plain"));
     assert.deepEqual([plain, plainBody.error], [415, "UNSUPPORTED_MEDIA_TYPE"]);
+    // the date of a near purge asks for the code too
+    const date = "/api/admin/clients/acme/confirm-date";
+    for (const body of [{}, { confirm: "globex" }]) {
+      const [status, b] = await answer(await client.post(date, body, op));
+      assert.deepEqual([status, b.error], [422, "CONFIRMATION_MISMATCH"]);
+    }
+    const [none, noneBody] = await answer(await client.post(date, { confirm: "acme" }, op));
+    assert.deepEqual([none, noneBody.error], [409, "NOTHING_TO_CONFIRM"]);
     // the body is checked before the client is looked up, as a typed operation does
     const unknown = await client.post("/api/admin/clients/globex/purge-without-export", { confirm: "globex" }, op);
     // the use case's code, as Go's; a read of the row is the plain NOT_FOUND

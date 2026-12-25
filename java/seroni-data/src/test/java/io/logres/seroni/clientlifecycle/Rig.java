@@ -2,6 +2,8 @@ package io.logres.seroni.clientlifecycle;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.logres.seroni.admin.Admin;
+import io.logres.seroni.context.ApplicationCode;
 import io.logres.seroni.context.ClientId;
 import io.logres.seroni.context.Context;
 import io.logres.seroni.context.PrincipalId;
@@ -12,6 +14,9 @@ import io.logres.seroni.database.Database;
 import io.logres.seroni.database.Databases;
 import io.logres.seroni.doclinks.DocumentLinks;
 import io.logres.seroni.http.Routes;
+import io.logres.seroni.http.TestClient;
+import io.logres.seroni.http.TestResponse;
+import io.logres.seroni.http.openapi.OpenApi;
 import io.logres.seroni.http.ratelimit.KeyResolvers;
 import io.logres.seroni.http.ratelimit.MemoryRateLimiter;
 import io.logres.seroni.http.ratelimit.RateLimit;
@@ -144,7 +149,8 @@ final class Rig implements AutoCloseable {
       ObjectStores stores,
       @Nullable Protector protector,
       LongRuns runs,
-      ClientRegistry registry) {}
+      ClientRegistry registry,
+      Routes routes) {}
 
   final TestClock clock = new TestClock(T0);
   final Running<Services> app;
@@ -198,13 +204,18 @@ final class Rig implements AutoCloseable {
       Protector.declare(fw);
     }
     LongRuns.Declared lrDecl = LongRuns.declare(fw);
-    ClientLifecycle.Declared clDecl = ClientLifecycle.declare(fw).exportPermission(EXPORT_PERM).register();
+    ApplicationCode code = new ApplicationCode("orders");
+    Admin.Declared adminDecl = Admin.declare(fw, code);
+    ClientLifecycle.Declared clDecl =
+        ClientLifecycle.declare(fw).exportPermission(EXPORT_PERM).admin(code).register();
     DocumentLinks.declare(fw);
 
     this.app =
         fw.start(
             b -> {
               Routes routes = new Routes(b.config().environment());
+              routes.declare(OpenApi.operations(b));
+              adminDecl.mount(b, routes);
               Databases dbs = Databases.build(b);
               Database db = dbs.defaultInstance();
               UseCases useCases = UseCases.build(b, db);
@@ -270,7 +281,7 @@ final class Rig implements AutoCloseable {
                 }
                 connected.set(p);
               }
-              return new Services(db, partitions, stores, prot, runs, registry);
+              return new Services(db, partitions, stores, prot, runs, registry, routes);
             });
     Services s = app.services();
     this.registry = s.registry();
@@ -316,6 +327,14 @@ final class Rig implements AutoCloseable {
       }
     }
     return n;
+  }
+
+  /** Sends {@code json} to a path of the admin section as the platform operator. */
+  TestResponse post(String path, String json) {
+    return TestClient.of(app.services().routes(), r -> operator())
+        .post("/api/admin/clients" + path)
+        .jsonBody(json)
+        .send();
   }
 
   static Rig start(Options o, Path dir) throws Exception {

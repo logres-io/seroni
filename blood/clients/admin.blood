@@ -37,6 +37,8 @@ pub struct AdminClientList { pub items: Vec<AdminClient> }
 @derive(std.Json, seroni.http.Described)
 pub struct AdminClientDetail { pub client: AdminClient, pub proofs: Vec<PurgeRecord> }
 @derive(std.Json, seroni.http.Described)
+priv struct AdminClientConfirmDateBody { @seroni.http.Described(max_length: 100) confirm: str = "" }
+@derive(std.Json, seroni.http.Described)
 priv struct AdminClientPurgeWithoutExportBody { @seroni.http.Described(max_length: 100) confirm: str = "" }
 
 /// What a comparison did, `Reconciled` as JSON.
@@ -79,8 +81,8 @@ pub fn admin_routes(application: str) -> Vec<seroni.http.Route> {
         one.get("getAdminClient", "").describe("Read one client's row and the proofs of its purges").answers(200, seroni.http.model<AdminClientDetail>()),
         one.post("retryAdminClientTransition", "/retry", manage).describe("Start a failed transition of a client again").answers(200, seroni.http.model<AdminClient>())
             .error(409, "NOTHING_TO_RESTART", "no failed transition waits for an operator"),
-        one.post("confirmAdminClientPurgeDate", "/confirm-date", manage).describe("Confirm an offboarding date nearer than the minimum wait").answers(200, seroni.http.model<AdminClient>())
-            .error(409, "NOTHING_TO_CONFIRM", "no offboarding date waits for a confirmation"),
+        one.post("confirmAdminClientPurgeDate", "/confirm-date", manage).describe("Confirm an offboarding date nearer than the minimum wait").takes(seroni.http.model<AdminClientConfirmDateBody>())
+            .answers(200, seroni.http.model<AdminClient>()).error(422, "CONFIRMATION_MISMATCH", "the confirmation is not the client's code").error(409, "NOTHING_TO_CONFIRM", "no offboarding date waits for a confirmation"),
         one.post("startAdminClientExport", "/export", manage).describe("Start an export of everything the application holds of a client").answers(202, seroni.http.model<seroni.longrun.RunView>())
             .error(409, "CLIENT_NOT_EXPORTABLE", "the client's data cannot be exported in its state").error(409, seroni.longrun.LIMIT, "too many exports are in progress already"),
         one.route("getAdminClientExport", .Get, "/export", manage).describe("Read the latest export of a client: its state and its files").answers(200, seroni.http.model<ExportView>())
@@ -139,16 +141,21 @@ priv fn administer(runs: seroni.longrun.LongRuns, pool: sql.pg.Pool, call: seron
             return seroni.longrun.accepted(runs, mut lease.conn, inner, run)?
         }
         "retryAdminClientTransition" => restart(pool, cx, client)?
-        "confirmAdminClientPurgeDate" => confirm_purge_date(pool, cx, client)?
+        "confirmAdminClientPurgeDate" => {
+            let b: AdminClientConfirmDateBody = call.json()?
+            if b.confirm != client { fail mismatch() }
+            confirm_purge_date(pool, cx, client)?
+        }
         _ => {
             let b: AdminClientPurgeWithoutExportBody = call.json()?
-            // The other languages answer 422 to this one.
-            if b.confirm != client { fail seroni.http.Refused { status: 422, code: "CONFIRMATION_MISMATCH", message: "Type the client's code to confirm." } }
+            if b.confirm != client { fail mismatch() }
             purge_without_export(pool, cx, client, b.confirm)?
         }
     }
     http.Response.json(200, seen(pool, client)?)
 }
+/// 422 as in the other languages, where a refusal by a rule is a 409.
+priv fn mismatch() -> seroni.http.Refused { seroni.http.Refused { status: 422, code: "CONFIRMATION_MISMATCH", message: "Type the client's code to confirm." } }
 priv fn no_client() -> seroni.Error { seroni.not_found("CLIENT_NOT_FOUND", "There is no such client.") }
 priv fn seen(pool: sql.pg.Pool, client: str) -> AdminClient needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
     admin_view(find(pool, client)? ?? fail no_client())

@@ -311,6 +311,38 @@ class LifecycleTest {
   }
 
   @Test
+  void theActsThatCannotBeUndoneAskForTheClientsCode() throws Exception {
+    try (Rig r = rig()) {
+      r.platform().serve(ACME);
+      r.run();
+      r.failExport.set(true);
+      r.platform().offboard(ACME, T0.plus(DAY.multipliedBy(10)));
+      r.run();
+      for (String act : List.of("/acme/confirm-date", "/acme/purge-without-export")) {
+        for (String body :
+            List.of("{}", "{\"confirm\":\"\"}", "{\"confirm\":\"beta\"}", "{\"confirm\":\"ACME\"}")) {
+          var refused = r.post(act, body);
+          assertThat(refused.status()).as("%s with %s", act, body).isEqualTo(422);
+          assertThat(refused.body()).contains("CONFIRMATION_MISMATCH");
+        }
+      }
+      Client row = r.wantState(ACME, ClientState.OFFBOARDING);
+      assertThat(row.dateConfirmedBy()).isNull();
+      assertThat(row.purgeForcedBy()).isNull();
+      String typed = "{\"confirm\":\"acme\"}";
+      assertThat(r.post("/acme/confirm-date", typed).status()).isEqualTo(200);
+      var again = r.post("/acme/confirm-date", typed);
+      assertThat(again.status()).isEqualTo(409);
+      assertThat(again.body()).contains("NOTHING_TO_CONFIRM");
+      var forced = r.post("/acme/purge-without-export", typed);
+      assertThat(forced.status()).as(forced.body()).isEqualTo(200);
+      assertThat(forced.body())
+          .contains("\"dateConfirmedBy\":\"usr_operator\"")
+          .contains("\"purgeForcedBy\":\"usr_operator\"");
+    }
+  }
+
+  @Test
   void aNearDateWaitsAlsoWhenAnotherRunClearedItsFailure() throws Exception {
     try (Rig r = rig()) {
       r.platform().serve(ACME);

@@ -243,12 +243,28 @@ pub struct ClientDetail {
     pub proofs: Vec<PurgeRecord>,
 }
 
+/// Confirmation body for `POST /api/admin/clients/{client}/confirm-date`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ApiSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmDateBody {
+    /// Client code typed by the operator to confirm.
+    pub confirm: String,
+}
+
 /// Confirmation body for `POST /api/admin/clients/{client}/purge-without-export`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ApiSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PurgeWithoutExportBody {
     /// Client code typed by the operator to confirm.
     pub confirm: String,
+}
+
+fn confirmation_mismatch() -> HttpError {
+    HttpError::new(
+        422,
+        "CONFIRMATION_MISMATCH",
+        "Type the client's code to confirm.",
+    )
 }
 
 fn view_of_run(run: &Run) -> RunView {
@@ -706,8 +722,14 @@ impl ClientRegistry {
         .tag("admin")
         .require_permission(&manage_perm)
         .operators_only()
+        .body::<ConfirmDateBody>(None)
         .response::<ClientView>(200)
         .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
+        .error(
+            422,
+            "CONFIRMATION_MISMATCH",
+            "the confirmation is not the client's code",
+        )
         .error(
             409,
             "NOTHING_TO_CONFIRM",
@@ -847,6 +869,10 @@ impl ClientRegistry {
                 Box::pin(async move {
                     let cx = req_context(&req)?.clone();
                     let client = parse_client_path(&req)?;
+                    let body: ConfirmDateBody = req.json()?;
+                    if body.confirm != client.as_str() {
+                        return Err(confirmation_mismatch());
+                    }
                     reg.confirm_purge_date(&cx, &client)
                         .await
                         .map_err(|e| map_lifecycle_http(&e))?;
@@ -915,11 +941,7 @@ impl ClientRegistry {
                     let client = parse_client_path(&req)?;
                     let body: PurgeWithoutExportBody = req.json()?;
                     if body.confirm != client.as_str() {
-                        return Err(HttpError::new(
-                            422,
-                            "CONFIRMATION_MISMATCH",
-                            "Type the client's code to confirm.",
-                        ));
+                        return Err(confirmation_mismatch());
                     }
                     reg.purge_without_export(&cx, &client)
                         .await

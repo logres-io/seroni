@@ -40,8 +40,8 @@ pub use hooks::{
     Kept, Manifest,
 };
 pub use http::{
-    ClientDetail, ClientList, ClientView, ExportView, PurgeWithoutExportBody, SECTION_ID,
-    manage_permission, view_permission,
+    ClientDetail, ClientList, ClientView, ConfirmDateBody, ExportView, PurgeWithoutExportBody,
+    SECTION_ID, manage_permission, view_permission,
 };
 pub use module::{
     ClientLifecycleDeclared, ClientLifecycleModule, ClientRegistry, ClientRegistryBuilder,

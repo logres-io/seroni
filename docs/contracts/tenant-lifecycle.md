@@ -822,7 +822,8 @@ metrics module refuses a gauge name ending in `_seconds`, so the unit is in the 
     export and its files, the proofs of earlier purges;
   - actions (`manage`): start a failed transition again; run the reconcile now; start an export;
     confirm a date that is too near; start a purge without an export. The last two ask for the
-    client's code to be typed, and every action is a use case with its audit row.
+    client's code to be typed (`{"confirm": "<code>"}`), and every action is a use case with its
+    audit row.
   - an action that the client's state does not allow is a broken business rule, so `409`
     (`NOTHING_TO_RESTART`, `NOTHING_TO_CONFIRM`, `NOTHING_TO_FORCE`, `CLIENT_NOT_EXPORTABLE`); a code
     typed wrongly is `422 CONFIRMATION_MISMATCH`.
@@ -1175,8 +1176,9 @@ only; a purge run fails when the remainder exceeds what is kept with a stated ba
     its purge prefixes.
 13. **The admin section** is operations under `/api/admin/clients` (list, one client, retry,
     confirm the date, reconcile, start and read an export, its files, purge without an export),
-    operators only, with no page yet. The two irreversible acts take the client's code typed in
-    the body.
+    operators only, with no page yet. The two irreversible acts (confirm the date, purge without
+    an export) take the client's code typed in the body, `{"confirm": "<code>"}`, in every
+    language since 2026-12-25; before that, confirming the date took no body.
 14. **The metric** `fw_client_lifecycle_platform_age` (section 13).
 15. **The subscription's maximum age** is the platform's default; a delivery deferred for longer
     expires (section 20, question 4). It is not a setting.

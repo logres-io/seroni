@@ -3,17 +3,21 @@ package clientlifecycle_test
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"seroni.logres.io/go/admin"
 	"seroni.logres.io/go/clientlifecycle"
 	"seroni.logres.io/go/clientlifecycle/clientlifecycletest"
 	"seroni.logres.io/go/database"
@@ -114,6 +118,7 @@ type rig struct {
 	prot     *protect.Protector
 	platform *clientlifecycletest.Platform
 	parts    *partitions.Partitions
+	handler  http.Handler
 
 	onboarded  atomic.Int32
 	suspended  atomic.Int32
@@ -137,7 +142,7 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 	r := &rig{t: t, clock: fwtest.NewClock(t0), logs: &logBuf{}}
 	env := map[string]string{
 		"APP_ENV": "test", "DATABASE_INSTANCES_MAIN_URL": dbURL,
-		"LONGRUN_REPAIR_INTERVAL": "0s",
+		"LONGRUN_REPAIR_INTERVAL": "0s", "HTTP_HOST": "127.0.0.1", "HTTP_PORT": "0",
 	}
 	maps.Copy(env, o.env)
 	dir := t.TempDir()
@@ -153,7 +158,8 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 	ld := locks.Declare(app)
 	prd := protect.Declare(app, note)
 	runsDecl := longrun.Declare(app, web)
-	cl := clientlifecycle.Declare(app, web, clientlifecycle.ExportPermission(exportPerm))
+	adm := admin.Declare(web, fw.MustApplicationCode("orders"))
+	cl := clientlifecycle.Declare(app, web, clientlifecycle.ExportPermission(exportPerm), clientlifecycle.WithAdmin(adm))
 	run, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
 		dbs, err := database.Connect(ctx, b, dbDecl)
 		if err != nil {
@@ -221,6 +227,15 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 		if err := hooks(r); err != nil {
 			return nil, err
 		}
+		skeleton, err := adm.Build(b)
+		if err != nil {
+			return nil, err
+		}
+		srv, err := httpfw.NewServer(b, web, []*httpfw.Routes{skeleton, r.runs.Routes(), r.registry.Routes()}, httpfw.WithResolver(asOperator{}))
+		if err != nil {
+			return nil, err
+		}
+		r.handler = srv.Handler()
 		r.metrics = b.Metrics()
 		if o.static == nil {
 			if r.platform, err = clientlifecycletest.New(r.registry, r.runs, db, r.clock, "orders"); err != nil {
@@ -242,6 +257,27 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 		}
 	}
 	return r, nil
+}
+
+// asOperator makes every request one of the platform operator.
+type asOperator struct{}
+
+func (asOperator) Resolve(*http.Request) (fw.Context, error) { return operator(), nil }
+
+// post sends body to a path of the admin section and returns "status code".
+func (r *rig) post(path, body string) string {
+	r.t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/clients"+path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.handler.ServeHTTP(rec, req)
+	var out struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		r.t.Fatalf("%s: %d %q: %v", path, rec.Code, rec.Body.String(), err)
+	}
+	return strings.TrimSpace(fmt.Sprintf("%d %s", rec.Code, out.Error))
 }
 
 // awaitFirstFill waits for the module's fill loop to finish its first pass, which it starts at

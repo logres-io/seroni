@@ -36,7 +36,7 @@ test "operators see every client, and act on one" {
             Told.put("beta", active_one("clt_2", 1))
             // Nobody else gets in, and who may only see does nothing.
             for (method, path) in [("GET", ""), ("GET", "/acme"), ("POST", "/reconcile"), ("POST", "/acme/retry"), ("POST", "/acme/confirm-date"), ("POST", "/acme/export"), ("GET", "/acme/export"), ("GET", "/acme/export/files/papers/all.txt"), ("POST", "/acme/purge-without-export")] {
-                let body = if path.ends_with("without-export") { "{\"confirm\":\"acme\"}" } else { "" }
+                let body = if path.ends_with("without-export") || path.ends_with("confirm-date") { "{\"confirm\":\"acme\"}" } else { "" }
                 assert said(visit("own", method, path, body)) == "403 FORBIDDEN"
                 assert visit("nobody", method, path, body).status == 403
                 if method == "POST" || path.contains("export") { assert visit("view", method, path, body).status == 403 }
@@ -50,9 +50,9 @@ test "operators see every client, and act on one" {
             for path in ["/nobody", "/_platform"] { assert said(visit("manage", "POST", "$path/retry")) == "404 CLIENT_NOT_FOUND" }
             // What its state does not allow.
             let force = "/acme/purge-without-export"
-            assert said(visit("manage", "POST", "/acme/retry")) == "409 NOTHING_TO_RESTART" && said(visit("manage", "POST", "/acme/confirm-date")) == "409 NOTHING_TO_CONFIRM"
+            assert said(visit("manage", "POST", "/acme/retry")) == "409 NOTHING_TO_RESTART" && said(visit("manage", "POST", "/acme/confirm-date", "{\"confirm\":\"acme\"}")) == "409 NOTHING_TO_CONFIRM"
             assert said(visit("manage", "POST", force, "{\"confirm\":\"acme\"}")) == "409 NOTHING_TO_FORCE"
-            for body in ["{}", "{\"confirm\":\"beta\"}", "{\"confirm\":\"ACME\"}"] { assert said(visit("manage", "POST", force, body)) == "422 CONFIRMATION_MISMATCH" }
+            for body in ["{}", "{\"confirm\":\"beta\"}", "{\"confirm\":\"ACME\"}"] { for act in [force.clone(), "/acme/confirm-date"] { assert said(visit("manage", "POST", act, body)) == "422 CONFIRMATION_MISMATCH" } }
 
             // An export, which is the client's.
             assert said(visit("manage", "GET", "/beta/export")) == "404 NOT_FOUND"
@@ -69,7 +69,7 @@ test "operators see every client, and act on one" {
             Told.put("acme", leaving("clt_1", 2, 3))
             let _ = reconcile(pool)?
             assert visit("view", "GET", "/acme").body.contains("\"failureCode\":\"DATE_TOO_NEAR\"")
-            let confirmed = visit("manage", "POST", "/acme/confirm-date")
+            let confirmed = visit("manage", "POST", "/acme/confirm-date", "{\"confirm\":\"acme\"}")
             assert confirmed.status == 200 && confirmed.body.contains("\"dateConfirmedBy\":\"prn_boss\"") && confirmed.body.contains("\"offboardingId\":\"cof_1\"") && !confirmed.body.contains("failureCode")
             let forced = visit("manage", "POST", "/acme/purge-without-export", "{\"confirm\":\"acme\"}")
             assert forced.status == 200 && forced.body.contains("\"state\":\"PURGING\"") && forced.body.contains("\"purgeForcedBy\":\"prn_boss\"")

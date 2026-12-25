@@ -27,6 +27,7 @@ import { hookCountJson, type HookCountJson, type PurgeRecord } from "./store.ts"
 export const SECTION_ID = "clients";
 export const ADMIN_BASE_PATH = "/api/admin/clients";
 const PURGE = "/purge-without-export";
+const CONFIRM_DATE = "/confirm-date";
 
 /** Returns the admin view permission: `{application}:admin:clients:view`. */
 export function viewPermission(application: string): Permission {
@@ -202,11 +203,14 @@ function downloadToResponse(dl: ExportFileDownload): Response {
 const noSuchClient = (): Response =>
   problem(serviceError(404, "NOT_FOUND", "There is no such client."));
 
+const confirmationMismatch = (): Response =>
+  problem(serviceError(422, "CONFIRMATION_MISMATCH", "Type the client's code to confirm."));
+
 const operatorsOnly = (message = "this is for platform operators only"): Response =>
   problem(serviceError(403, "FORBIDDEN", message));
 
-/** `@seroni/admin`'s typed body of the purge (Go's PurgeWithoutExportBody: MaxLength(100)). */
-const PurgeBody = Rec("AdminClientPurgeWithoutExportBody", { confirm: Text({ maxLength: 100 }) });
+/** `@seroni/admin`'s typed body of the two acts that ask for the client's code (Go's ConfirmDateBody and PurgeWithoutExportBody: MaxLength(100)). */
+const ConfirmBody = Rec("AdminClientConfirmBody", { confirm: Text({ maxLength: 100 }) });
 
 /** The `confirm` of the body `{"confirm":"<client code>"}`, read as the typed operation reads it. */
 async function readConfirm(req: Request, limit: number): Promise<Result<string, ServiceError>> {
@@ -215,7 +219,7 @@ async function readConfirm(req: Request, limit: number): Promise<Result<string, 
   }
   const bytes = await readBody(req, limit);
   if (!bytes.ok) return bytes;
-  const body = decodeJsonBody(PurgeBody, bytes.value);
+  const body = decodeJsonBody(ConfirmBody, bytes.value);
   return body.ok ? ok((body.value as { readonly confirm: string }).confirm) : body;
 }
 
@@ -321,7 +325,7 @@ export function adminRoutes(
           return operatorsOnly();
         }
         // a typed operation's order (Go's): the body is read before the client is looked up
-        const confirm = path === PURGE ? await readConfirm(req, c.maxBodyBytes) : ok("");
+        const confirm = path === PURGE || path === CONFIRM_DATE ? await readConfirm(req, c.maxBodyBytes) : ok("");
         if (!confirm.ok) return problem(confirm.error);
         const client = ClientId.parse(c.params["client"] ?? "");
         if (!client.ok || ClientId.isPlatform(client.value)) return noSuchClient();
@@ -364,21 +368,20 @@ export function adminRoutes(
     clientRoute("POST", "/retry", manage, async (ctx, client) =>
       acted(client, await registry.retryTransition(ctx, client)),
     ),
-    clientRoute("POST", "/confirm-date", manage, async (ctx, client) =>
-      acted(client, await registry.confirmPurgeDate(ctx, client)),
+    clientRoute("POST", CONFIRM_DATE, manage, async (ctx, client, confirm) =>
+      confirm === client
+        ? acted(client, await registry.confirmPurgeDate(ctx, client))
+        : confirmationMismatch(),
     ),
     clientRoute("POST", "/export", manage, (ctx) => startExport(registry, ctx)),
     clientRoute("GET", "/export", manage, (ctx) => readExport(registry, ctx)),
     clientRoute("GET", "/export/files/{hook}/{name}", manage, (ctx, _client, _confirm, params) =>
       readExportFile(registry, ctx, params),
     ),
-    clientRoute("POST", PURGE, manage, async (ctx, client, confirm) => {
-      if (confirm !== client) {
-        return problem(
-          serviceError(422, "CONFIRMATION_MISMATCH", "Type the client's code to confirm."),
-        );
-      }
-      return acted(client, await registry.purgeWithoutExport(ctx, client));
-    }),
+    clientRoute("POST", PURGE, manage, async (ctx, client, confirm) =>
+      confirm === client
+        ? acted(client, await registry.purgeWithoutExport(ctx, client))
+        : confirmationMismatch(),
+    ),
   ];
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -341,6 +343,47 @@ func TestADateNearerThanTheMinimumWaitWaitsForAnOperator(t *testing.T) {
 		t.Fatalf("proof of a confirmed date: %+v", proofs)
 	}
 	_ = row
+}
+
+func TestTheActsThatCannotBeUndoneAskForTheClientsCode(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	r.platform.Serve(acme)
+	r.run()
+	r.failExport.Store(true)
+	r.platform.Offboard(acme, t0.Add(10*day))
+	r.run()
+	for _, act := range []string{"/acme/confirm-date", "/acme/purge-without-export"} {
+		for _, body := range []string{`{}`, `{"confirm":""}`, `{"confirm":"beta"}`, `{"confirm":"ACME"}`} {
+			if got := r.post(act, body); got != "422 CONFIRMATION_MISMATCH" {
+				t.Errorf("%s with %s: %s", act, body, got)
+			}
+		}
+	}
+	if row := r.wantState(acme, clientlifecycle.Offboarding); row.DateConfirmedBy != "" || row.PurgeForcedBy != "" {
+		t.Fatalf("confirmed by a wrong code: %+v", row)
+	}
+	const typed = `{"confirm":"acme"}`
+	for _, c := range [][2]string{{"/acme/confirm-date", "200"}, {"/acme/confirm-date", "409 NOTHING_TO_CONFIRM"}, {"/acme/purge-without-export", "200"}} {
+		if got := r.post(c[0], typed); got != c[1] {
+			t.Errorf("%s: %s, want %s", c[0], got, c[1])
+		}
+	}
+	if row := r.state(acme); row.DateConfirmedBy != "usr_operator" || row.PurgeForcedBy != "usr_operator" {
+		t.Fatalf("after the right code: %+v", row)
+	}
+}
+
+func TestTheReconcileOfTheAdminSectionAnswersItsCounts(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	r.platform.Serve(acme)
+	r.run()
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/clients/reconcile", http.NoBody)
+	rec := httptest.NewRecorder()
+	r.handler.ServeHTTP(rec, req)
+	const want = `{"listed":1,"differences":0,"failures":0,"purges":0,"reports":0}`
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+		t.Fatalf("%d %s, want %s", rec.Code, got, want)
+	}
 }
 
 func TestANearDateWaitsAlsoWhenAnotherRunClearedItsFailure(t *testing.T) {

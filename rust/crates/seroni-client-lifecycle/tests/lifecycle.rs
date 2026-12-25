@@ -1237,7 +1237,7 @@ async fn http_gate_auth_open_to_held_export_download_and_admin_routes() {
         Method::POST,
         "/api/admin/clients/acme/confirm-date",
         &operator_cookie,
-        None,
+        Some(json!({ "confirm": "acme" })),
     )
     .await;
     assert_eq!(resp.status, StatusCode::CONFLICT);
@@ -1264,7 +1264,19 @@ async fn http_gate_auth_open_to_held_export_download_and_admin_routes() {
         Method::POST,
         "/api/admin/clients/acme/confirm-date",
         &operator_cookie,
-        None,
+        Some(json!({ "confirm": "beta" })),
+    )
+    .await;
+    assert_eq!(resp.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(String::from_utf8_lossy(&resp.body).contains("CONFIRMATION_MISMATCH"));
+    let row = rig.registry.state(&cid("acme")).await.unwrap().unwrap();
+    assert!(row.date_confirmed_by.is_none());
+
+    let resp = send_with_cookie(
+        Method::POST,
+        "/api/admin/clients/acme/confirm-date",
+        &operator_cookie,
+        Some(json!({ "confirm": "acme" })),
     )
     .await;
     assert_eq!(resp.status, StatusCode::OK);
