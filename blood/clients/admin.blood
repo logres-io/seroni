@@ -1,0 +1,155 @@
+/// The operators' API for clients, under `/api/admin/clients` (client lifecycle contract, section 13). Every client is in it, so it is for
+/// operators of the platform only. It does not suspend, return or offboard a client: that is done on the platform.
+namespace seroni.clients
+
+/// A client's row as an operator sees it.
+@derive(std.Json, seroni.http.Described)
+pub struct AdminClient {
+    pub client: str,
+    @std.Json(omit_empty: true) pub platformId: Option<str>,
+    pub state: str, pub platformEntitled: bool,
+    @std.Json(omit_empty: true) pub platformStatus: Option<str>,
+    pub platformRevision: i64, pub platformCheckedAt: str, pub firstSeenAt: str,
+    @std.Json(omit_empty: true) pub onboardedAt: Option<str>,
+    @std.Json(omit_empty: true) pub suspendedAt: Option<str>,
+    @std.Json(omit_empty: true) pub resumedAt: Option<str>,
+    @std.Json(omit_empty: true) pub offboardingId: Option<str>,
+    @std.Json(omit_empty: true) pub offboardingAnnouncedAt: Option<str>,
+    @std.Json(omit_empty: true) pub offboardDate: Option<str>,
+    @std.Json(omit_empty: true) pub purgeAt: Option<str>,
+    @std.Json(omit_empty: true) pub dateConfirmedBy: Option<str>,
+    @std.Json(omit_empty: true) pub exportedAt: Option<str>,
+    @std.Json(omit_empty: true) pub exportRunId: Option<str>,
+    @std.Json(omit_empty: true) pub latestExportRunId: Option<str>,
+    @std.Json(omit_empty: true) pub purgeForcedBy: Option<str>,
+    @std.Json(omit_empty: true) pub purgeStartedAt: Option<str>,
+    @std.Json(omit_empty: true) pub keyDestroyedAt: Option<str>,
+    @std.Json(omit_empty: true) pub purgedAt: Option<str>,
+    @std.Json(omit_empty: true) pub runId: Option<str>,
+    @std.Json(omit_empty: true) pub runTransition: Option<str>,
+    @std.Json(omit_empty: true) pub pendingTransition: Option<str>,
+    @std.Json(omit_empty: true) pub failureCode: Option<str>,
+    @std.Json(omit_empty: true) pub failureAt: Option<str>,
+    pub failures: i64, pub updatedAt: str,
+}
+@derive(std.Json, seroni.http.Described)
+pub struct AdminClientList { pub items: Vec<AdminClient> }
+@derive(std.Json, seroni.http.Described)
+pub struct AdminClientDetail { pub client: AdminClient, pub proofs: Vec<PurgeRecord> }
+@derive(std.Json, seroni.http.Described)
+priv struct AdminClientPurgeWithoutExportBody { @seroni.http.Described(max_length: 100) confirm: str = "" }
+
+/// What a comparison did, `Reconciled` as JSON.
+@derive(std.Json, seroni.http.Described)
+pub struct AdminClientsReconciled { pub listed: i64, pub differences: i64, pub failures: i64, pub purges: i64, pub reports: i64, pub failed: i64 }
+
+priv fn when(t: Option<std.time.Timestamp>) -> Option<str> { match t { .Some(x) => .Some(seroni.instant_text(x)), .None => .None } }
+priv fn filled(s: str) -> Option<str> { if s.is_empty() { .None } else { .Some(s.clone()) } }
+priv fn admin_view(c: Client) -> AdminClient {
+    let view = AdminClient {
+        client: c.code.clone(), platformId: filled(c.platform_id), state: c.state.text(), platformEntitled: c.entitled, platformStatus: filled(c.status), platformRevision: c.revision,
+        platformCheckedAt: seroni.instant_text(c.checked), firstSeenAt: seroni.instant_text(c.first_seen), onboardedAt: when(c.onboarded), suspendedAt: when(c.suspended), resumedAt: when(c.resumed),
+        offboardingId: .None, offboardingAnnouncedAt: .None, offboardDate: .None, purgeAt: when(c.purge_at), dateConfirmedBy: c.date_confirmed_by.clone(),
+        exportedAt: when(c.exported), exportRunId: c.export_run.clone(), latestExportRunId: c.latest_export_run.clone(), purgeForcedBy: c.purge_forced_by.clone(),
+        purgeStartedAt: when(c.purge_started), keyDestroyedAt: when(c.key_destroyed), purgedAt: when(c.purged), runId: c.run.clone(), runTransition: c.run_transition.clone(),
+        pendingTransition: c.pending_transition.clone(), failureCode: c.failure.clone(), failureAt: when(c.failed), failures: c.failures, updatedAt: seroni.instant_text(c.updated),
+    }
+    if c.leaving is .Some(o) {
+        view.offboardingId = .Some(o.id.clone())
+        view.offboardingAnnouncedAt = .Some(seroni.instant_text(o.announced))
+        view.offboardDate = .Some(seroni.instant_text(o.date))
+    }
+    view
+}
+
+/// `{application}:admin:clients:{action}`, for the roles that you sync.
+pub fn admin_permission(application: str, action: str) -> str { "$application:admin:clients:$action" }
+/// See the clients; act on one.
+pub const ADMIN_ACTIONS: [str; 2] = ["view", "manage"]
+priv const ADMIN_FILE: str = "getAdminClientExportFile"
+
+/// The routes, for the OpenAPI document as well.
+pub fn admin_routes(application: str) -> Vec<seroni.http.Route> {
+    let manage: seroni.http.Access = .Permission(admin_permission(application, "manage"))
+    let all = seroni.http.group("/api/admin/clients", .Permission(admin_permission(application, "view"))).tag("admin").error(403, "FORBIDDEN", "this is for platform operators only")
+    let one = all.group("/{client}").error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
+    [
+        all.get("listAdminClients", "").describe("List the clients the application serves and their states").answers(200, seroni.http.model<AdminClientList>()),
+        all.post("reconcileAdminClients", "/reconcile", manage).describe("Compare the registry with the platform's listing now").answers(200, seroni.http.model<AdminClientsReconciled>()),
+        one.get("getAdminClient", "").describe("Read one client's row and the proofs of its purges").answers(200, seroni.http.model<AdminClientDetail>()),
+        one.post("retryAdminClientTransition", "/retry", manage).describe("Start a failed transition of a client again").answers(200, seroni.http.model<AdminClient>())
+            .error(409, "NOTHING_TO_RESTART", "no failed transition waits for an operator"),
+        one.post("confirmAdminClientPurgeDate", "/confirm-date", manage).describe("Confirm an offboarding date nearer than the minimum wait").answers(200, seroni.http.model<AdminClient>())
+            .error(409, "NOTHING_TO_CONFIRM", "no offboarding date waits for a confirmation"),
+        one.post("startAdminClientExport", "/export", manage).describe("Start an export of everything the application holds of a client").answers(202, seroni.http.model<seroni.longrun.RunView>())
+            .error(409, "CLIENT_NOT_EXPORTABLE", "the client's data cannot be exported in its state").error(409, seroni.longrun.LIMIT, "too many exports are in progress already"),
+        one.route("getAdminClientExport", .Get, "/export", manage).describe("Read the latest export of a client: its state and its files").answers(200, seroni.http.model<ExportView>())
+            .error(404, "NOT_FOUND", "the client has no export"),
+        one.post("purgeAdminClientWithoutExport", "/purge-without-export", manage).describe("Let the purge of an offboarding start without its export").takes(seroni.http.model<AdminClientPurgeWithoutExportBody>())
+            .answers(200, seroni.http.model<AdminClient>()).error(422, "CONFIRMATION_MISMATCH", "the confirmation is not the client's code").error(409, "NOTHING_TO_FORCE", "the client is not offboarding without an export"),
+    ]
+}
+
+/// Adds the operators' routes. Without a store for exports, those of exports are not there.
+pub layer WithAdmin(runs: seroni.longrun.LongRuns, pool: sql.pg.Pool): seroni.http.Api needs {
+    seroni.http.Api, Hooks, Registry, Source, seroni.objectstore.Stores, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = around_routes()
+        for r in served_routes() { all.push(r.clone()) }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if ![r.id.clone() for r in served_routes()].contains(call.route) { return around_handle(call)? }
+        administer(runs, pool, call)?
+    }
+}
+priv fn served_routes() -> Vec<seroni.http.Route> needs { Registry } {
+    let l = Registry.rules()
+    let exports = l.export_store.is_some()
+    let all = [r.clone() for r in admin_routes(l.application) if exports || !r.pattern.ends_with("/export")]
+    if exports { all.push(seroni.http.get(ADMIN_FILE, "/api/admin/clients/{client}/export/files/{hook}/{name}", .Permission(admin_permission(l.application, "manage")))) }
+    all
+}
+
+priv fn administer(runs: seroni.longrun.LongRuns, pool: sql.pg.Pool, call: seroni.http.Call) -> http.Response needs {
+    Hooks, Registry, Source, seroni.objectstore.Stores, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error, seroni.http.Refused } {
+    let cx = call.caller()?
+    if cx.tier != .Some("ANCHOR") { fail seroni.authorization("FORBIDDEN", "This is for platform operators only.") }
+    if call.route == "listAdminClients" { return http.Response.json(200, AdminClientList { items: [admin_view(c) for c in every(pool)?] }) }
+    if call.route == "reconcileAdminClients" {
+        let r = reconcile(pool, cx.trace)?
+        return http.Response.json(200, AdminClientsReconciled { listed: r.listed.to_i64(), differences: r.differences.to_i64(), failures: r.failures.to_i64(), purges: r.purges.to_i64(), reports: r.reports.to_i64(), failed: r.failed.to_i64() })
+    }
+    let client = call.param("client")?
+    if client == seroni.PLATFORM_CLIENT { fail no_client() }
+    let inner = cx.clone()
+    inner.client = client.clone()
+    match call.route {
+        "getAdminClient" => return http.Response.json(200, AdminClientDetail { client: seen(pool, client)?, proofs: proofs(pool, client)? })
+        "getAdminClientExport" => return http.Response.json(200, latest_export(runs, pool, inner)?)
+        "getAdminClientExportFile" => return export_file(pool, inner, call.param("hook")?, call.param("name")?)?
+        "startAdminClientExport" => {
+            let run = start_export(pool, cx, client)?
+            let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+            defer seroni.data.give(pool, move lease)
+            return seroni.longrun.accepted(runs, mut lease.conn, inner, run)?
+        }
+        "retryAdminClientTransition" => restart(pool, cx, client)?
+        "confirmAdminClientPurgeDate" => confirm_purge_date(pool, cx, client)?
+        _ => {
+            let b: AdminClientPurgeWithoutExportBody = call.json()?
+            // The other languages answer 422 to this one.
+            if b.confirm != client { fail seroni.http.Refused { status: 422, code: "CONFIRMATION_MISMATCH", message: "Type the client's code to confirm." } }
+            purge_without_export(pool, cx, client, b.confirm)?
+        }
+    }
+    http.Response.json(200, seen(pool, client)?)
+}
+priv fn no_client() -> seroni.Error { seroni.not_found("CLIENT_NOT_FOUND", "There is no such client.") }
+priv fn seen(pool: sql.pg.Pool, client: str) -> AdminClient needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    admin_view(find(pool, client)? ?? fail no_client())
+}

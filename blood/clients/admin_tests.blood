@@ -1,0 +1,93 @@
+/// The operators' routes, asked as a browser would.
+namespace seroni.clients
+
+/// `Authorization: view` may see and `manage` act; `own` has both permissions and is no operator of the platform.
+priv layer Staff: seroni.http.Callers {
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        let who = head.header("authorization") ?? ""
+        let cx = operator()
+        cx.permissions = [admin_permission("orders", a) for a in ADMIN_ACTIONS if a == who || who == "own"]
+        if who == "own" { cx.tier = .None; cx.client = "acme" }
+        seroni.http.Caller { context: cx }
+    }
+    fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
+}
+priv layer Empty: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("home", "/", .Public)] }
+    fn handle(_call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.empty(204) }
+}
+priv fn visit(who: str, method: str, path: str, body: str = "") -> seroni.http.Answer needs {
+    seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock
+} { seroni.http.read_answer(seroni.http.send("$method /api/admin/clients$path HTTP/1.1\r\nHost: a\r\nAuthorization: $who\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body") ?? "HTTP/1.1 998 x\r\n\r\n") }
+@derive(std.Json)
+priv struct Wrong { error: str = "" }
+priv fn said(a: seroni.http.Answer) -> str { "${a.status} ${(std.json.decode<Wrong>(a.body) catch { _ => Wrong {} }).error}".trim() }
+
+test "operators see every client, and act on one" {
+    provide { std.sys.Host, Desks, Kept, Rings, seroni.data.Modules.None, seroni.objectstore.Stores.None, Staff, Empty, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere } {
+    provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None, seroni.http.Limiters.Memory(100) } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
+        let pool = purgeable("cl_admin")?
+        defer sql.pg.Pool.close(move pool)
+        let hooks = leavers()
+        hooks.push(hook(.Suspension, "tell"))
+        provide { Registry.Live(everything(), pool), Leavers(hooks, 0, 0), seroni.longrun.Steps(slow_runs()), NoWork } { provide { Transitions, WithAdmin(slow_runs(), pool) } {
+            Told.put("acme", active_one("clt_1", 1))
+            Told.put("beta", active_one("clt_2", 1))
+            // Nobody else gets in, and who may only see does nothing.
+            for (method, path) in [("GET", ""), ("GET", "/acme"), ("POST", "/reconcile"), ("POST", "/acme/retry"), ("POST", "/acme/confirm-date"), ("POST", "/acme/export"), ("GET", "/acme/export"), ("GET", "/acme/export/files/papers/all.txt"), ("POST", "/acme/purge-without-export")] {
+                let body = if path.ends_with("without-export") { "{\"confirm\":\"acme\"}" } else { "" }
+                assert said(visit("own", method, path, body)) == "403 FORBIDDEN"
+                assert visit("nobody", method, path, body).status == 403
+                if method == "POST" || path.contains("export") { assert visit("view", method, path, body).status == 403 }
+            }
+            assert visit("view", "GET", "").body == "{\"items\":[]}"
+            assert visit("manage", "POST", "/reconcile").body == "{\"listed\":2,\"differences\":2,\"failures\":0,\"purges\":0,\"reports\":0,\"failed\":0}"
+            let now = seroni.instant_text(std.time.Timestamp { ns: T0 })
+            assert visit("view", "GET", "/beta").body == "{\"client\":{\"client\":\"beta\",\"platformId\":\"clt_2\",\"state\":\"ACTIVE\",\"platformEntitled\":true,\"platformStatus\":\"ACTIVE\",\"platformRevision\":1,\"platformCheckedAt\":\"$now\",\"firstSeenAt\":\"$now\",\"onboardedAt\":\"$now\",\"failures\":0,\"updatedAt\":\"$now\"},\"proofs\":[]}"
+            assert visit("view", "GET", "").body.contains("\"client\":\"acme\"")
+            for path in ["/nobody", "/_platform"] { assert said(visit("view", "GET", path)) == "404 CLIENT_NOT_FOUND" }
+            for path in ["/nobody", "/_platform"] { assert said(visit("manage", "POST", "$path/retry")) == "404 CLIENT_NOT_FOUND" }
+            // What its state does not allow.
+            let force = "/acme/purge-without-export"
+            assert said(visit("manage", "POST", "/acme/retry")) == "409 NOTHING_TO_RESTART" && said(visit("manage", "POST", "/acme/confirm-date")) == "409 NOTHING_TO_CONFIRM"
+            assert said(visit("manage", "POST", force, "{\"confirm\":\"acme\"}")) == "409 NOTHING_TO_FORCE"
+            for body in ["{}", "{\"confirm\":\"beta\"}", "{\"confirm\":\"ACME\"}"] { assert said(visit("manage", "POST", force, body)) == "422 CONFIRMATION_MISMATCH" }
+
+            // An export, which is the client's.
+            assert said(visit("manage", "GET", "/beta/export")) == "404 NOT_FOUND"
+            let begun = visit("manage", "POST", "/beta/export")
+            let run = text_of(pool, "SELECT latest_export_run_id FROM fw_clients WHERE client_id = 'beta'")?
+            assert begun.status == 202 && begun.header("location").ends_with(run) && begun.body.contains(run)
+            export_steps(pool, "beta", 1, 3)?
+            assert visit("manage", "GET", "/beta/export").body.contains("\"files\":[{\"hook\":\"papers\",\"name\":\"all.txt\"")
+            let file = visit("manage", "GET", "/beta/export/files/papers/all.txt")
+            assert file.status == 200 && file.body == "all" && file.header("cache-control") == "private, no-store"
+            assert visit("manage", "GET", "/beta/export/files/papers/manifest.json").status == 404 && visit("manage", "GET", "/acme/export/files/papers/all.txt").status == 404
+
+            // A near date without an export needs both.
+            Told.put("acme", leaving("clt_1", 2, 3))
+            let _ = reconcile(pool)?
+            assert visit("view", "GET", "/acme").body.contains("\"failureCode\":\"DATE_TOO_NEAR\"")
+            let confirmed = visit("manage", "POST", "/acme/confirm-date")
+            assert confirmed.status == 200 && confirmed.body.contains("\"dateConfirmedBy\":\"prn_boss\"") && confirmed.body.contains("\"offboardingId\":\"cof_1\"") && !confirmed.body.contains("failureCode")
+            let forced = visit("manage", "POST", "/acme/purge-without-export", "{\"confirm\":\"acme\"}")
+            assert forced.status == 200 && forced.body.contains("\"state\":\"PURGING\"") && forced.body.contains("\"purgeForcedBy\":\"prn_boss\"")
+            deliver(pool, "acme")?
+            let gone = visit("view", "GET", "/acme").body
+            assert gone.contains("\"state\":\"PURGED\"") && gone.contains("\"forcedBy\":\"prn_boss\"") && gone.contains("\"offboardingId\":\"cof_1\"")
+
+            // A transition that failed too often begins again.
+            Told.put("beta", held("clt_2", 2))
+            let _ = reconcile(pool)?
+            let _ = text_of(pool, "UPDATE fw_clients SET run_id = NULL, failure_code = 'HOOK_FAILED', failure_at = now(), failures = 5, version = version + 1 WHERE client_id = 'beta' RETURNING client_id")?
+            let again = visit("manage", "POST", "/beta/retry")
+            assert again.status == 200 && again.body.contains("\"state\":\"SUSPENDED\"") && again.body.contains("\"runTransition\":\"suspend\"") && again.body.contains("\"runId\":") && again.body.contains("\"failures\":0")
+            assert said(visit("manage", "POST", "/beta/retry")) == "409 NOTHING_TO_RESTART"
+        } }
+        // Without a store there are no exports to ask for.
+        provide { Registry.Live(rules(), pool), Leavers([], 0, 0) } { provide { WithAdmin(slow_runs(), pool) } {
+            assert visit("manage", "POST", "/acme/export").status == 404 && visit("manage", "GET", "/acme/export").status == 404 && visit("view", "GET", "/acme").status == 200
+        } }
+    } } } } }
+}

@@ -350,6 +350,7 @@ pub fn restart(pool: sql.pg.Pool, cx: seroni.Context, client: str) needs {
     let lease = seroni.data.take(pool) catch { e => fail seroni.internal("CLIENTS_UNREAD", "$e") }
     defer seroni.data.give(pool, move lease)
     let _ = provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None } { seroni.data.run<Option<Client>, Restart>(mut lease.conn, inner, cmd, seroni.data.ConflictPolicy.fail_fast())? }
+    Registry.forget(client)
 }
 
 /// Finds what a lost message left behind: transitions whose run ended without finishing, which the platform does not say, purges

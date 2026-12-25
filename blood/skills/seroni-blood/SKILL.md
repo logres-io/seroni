@@ -273,6 +273,7 @@ branches, use a workflow.
 - With workflows, the hooks of `seroni.clients.workflows` come first in `Hooks.all`.
 - And into a hook of `.Purge`: delete by `cx.client` only, in batches with `not_yet`, and what belongs to a row in an object store with it.
   Never call a purge from a route of a client's own users, and never write one beside it. What the law says must stay is `.kept(..)`.
+- Operators use `seroni.clients.WithAdmin` (`/api/admin/clients`). Do not write routes of your own that restart, export or purge a client.
 - In tests provide `seroni.logres.Admission.Everyone`, and `seroni.clients.Registry.Fixed([("acme", .Active)])` where states matter.
 
 ## Settings of clients

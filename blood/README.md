@@ -974,6 +974,23 @@ if gone.len() == 500 { seroni.clients.not_yet(Deleted { orders }) } else { seron
 - A service without protected fields provides `seroni.protect.Protection.None`. One that cannot purge does not start: `hook_problems`
   wants `seroni.clients.kind()` and `target_url` also when there are no hooks.
 
+### What operators do
+
+`seroni.clients.WithAdmin(runs, pool)` adds the routes under `/api/admin/clients` that the other languages have, for operators of the
+platform with `admin_permission(application, "view")` or `"manage"`:
+
+| Route | |
+|---|---|
+| `GET /` and `GET /{client}` | every client with its state, its last failure and its dates; one client with the proofs of its purges |
+| `POST /reconcile` | compare with the platform now |
+| `POST /{client}/retry` | begin a transition again that failed too often |
+| `POST /{client}/confirm-date` | let the purge keep a date that is nearer than `client-lifecycle.min-wait` |
+| `POST /{client}/export`, `GET /{client}/export` and its files | an export for the client. Not there without `export_store` |
+| `POST /{client}/purge-without-export` | with the client's code in `confirm` |
+
+None of them suspends or offboards a client, which is done on the platform. Put `admin_routes(application)` into the OpenAPI document as well,
+and give the permissions of `ADMIN_ACTIONS` to a role. No language has pages for it yet.
+
 ## Settings of clients
 
 What differs from one client to the next and changes while the service runs, like the minutes in which a ticket must be answered,

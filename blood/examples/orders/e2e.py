@@ -461,7 +461,7 @@ try:
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 3: parcel-sent, mail-outcomes, client-lifecycle" in said), (0, [], True))
     code, said = sync()
     check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "meters", "process-scenarios", "resources"]))
-    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read", "orders:sales:contact:read", "orders:admin:colours:edit"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
+    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read", "orders:sales:contact:read", "orders:admin:colours:edit"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")] + ["orders:admin:clients:" + a for a in ("view", "manage")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
     check("so agents can get tokens", "so no agent gets a token" in said, False)
     check("and the address that agents get tokens for", synced[10][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
@@ -961,6 +961,13 @@ try:
     clients["archive"].update(status="ACTIVE", enabled=True, revision=5)
     check("it stays after all", (announce(), reads("archive")[0], raw("GET", link).status), ('{"ack":true}', 200, 200))
     check("so its files are deleted", (do_run("cleanup", what="client-lifecycle:cleanup", to="client-lifecycle"), raw("GET", link).status, exported().status, kept_file.startswith("clients/archive/exports/" + last)), ((200, {"ack": True}, APP + "/fc/dispatch/client-lifecycle"), 404, 404, True))
+    # Operators of the platform see every client; nobody else does.
+    def desk(method, path, body="", tier="ANCHOR"):
+        r = raw(method, "/api/admin/clients" + path, body, Content_Type="application/json", Authorization="Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:admin:clients:view orders:admin:clients:manage", "clients": ["clt_8:quiet"], "sub": "prn_desk", **({"tier": tier} if tier else {})}))
+        return r.status, json.loads(r.text)
+    listed = {c["client"]: c["state"] for c in desk("GET", "")[1]["items"]}
+    check("an operator sees the clients", (listed["archive"], len(listed) > 3, desk("GET", "", tier=None)[1]["error"]), ("ACTIVE", True, "FORBIDDEN"))
+    check("and compares them with the platform", (desk("POST", "/reconcile")[1]["listed"], desk("POST", "/archive/retry")[1]["error"], desk("POST", "/archive/purge-without-export", '{"confirm":"archive"}')[1]["error"], desk("POST", "/archive/purge-without-export", '{"confirm":"x"}')[0]), (len(clients), "NOTHING_TO_RESTART", "NOTHING_TO_FORCE", 422))
     # And in the end it leaves, and everything of it is deleted.
     his = rows("SELECT id FROM orders WHERE client_id = 'archive' ORDER BY id LIMIT 1")
     rows("UPDATE orders SET phone_sealed = NULL WHERE client_id = 'archive'")
@@ -989,6 +996,7 @@ try:
     counts = {f"{h['point']} {h['name']}": h["count"] for h in proof["hooks"]}
     check("which its proof says", (proof["offboarding_id"], proof["purge_run_id"], proof["key_destroyed_at"] is not None, proof["forced_by"], int(counts["on-purge orders"]) >= 250, counts["on-purge workflows"], counts["key data-key"], counts["objects objects:photos:clients/{client}/exports/"]), ("cof_e2e2", purge, True, None, True, 1, 1, 3))
     check("the platform is told", (do_run(proof["id"], what="client-lifecycle:report", to="client-lifecycle")[:2], [p for p, _ in leaving], sorted(leaving[-1][1]), rows("SELECT reported_at IS NOT NULL FROM fw_client_purges")), ((200, {"ack": True}), ["cof_e2e2/claim", "cof_e2e2/claim", "cof_e2e2/report"], ["keyDestroyedAt", "noCopyAfter", "purgeStartedAt", "purgedAt"], "t"))
+    check("an operator reads the proof", (lambda d: (d["client"]["state"], [p["id"] for p in d["proofs"]]))(desk("GET", "/archive")[1]), ("PURGED", [proof["id"]]))
     check("nobody of it gets in, not to its export either", (reads("archive")[0], exported().status, reads("archive", tier="ANCHOR")[0]), (403, 403, 403))
     before = [metrics()[name] for name in (DONE, "orders_pieces_total", RECORDED)]
     # Several connections, so several of the service's workers: they share one budget.
