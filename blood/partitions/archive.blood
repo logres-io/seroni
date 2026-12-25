@@ -1,0 +1,110 @@
+/// Writing an old partition to an object store before it is dropped (partitions contract, sections 5 and 7).
+namespace seroni.partitions
+
+/// An object has this much text at most, and one row more. The other languages cut by the size after compression; Blood compresses a
+/// value only as a whole.
+priv const SEGMENT: u64 = 33554432
+priv const ROWS: u64 = 500
+
+/// The comment that a detached table carries. A table with the name of a partition and without this one was made by somebody else, and
+/// is never archived or dropped.
+fn Place.mark(p: Place) -> str { "fw-partitions: detached from ${p.text()} for archiving" }
+priv fn detach(mut db: pg.Conn, place: Place, name: str) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    together(mut db, "ALTER TABLE ${place.sql()} DETACH PARTITION ${place.piece(name)}; COMMENT ON TABLE ${place.piece(name)} IS '${place.mark()}'")?
+}
+
+priv const DETACHED: str = r"SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = $1 AND c.relkind = 'r' AND NOT c.relispartition AND obj_description(c.oid, 'pg_class') = $2 ORDER BY c.relname"
+/// Those that an earlier pass detached and did not get to drop.
+priv fn detached(mut db: pg.Conn, t: Table, place: Place) -> Vec<(i64, str)> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+    let out: Vec<(i64, str)> = []
+    for r in rows(mut db, seroni.data.Statement.new(DETACHED).bind(place.schema).bind(place.mark()))? {
+        let name = r.text(0) ?? ""
+        if start_in(place.table, t.interval, name) is .Some(start) { out.push((start, name)) }
+    }
+    out
+}
+
+/// The key of the first object of a partition's archive. The others have `.part2` and so on after the name.
+pub fn archive_key(schema: str, table: str, partition: str, part: u64 = 1) -> str {
+    "partitions/$schema.$table/$partition${if part == 1 { "" } else { ".part$part" }}.ndjson.gz"
+}
+
+priv struct Written { key: str, rows: u64, bytes: u64, sha256: str }
+
+/// Every row as a line of JSON, in objects that are each compressed for themselves. Gives how many rows and objects there are. The
+/// same partition again takes the place of an earlier archive.
+priv fn archive(mut db: pg.Conn, place: Place, name: str, store: str, lease: seroni.locks.Lease, segment: u64) -> (u64, u64) needs {
+    seroni.objectstore.Stores, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Net, std.sys.Poll, std.sys.Clock
+} fails { seroni.Error } {
+    run(mut db, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")?
+    let done = try write_all(mut db, place, name, store, lease, segment)
+    run(mut db, "ROLLBACK")?
+    let parts = done?
+    // Objects of an earlier archive that was longer.
+    for key in recorded(mut db, place, name, parts)? {
+        if (try seroni.objectstore.Stores.delete(store, key)) is .Err(e) { seroni.http.RequestLog.line("warning an older archive's object was not deleted: store=$store key=$key ${e.error().cause}") }
+    }
+    let total: u64 = 0
+    for p in parts { total += p.rows }
+    (total, parts.len())
+}
+priv fn write_all(mut tx: pg.Conn, place: Place, name: str, store: str, lease: seroni.locks.Lease, segment: u64) -> Vec<Written> needs {
+    seroni.objectstore.Stores, seroni.locks.Locks, std.sys.Net, std.sys.Poll, std.sys.Clock
+} fails { seroni.Error } {
+    run(mut tx, "DECLARE archived NO SCROLL CURSOR FOR SELECT row_to_json(t)::text FROM ${place.piece(name)} t")?
+    let parts: Vec<Written> = []
+    let text = ""
+    let held: u64 = 0
+    let seen = std.sys.Clock.now()
+    loop {
+        let some = rows(mut tx, seroni.data.Statement.new("FETCH $ROWS FROM archived"))?
+        for r in some {
+            text.push(r.text(0) catch { e => fail seroni.data.bad_column(e) })
+            text.push("\n")
+            held += 1
+            if text.len() >= segment {
+                keep_lock(lease)?
+                parts.push(stored(store, archive_key(place.schema, place.table, name, parts.len() + 1), text, held)?)
+                text = ""
+                held = 0
+            }
+        }
+        if some.is_empty() { break }
+        if std.sys.Clock.now() - seen > 60000000000 { keep_lock(lease)?; seen = std.sys.Clock.now() }
+    }
+    // A partition without rows is one object without rows, so that it is on record.
+    if held > 0 || parts.is_empty() { keep_lock(lease)?; parts.push(stored(store, archive_key(place.schema, place.table, name, parts.len() + 1), text, held)?) }
+    parts
+}
+/// Written, read back and compared.
+priv fn stored(store: str, key: str, text: str, count: u64) -> Written needs { seroni.objectstore.Stores } fails { seroni.Error } {
+    let small: Vec<u8> = []
+    let _ = std.compress.gzip.compress_into(std.bytes.of_str(text), mut small)
+    let sum = std.enc.hex_32(std.crypto.sha256(small.view_of()))
+    let bytes = small.len()
+    seroni.objectstore.Stores.put(store, key, seroni.objectstore.Object { content: small, content_type: "application/gzip" }) catch { e => fail e.error() }
+    let back = seroni.objectstore.Stores.get(store, key) catch { e => fail e.error() }
+    let .Some(object) = move back else { fail broken("$key is not in the store '$store' after it was written") }
+    if object.content.len() != bytes || std.enc.hex_32(std.crypto.sha256(object.content.view_of())) != sum { fail broken("$key in the store '$store' is not what was written") }
+    Written { key: key.clone(), rows: count, bytes, sha256: sum }
+}
+
+priv const MANIFEST: str = r"INSERT INTO fw_partition_archives (table_name, partition_name, part, row_count, byte_count, sha256, object_key, archived_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)"
+/// Records the objects in the place of those of an earlier archive, and gives the keys that only that one had.
+priv fn recorded(mut db: pg.Conn, place: Place, name: str, parts: Vec<Written>) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    run(mut db, "BEGIN")?
+    let done = try replaced(mut db, place, name, parts)
+    run(mut db, if done is .Ok(_) { "COMMIT" } else { "ROLLBACK" })?
+    [k.clone() for k in done? if ![p.key.clone() for p in parts].contains(k)]
+}
+priv fn replaced(mut tx: pg.Conn, place: Place, name: str, parts: Vec<Written>) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let old = rows(mut tx, seroni.data.Statement.new("DELETE FROM fw_partition_archives WHERE table_name = $$1 AND partition_name = $$2 RETURNING object_key").bind(place.text()).bind(name))?
+    let at = seroni.instant_text(std.sys.Clock.wall())
+    for i in 0..parts.len() {
+        let p = parts[i]
+        let _ = rows(mut tx, seroni.data.Statement.new(MANIFEST).bind(place.text()).bind(name).bind(i + 1).bind(p.rows).bind(p.bytes).bind(p.sha256).bind(p.key).bind(at))?
+    }
+    [r.text(0) ?? "" for r in old]
+}

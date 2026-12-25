@@ -9,7 +9,7 @@ priv const FIRST_MS: i64 = 60000
 /// Looks after the tables until `stop`: a minute after the start, and then every `every_ms`. Fork it beside the server. One instance
 /// at a time does it, so `Locks` must be one that all share. What fails is tried again the next time.
 pub fn keep(pool: sql.pg.Pool, tables: Vec<Table>, every_ms: i64, stop: std.sync.WaitFlag) needs {
-    seroni.locks.Locks, seroni.background.Loops, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.objectstore.Stores, seroni.locks.Locks, seroni.background.Loops, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     let wait = std.num.min(FIRST_MS, every_ms)
     while !stop.wait_timeout(wait.to_u64() * 1000000) {
@@ -52,5 +52,7 @@ pub fn metrics() -> Vec<seroni.metrics.Family> {
         seroni.metrics.gauge("fw_partitions_ahead", "Partitions that exist after the current one.", ["table"]),
         seroni.metrics.counter("fw_partition_failures_total", "Steps of passes that failed.", ["table", "step"]),
         seroni.metrics.counter("fw_partitions_dropped_total", "Partitions dropped because they were old.", ["table"]),
+        seroni.metrics.counter("fw_partitions_archived_total", "Partitions archived and verified.", ["table"]),
+        seroni.metrics.counter("fw_partition_rows_archived_total", "Rows of the archived partitions.", ["table"]),
     ]
 }

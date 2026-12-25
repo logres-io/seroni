@@ -13,7 +13,7 @@ Package {
         Dep { name: "seroni.locks", caps: [.Clock, .Random] }
         Dep { name: "seroni.mail", caps: [.Clock, .Random] }
         Dep { name: "seroni.data", caps: [.Clock, .Fs, .Net, .Random] }
-        Dep { name: "seroni.partitions", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "seroni.partitions", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
         Dep { name: "seroni.objectstore", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

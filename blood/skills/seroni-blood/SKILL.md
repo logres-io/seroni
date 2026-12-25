@@ -236,7 +236,8 @@ branches, use a workflow.
 
 - Cut one from its first migration: `PARTITION BY RANGE (id)`, `id text COLLATE "C" PRIMARY KEY`, and a `seroni.partitions.Table` in the list that
   `prepare`, `keep` and `PartitionsCheck` get. It cannot be done later. Never write a loop with `DELETE`.
-- How long rows are kept is the user's decision: ask, and do not choose a number yourself. Use `.KeepForever` until you know.
+- How long rows are kept, and whether they are archived first (`.ArchiveThenDropAfterDays(days, store)`), is the user's decision: ask, and do not
+  choose a number yourself. Use `.KeepForever` until you know. An archive has everything of the rows, also of a client that left.
 
 ## A document for somebody without an account
 

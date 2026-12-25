@@ -1,4 +1,4 @@
-/// Making partitions ahead of time and dropping the old ones (partitions contract, sections 3 to 5, 11 and 12).
+/// Making partitions ahead of time and dropping or archiving the old ones (partitions contract, sections 3 to 5, 11 and 12).
 namespace seroni.partitions
 
 priv const TIMEOUT: str = "SET LOCAL lock_timeout = '10s'"
@@ -9,10 +9,10 @@ priv const YEAR_2200: i64 = 84006
 
 /// A table as the database knows it.
 @derive(Eq, Show)
-priv struct Place { schema: str, table: str }
-priv fn Place.text(p: Place) -> str { "${p.schema}.${p.table}" }
-priv fn Place.sql(p: Place) -> str { "\"${p.schema}\".\"${p.table}\"" }
-priv fn Place.piece(p: Place, name: str) -> str { "\"${p.schema}\".\"$name\"" }
+struct Place { schema: str, table: str }
+fn Place.text(p: Place) -> str { "${p.schema}.${p.table}" }
+fn Place.sql(p: Place) -> str { "\"${p.schema}\".\"${p.table}\"" }
+fn Place.piece(p: Place, name: str) -> str { "\"${p.schema}\".\"$name\"" }
 
 /// Why the service cannot start with these tables: every reason.
 @derive(Eq, Show)
@@ -20,7 +20,7 @@ pub struct NotReady { pub problems: Vec<str> }
 
 /// Checks each table and makes the partitions of now and of the time ahead. Call it after the migrations and before the service
 /// takes work, because a row without a partition cannot be written. It gives the names of what it made.
-pub fn prepare(mut db: pg.Conn, tables: [Table]) -> Vec<str> needs { seroni.http.RequestLog, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { NotReady } {
+pub fn prepare(mut db: pg.Conn, tables: [Table]) -> Vec<str> needs { seroni.objectstore.Stores, seroni.http.RequestLog, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { NotReady } {
     let wrong = problems(tables)
     if !wrong.is_empty() { fail NotReady { problems: wrong } }
     let known: Vec<str> = []
@@ -32,6 +32,11 @@ pub fn prepare(mut db: pg.Conn, tables: [Table]) -> Vec<str> needs { seroni.http
         }
         if known.contains(place.text()) { wrong.push("table ${t.name}: it is declared twice, with its schema and without"); continue }
         known.push(place.text())
+        if t.retention.store() is .Some(s) {
+            if !seroni.objectstore.Stores.names().contains(s) { wrong.push("table ${t.name}: there is no object store '$s' for its archives"); continue }
+            let there = rows(mut db, seroni.data.Statement.new("SELECT to_regclass('fw_partition_archives') IS NOT NULL")) catch { e => fail wrong_with(reason(e)) }
+            if !(there[0].bool(0) ?? false) { wrong.push("table ${t.name}: fw_partition_archives does not exist; run the migrations of seroni.partitions first"); continue }
+        }
         match (try make(mut db, t, place, coming(t))) {
             .Ok(names) => { for n in names { made.push(n.clone()) } }
             .Err(e) => wrong.push("table ${t.name}: ${reason(e)}")
@@ -178,14 +183,14 @@ priv fn asked(cx: seroni.Context, what: str, text: str) needs { seroni.http.Requ
     seroni.http.RequestLog.line("info partitions: manual $what principal=${cx.principal ?? ""} kind=${cx.kind} tier=${cx.tier ?? ""} correlation=${cx.correlation} $text")
 }
 
-/// What one pass did to a table. `failed` has `ensure`, `retention` or both.
+/// What one pass did to a table. `failed` has those of `ensure`, `retention` and `archive` that went wrong.
 @derive(Eq, Show)
-pub struct Passed { pub table: str, pub made: u64, pub dropped: u64, pub failed: Vec<str> }
+pub struct Passed { pub table: str, pub made: u64 = 0, pub dropped: u64 = 0, pub archived: u64 = 0, pub failed: Vec<str> = [] }
 
 /// Makes what is missing and drops what is too old, in one table or in all (`.None`), now. Refused with a conflict while another
 /// pass runs. Check first that `cx` may: partitions hold the rows of every client.
 pub fn run_pass(pool: sql.pg.Pool, cx: seroni.Context, tables: Vec<Table>, name: Option<str>) -> Vec<Passed> needs {
-    seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.objectstore.Stores, seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error } {
     let done = try run_in(pool, cx, tables, name)
     let how = match done { .Err(e) => e.code.clone(), .Ok(all) => { let bad = [p.table.clone() for p in all if !p.failed.is_empty()]; if bad.is_empty() { "ok" } else { "steps failed: ${std.text.join(bad, ",")}" } } }
@@ -193,7 +198,7 @@ pub fn run_pass(pool: sql.pg.Pool, cx: seroni.Context, tables: Vec<Table>, name:
     done?
 }
 priv fn run_in(pool: sql.pg.Pool, cx: seroni.Context, tables: Vec<Table>, name: Option<str>) -> Vec<Passed> needs {
-    seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.objectstore.Stores, seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error } {
     let which = tables.clone()
     if name is .Some(n) {
@@ -210,7 +215,7 @@ priv const LEASE_MS: i64 = 300000
 
 /// `.None` when another pass runs. `by` is who asked for it, or `.None` for the loop.
 fn pass(pool: sql.pg.Pool, tables: Vec<Table>, by: Option<Option<str>>) -> Option<Vec<Passed>> needs {
-    seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.objectstore.Stores, seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error } {
     let held = seroni.locks.Locks.take(seroni.locks.service_key(LOCK), LEASE_MS) catch { e => fail broken("the lock of the partitions: ${e.why}") }
     let lease = held?
@@ -218,7 +223,7 @@ fn pass(pool: sql.pg.Pool, tables: Vec<Table>, by: Option<Option<str>>) -> Optio
     let out: Vec<Passed> = []
     for t in tables {
         // Each table takes a connection for itself, so that a broken one costs one table.
-        let p = pass_one(pool, t, lease, by) catch { e => { failed_step(t.name, "ensure", reason(e)); Passed { table: t.name.clone(), made: 0, dropped: 0, failed: ["ensure"] } } }
+        let p = pass_one(pool, t, lease, by) catch { e => { failed_step(t.name, "ensure", reason(e)); Passed { table: t.name.clone(), failed: ["ensure"] } } }
         out.push(p)
     }
     .Some(out)
@@ -229,21 +234,18 @@ priv fn failed_step(table: str, step: str, why: str) needs { seroni.metrics.Metr
 }
 
 priv fn pass_one(pool: sql.pg.Pool, t: Table, lease: seroni.locks.Lease, by: Option<Option<str>>) -> Passed needs {
-    seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.objectstore.Stores, seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error } {
     let conn = seroni.data.take(pool) catch { e => fail broken("$e") }
     defer seroni.data.give(pool, move conn)
     let place = placed(mut conn.conn, t)?
-    let out = Passed { table: place.text(), made: 0, dropped: 0, failed: [] }
+    let out = Passed { table: place.text() }
     match (try make(mut conn.conn, t, place, coming(t))) {
         .Ok(names) => { out.made = names.len() }
-        .Err(e) => { failed_step(out.table, "ensure", reason(e)); out.failed.push("ensure") }
+        .Err(e) => out.fail("ensure", reason(e))
     }
     if t.retention != .KeepForever {
-        match (try drop_old(mut conn.conn, t, place, lease)) {
-            .Ok((dropped, good)) => { out.dropped = dropped; if !good { out.failed.push("retention") } }
-            .Err(e) => { failed_step(out.table, "retention", reason(e)); out.failed.push("retention") }
-        }
+        if (try retire(mut out, mut conn.conn, t, place, lease)) is .Err(e) { out.fail("retention", reason(e)) }
     }
     let now = start_of(t.interval, day_of(std.sys.Clock.wall()))
     if (try attached(mut conn.conn, t, place)) is .Ok(a) {
@@ -255,34 +257,58 @@ priv fn pass_one(pool: sql.pg.Pool, t: Table, lease: seroni.locks.Lease, by: Opt
     out
 }
 
-/// How many are gone, and whether that is all of them.
-priv fn drop_old(mut db: pg.Conn, t: Table, place: Place, lease: seroni.locks.Lease) -> (u64, bool) needs {
-    seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Poll, std.sys.Clock
+priv fn Passed.fail(mut p: Passed, step: str, why: str) needs { seroni.metrics.Metrics, seroni.http.RequestLog } {
+    failed_step(p.table, step, why)
+    if !p.failed.contains(step) { p.failed.push(step.clone()) }
+}
+
+/// Many partitions, or a large one, take longer than the lock is taken for.
+priv fn keep_lock(lease: seroni.locks.Lease) needs { seroni.locks.Locks } fails { seroni.Error } {
+    let still = seroni.locks.Locks.refresh(lease, LEASE_MS) catch { e => fail broken("the lock of the partitions: ${e.why}") }
+    if still is .None { fail broken("the lock of the partitions was lost") }
+}
+
+/// Removes what is too old, the oldest first. One that fails does not keep the others.
+priv fn retire(mut out: Passed, mut db: pg.Conn, t: Table, place: Place, lease: seroni.locks.Lease) needs {
+    seroni.objectstore.Stores, seroni.locks.Locks, seroni.metrics.Metrics, seroni.http.RequestLog, std.sys.Net, std.sys.Poll, std.sys.Clock
 } fails { seroni.Error } {
     let have = attached(mut db, t, place)?
     for o in have.others { seroni.http.RequestLog.line("warning $o is a partition of ${place.text()} with a name that is not ours; it is left alone") }
-    let dropped: u64 = 0
-    let good = true
-    for (start, name) in have.ours {
+    let store = t.retention.store()
+    let old: Vec<(i64, str, bool)> = [(start, name.clone(), true) for (start, name) in have.ours]
+    if store.is_some() { for (start, name) in detached(mut db, t, place)? { old.push((start, name.clone(), false)) } }
+    old.sort_by_key({ o => o.0 })
+    for (start, name, is_attached) in old {
         if !due(t, start, std.sys.Clock.wall()) { continue }
-        // Many large partitions take a while.
-        let still = seroni.locks.Locks.refresh(lease, LEASE_MS) catch { e => fail broken("the lock of the partitions: ${e.why}") }
-        if still is .None { fail broken("the lock of the partitions was lost") }
-        match (try drop_one(mut db, place, name)) {
-            .Ok(_) => {
-                dropped += 1
-                seroni.metrics.Metrics.count("fw_partitions_dropped_total", [place.text()], 1)
-                seroni.http.RequestLog.line("info partition $name of ${place.text()} was dropped")
+        keep_lock(lease)?
+        if store is .Some(s) {
+            // Detached first: from then on nothing is written to it, so what is archived is what is dropped. Whatever fails after this
+            // leaves the table there, with its mark, and the next pass goes on with it.
+            if is_attached {
+                if (try detach(mut db, place, name)) is .Err(e) { out.fail("retention", "$name: ${reason(e)}"); continue }
+                seroni.http.RequestLog.line("info partition $name of ${place.text()} was detached, to be archived")
             }
-            .Err(e) => { good = false; failed_step(place.text(), "retention", "$name: ${reason(e)}") }
+            match (try archive(mut db, place, name, s, lease, SEGMENT)) {
+                .Ok((n, objects)) => {
+                    out.archived += 1
+                    seroni.metrics.Metrics.count("fw_partitions_archived_total", [out.table.clone()], 1)
+                    seroni.metrics.Metrics.count("fw_partition_rows_archived_total", [out.table.clone()], n)
+                    seroni.http.RequestLog.line("info partition $name of ${place.text()} was archived: rows=$n objects=$objects")
+                }
+                .Err(e) => { out.fail("archive", "$name is left detached: ${reason(e)}"); continue }
+            }
         }
+        let gone = if store.is_some() { try together(mut db, "DROP TABLE ${place.piece(name)}") } else { try together(mut db, "ALTER TABLE ${place.sql()} DETACH PARTITION ${place.piece(name)}; DROP TABLE ${place.piece(name)}") }
+        if gone is .Err(e) { out.fail("retention", "$name: ${reason(e)}"); continue }
+        out.dropped += 1
+        seroni.metrics.Metrics.count("fw_partitions_dropped_total", [out.table.clone()], 1)
+        seroni.http.RequestLog.line("info partition $name of ${place.text()} was dropped")
     }
-    (dropped, good)
 }
-/// Both or nothing: when it fails the partition is still attached, and the next pass tries again.
-priv fn drop_one(mut db: pg.Conn, place: Place, name: str) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
+/// All of it or nothing, and never a long wait for a lock: every insert would wait behind it.
+priv fn together(mut db: pg.Conn, sql: str) needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
     run(mut db, "BEGIN; $TIMEOUT")?
-    let done = try run(mut db, "ALTER TABLE ${place.sql()} DETACH PARTITION ${place.piece(name)}; DROP TABLE ${place.piece(name)}")
+    let done = try run(mut db, sql)
     run(mut db, if done is .Ok(_) { "COMMIT" } else { "ROLLBACK" })?
     done?
 }
@@ -290,15 +316,15 @@ priv fn drop_one(mut db: pg.Conn, place: Place, name: str) needs { std.sys.Net, 
 /// The last pass of each table, for whoever looks on another instance.
 priv const RECORD: str = r"INSERT INTO fw_partition_passes
 (table_name, ended_at, ensure_status, retention_status, archive_status, created, dropped, archived, pass_trigger, actor)
-VALUES ($1, $2::timestamptz, $3, $4, 'SKIPPED', $5, $6, 0, $7, $8)
+VALUES ($1, $2::timestamptz, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (table_name) DO UPDATE SET ended_at = EXCLUDED.ended_at, ensure_status = EXCLUDED.ensure_status, retention_status = EXCLUDED.retention_status,
   archive_status = EXCLUDED.archive_status, created = EXCLUDED.created, dropped = EXCLUDED.dropped, archived = EXCLUDED.archived,
   pass_trigger = EXCLUDED.pass_trigger, actor = EXCLUDED.actor"
+priv fn went(p: Passed, step: str, applies: bool) -> str { if !applies { "SKIPPED" } else if p.failed.contains(step) { "FAILED" } else { "OK" } }
 priv fn record(mut db: pg.Conn, t: Table, p: Passed, by: Option<Option<str>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
     let actor: Option<str> = match by { .Some(a) => a.clone(), .None => .None }
-    let retention = if t.retention == .KeepForever { "SKIPPED" } else if p.failed.contains("retention") { "FAILED" } else { "OK" }
-    let s = seroni.data.Statement.new(RECORD).bind(p.table).bind(seroni.instant_text(std.sys.Clock.wall())).bind(if p.failed.contains("ensure") { "FAILED" } else { "OK" }).bind(retention)
-        .bind(p.made).bind(p.dropped).bind(if by is .Some(_) { "MANUAL" } else { "LOOP" }).bind_opt(actor)
+    let s = seroni.data.Statement.new(RECORD).bind(p.table).bind(seroni.instant_text(std.sys.Clock.wall())).bind(went(p, "ensure", true)).bind(went(p, "retention", t.retention != .KeepForever)).bind(went(p, "archive", t.retention.store().is_some()))
+        .bind(p.made).bind(p.dropped).bind(p.archived).bind(if by is .Some(_) { "MANUAL" } else { "LOOP" }).bind_opt(actor)
     let _ = seroni.data.exec(mut db, s) catch { e => fail broken("$e") }
 }
 

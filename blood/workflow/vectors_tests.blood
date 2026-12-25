@@ -343,7 +343,7 @@ priv fn fresh(name: str) -> sql.pg.Pool
 /// The four tables get five partitions each, and a second call has nothing to do.
 priv fn assert_prepared(mut db: pg.Conn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
     let all = seroni.workflow.tables(.KeepForever)
-    provide { seroni.http.RequestLog.Quiet } {
+    provide { seroni.http.RequestLog.Quiet, seroni.objectstore.Stores.None } {
         let first = seroni.partitions.prepare(mut db, all) catch { e => fail seroni.internal("PARTITIONS", "$e") }
         let second = seroni.partitions.prepare(mut db, all) catch { e => fail seroni.internal("PARTITIONS", "$e") }
         if first.len() != 20 || !second.is_empty() { fail seroni.internal("PARTITIONS", "$first $second") }

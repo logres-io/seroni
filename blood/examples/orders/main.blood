@@ -177,7 +177,8 @@ priv fn start(args: [str]) -> u8 needs {
     config.test_on_checkout = true
     let pool = sql.pg.Pool.open(config) catch { e => fail not_started("$e") }
     defer sql.pg.Pool.close(move pool)
-    migrate_all(pool)?
+    // No table of this service is archived, so its stores are not needed yet.
+    provide { seroni.objectstore.Stores.None } { migrate_all(pool)? }
 
     let data_key = seroni.secrets.Ref.parse(seroni.protect.KEY) catch { e => fail not_started("$e") }
     provide { Colours(pool), seroni.i18n.Words.Of(words, ["af"]), seroni.background.Loops.Watched, seroni.metrics.Metrics.Memory(families(), metrics_set.max_series), seroni.trace.Outbound.Memory(tracing.room), seroni.flags.database.Source(pool), seroni.flags.Flags.Live(flags), seroni.flags.Capturing, seroni.trace.Spans.Recorded(tracing.rules) } {
@@ -305,7 +306,7 @@ priv fn cut() -> Vec<seroni.partitions.Table> {
 }
 
 priv fn migrate_all(pool: sql.pg.Pool) needs {
-    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.http.RequestLog
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.http.RequestLog, seroni.objectstore.Stores
 } fails { NotStarted } {
     let lease = pool.acquire() catch { e => fail not_started("the database cannot be reached: $e") }
     defer sql.pg.Pool.release(pool, move lease)

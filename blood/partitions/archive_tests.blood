@@ -1,0 +1,126 @@
+/// Archiving on a real PostgreSQL (`SERONI_TEST_DATABASE_URL`), into a store that a test can break.
+namespace seroni.partitions
+
+priv shareable service Trouble { fn be(what: str) }
+/// `down` refuses every write, `lossy` gives back something else than was written, `forgetful` nothing.
+priv layer Shaky: seroni.objectstore.Stores, Trouble needs { seroni.objectstore.Stores } {
+    let mood: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn be(what: str) { std.sync.Shared.with_mutex(mood, { mut m => { m = [what.clone()] } }) }
+    fn names() -> Vec<str> { ["cold"] }
+    fn put(store: str, key: str, value: seroni.objectstore.Object) fails { seroni.objectstore.StoreError } {
+        if std.sync.Shared.with_mutex(mood, { m => m.contains("down") }) { fail seroni.objectstore.StoreError.Failed { why: "the store is down" } }
+        inner_put(store, key, value)?
+    }
+    fn get(store: str, key: str) -> Option<seroni.objectstore.Object> fails { seroni.objectstore.StoreError } {
+        if std.sync.Shared.with_mutex(mood, { m => m.contains("forgetful") }) { return .None }
+        if std.sync.Shared.with_mutex(mood, { m => m.contains("lossy") }) && inner_get(store, key)? is .Some(o) {
+            let o = o.twin()
+            o.content[o.content.len() - 1] ^= 1
+            return .Some(o)
+        }
+        inner_get(store, key)?
+    }
+    fn delete(store: str, key: str) fails { seroni.objectstore.StoreError } { inner_delete(store, key)? }
+    fn list(_s: str, _p: str, _a: str, _l: u64) -> seroni.objectstore.Page fails { seroni.objectstore.StoreError } { fail unused() }
+    fn read_url(_s: str, _k: str, _l: seroni.objectstore.Link) -> seroni.objectstore.SignedUrl fails { seroni.objectstore.StoreError } { fail unused() }
+    fn write_url(_s: str, _k: str, _u: seroni.objectstore.Upload) -> seroni.objectstore.SignedUrl fails { seroni.objectstore.StoreError } { fail unused() }
+    fn limits(_s: str) -> seroni.objectstore.Limits { seroni.objectstore.Limits { whole: 0, parts: 0 } }
+    fn piece(_s: str, _k: str, _v: str, _f: u64, _l: u64) -> Option<seroni.objectstore.Piece> fails { seroni.objectstore.StoreError } { fail unused() }
+    fn start_upload(_s: str, _k: str, _t: str) -> seroni.objectstore.PartUpload fails { seroni.objectstore.StoreError } { fail unused() }
+    fn write_part(_s: str, _u: seroni.objectstore.PartUpload, _n: u64, _c: Vec<u8>) -> str fails { seroni.objectstore.StoreError } { fail unused() }
+    fn part_url(_s: str, _u: seroni.objectstore.PartUpload, _l: seroni.objectstore.PartLink) -> seroni.objectstore.SignedUrl fails { seroni.objectstore.StoreError } { fail unused() }
+    fn complete(_s: str, _u: seroni.objectstore.PartUpload, _p: Vec<seroni.objectstore.Part>) -> u64 fails { seroni.objectstore.StoreError } { fail unused() }
+    fn abort(_s: str, _u: seroni.objectstore.PartUpload) fails { seroni.objectstore.StoreError } { fail unused() }
+    fn abort_before(_s: str, _m: std.time.Timestamp) -> u64 fails { seroni.objectstore.StoreError } { fail unused() }
+}
+priv fn unused() -> seroni.objectstore.StoreError { .Unsupported { why: "not in this test" } }
+priv fn inner_put(store: str, key: str, value: seroni.objectstore.Object) needs { seroni.objectstore.Stores } fails { seroni.objectstore.StoreError } { seroni.objectstore.Stores.put(store, key, value.twin())? }
+priv fn inner_get(store: str, key: str) -> Option<seroni.objectstore.Object> needs { seroni.objectstore.Stores } fails { seroni.objectstore.StoreError } { seroni.objectstore.Stores.get(store, key)? }
+priv fn inner_delete(store: str, key: str) needs { seroni.objectstore.Stores } fails { seroni.objectstore.StoreError } { seroni.objectstore.Stores.delete(store, key)? }
+
+priv const ARCHIVED: str = r#"DROP SCHEMA IF EXISTS archive_test CASCADE; CREATE SCHEMA archive_test; SET search_path = archive_test;
+CREATE TABLE readings (id text COLLATE "C" PRIMARY KEY, v int, note text) PARTITION BY RANGE (id);
+CREATE TABLE readings_p20261101 (id text); INSERT INTO readings_p20261101 VALUES ('by hand');"#
+/// What a key holds, or `nothing`.
+priv fn kept(key: str) -> str needs { seroni.objectstore.Stores } {
+    let found = seroni.objectstore.Stores.get("cold", key) catch { _ => return "broken" }
+    let .Some(o) = move found else { return "nothing" }
+    if o.content_type != "application/gzip" { return "a wrong type" }
+    let text = std.compress.gzip.decompress(o.content.view_of(), 10000000) catch { _ => return "no gzip" }
+    std.text.from_utf8_lossy(text.view_of())
+}
+priv fn told(mut db: pg.Conn, sql: str) -> str needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } { rows(mut db, seroni.data.Statement.new("SELECT coalesce(($sql)::text, 'null')"))?[0].text(0) ?? "bad" }
+priv const TABLES_LEFT: str = "SELECT string_agg(c.relname || CASE WHEN c.relispartition THEN '' ELSE ' (loose)' END, ' ' ORDER BY c.relname) FROM pg_class c WHERE c.relnamespace = 'archive_test'::regnamespace AND c.relkind = 'r' AND c.relname LIKE 'readings%' AND c.relname < 'readings_p20261118'"
+priv const LISTED: str = "SELECT string_agg(concat_ws(' ', table_name, partition_name, part, row_count, object_key), '; ' ORDER BY partition_name, part) FROM fw_partition_archives"
+
+test "an old partition is written away, compared and only then dropped" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
+        let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url("$url${if url.contains("?") { "&" } else { "?" }}options=-csearch_path%3Darchive_test")?)
+        config.max_size = 3
+        let pool = sql.pg.Pool.open(config)?
+        defer sql.pg.Pool.close(move pool)
+        let lease = pool.acquire()?
+        defer sql.pg.Pool.release(pool, move lease)
+        let _ = lease.conn.simple_query(ARCHIVED)?
+        provide { Desk, seroni.metrics.Metrics.Memory(metrics(), 100), seroni.locks.Locks.Memory, seroni.objectstore.Stores.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("cold")) } { provide { seroni.objectstore.Stores.With("cold") } { provide { Shaky } {
+            Hand.at(NOVEMBER_14)
+            let t = table("readings", by_id("rdg"), .Day, .ArchiveThenDropAfterDays(2, "cold"))
+            let all: Vec<Table> = [t.clone()]
+            // The manifest must be there, and so must the store.
+            assert match (try prepare(mut lease.conn, all)) { .Err(e) => e.problems[0].contains("fw_partition_archives"), .Ok(_) => false }
+            let _ = seroni.data.migrate(mut lease.conn, migrations())?
+            assert match (try prepare(mut lease.conn, [table("readings", by_id("rdg"), .Day, .ArchiveThenDropAfterDays(2, "warm"))])) { .Err(e) => e.problems == ["table readings: there is no object store 'warm' for its archives"], .Ok(_) => false }
+            assert problems([table("readings", by_id("rdg"), .Week, .ArchiveThenDropAfterDays(6, "cold"))]).len() == 1
+            assert prepare(mut lease.conn, all)?.len() == 3
+            let lines = ["", ""]
+            for day in 0..2u64 {
+                for n in 0..3u64 {
+                    let id = "${id_bound("rdg", instant_of(NOVEMBER_14 + day.to_i64()))}$n"
+                    let _ = seroni.data.exec(mut lease.conn, seroni.data.Statement.new("INSERT INTO readings VALUES ($$1, $$2, $$3)").bind(id).bind(n).bind_opt(if n == 0 { .Some("a \"quoted\" é\nline") } else { .None }))?
+                    lines[day].push("{\"id\":\"$id\",\"v\":$n,\"note\":${if n == 0 { "\"a \\\"quoted\\\" é\\nline\"" } else { "null" }}}\n")
+                }
+            }
+            let first = "partitions/archive_test.readings/readings_p20261114.ndjson.gz"
+            let second = "partitions/archive_test.readings/readings_p20261115.ndjson.gz"
+
+            // Four days later two are due. As long as the store does not have them nothing is dropped.
+            Hand.at(NOVEMBER_14 + 4)
+            for what in ["down", "lossy", "forgetful"] {
+                Trouble.be(what)
+                assert pass(pool, all, .None)? == .Some([Passed { table: "archive_test.readings", made: if what == "down" { 3 } else { 0 }, failed: ["archive"] }])
+                assert told(mut lease.conn, TABLES_LEFT)? == "readings_p20261101 (loose) readings_p20261114 (loose) readings_p20261115 (loose) readings_p20261116"
+                assert told(mut lease.conn, LISTED)? == "null"
+                assert told(mut lease.conn, "SELECT concat_ws(' ', retention_status, archive_status, dropped, archived) FROM fw_partition_passes")? == "OK FAILED 0 0"
+            }
+            assert told(mut lease.conn, "SELECT count(*) FROM readings_p20261114")? == "3"
+            // The next pass goes on with them, and leaves alone what was made by hand.
+            Trouble.be("well")
+            assert pass(pool, all, .None)? == .Some([Passed { table: "archive_test.readings", dropped: 2, archived: 2 }])
+            assert told(mut lease.conn, TABLES_LEFT)? == "readings_p20261101 (loose) readings_p20261116"
+            assert kept(first) == lines[0] && kept(second) == lines[1]
+            assert told(mut lease.conn, LISTED)? == "archive_test.readings readings_p20261114 1 3 $first; archive_test.readings readings_p20261115 1 3 $second"
+            assert told(mut lease.conn, "SELECT concat_ws(' ', retention_status, archive_status, dropped, archived) FROM fw_partition_passes")? == "OK OK 2 2"
+            let shown = seroni.metrics.Metrics.text() ?? ""
+            for line in ["fw_partitions_archived_total{table=\"archive_test.readings\"} 2", "fw_partition_rows_archived_total{table=\"archive_test.readings\"} 6", "fw_partitions_dropped_total{table=\"archive_test.readings\"} 2", "fw_partition_failures_total{table=\"archive_test.readings\",step=\"archive\"} 6"] { assert shown.contains(line) }
+
+            // An empty one is on record, and a large one is several objects. A shorter archive of the same takes away what it does not use.
+            let place = placed(mut lease.conn, t)?
+            let .Some(held) = seroni.locks.Locks.take("svc:fw-partitions", 60000)? else { assert false; return }
+            detach(mut lease.conn, place, "readings_p20261116")?
+            assert archive(mut lease.conn, place, "readings_p20261116", "cold", held, SEGMENT)? == (0, 1)
+            assert kept(archive_key("archive_test", "readings", "readings_p20261116")) == ""
+            let _ = seroni.data.exec(mut lease.conn, seroni.data.Statement.new("INSERT INTO readings_p20261116 SELECT 'x' || lpad(n::text, 4, '0'), n FROM generate_series(1, 1201) n"))?
+            assert archive(mut lease.conn, place, "readings_p20261116", "cold", held, 20000)? == (1201, 3)
+            let whole = "${kept(archive_key("archive_test", "readings", "readings_p20261116"))}${kept(archive_key("archive_test", "readings", "readings_p20261116", 2))}${kept(archive_key("archive_test", "readings", "readings_p20261116", 3))}"
+            assert whole.split("\n").len() == 1202 && whole.contains("\"x0001\"") && whole.ends_with("{\"id\":\"x1201\",\"v\":1201,\"note\":null}\n")
+            assert archive(mut lease.conn, place, "readings_p20261116", "cold", held, SEGMENT)? == (1201, 1)
+            assert kept(archive_key("archive_test", "readings", "readings_p20261116")) == whole && kept(archive_key("archive_test", "readings", "readings_p20261116", 2)) == "nothing"
+            assert told(mut lease.conn, "SELECT string_agg(part || ' ' || row_count, ',') FROM fw_partition_archives WHERE partition_name = 'readings_p20261116'")? == "1 1201"
+            // Whoever lost the lock stops.
+            let _ = seroni.locks.Locks.release(held)?
+            assert (try archive(mut lease.conn, place, "readings_p20261116", "cold", held, SEGMENT)) is .Err(_)
+        } } } }
+        let _ = lease.conn.simple_query("DROP SCHEMA archive_test CASCADE")?
+    }
+}

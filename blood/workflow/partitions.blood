@@ -7,7 +7,7 @@ pub fn tables(retention: seroni.partitions.Retention) -> Vec<seroni.partitions.T
     [weekly("fw_workflow_runs", "id", retention), weekly("fw_workflow_transitions", "run_id", retention), weekly("fw_workflow_resumes", "run_id", retention), weekly("fw_workflow_attributes", "run_id", retention)]
 }
 priv fn weekly(name: str, column: str, retention: seroni.partitions.Retention) -> seroni.partitions.Table {
-    seroni.partitions.Table { name: name.clone(), by: .Id { column: column.clone(), prefix: "wfr" }, interval: .Week, ahead: 4, retention }
+    seroni.partitions.Table { name: name.clone(), by: .Id { column: column.clone(), prefix: "wfr" }, interval: .Week, ahead: 4, retention: retention.clone() }
 }
 
 /// Outside any run, so without spans.

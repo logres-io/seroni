@@ -2,7 +2,7 @@
 Package {
     name: "seroni.logres.workflows"
     version: "0.1.0"
-    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
     deps: [
         Dep { name: "seroni.trace", caps: [.Clock, .Random] }
@@ -10,8 +10,8 @@ Package {
         Dep { name: "seroni.background", caps: [.Clock, .Random] }
         Dep { name: "seroni.metrics", caps: [] }
         Dep { name: "seroni.locks", caps: [.Clock, .Random] }
-        Dep { name: "seroni.workflow", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "seroni.partitions", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "seroni.workflow", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "seroni.partitions", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
         Dep { name: "seroni.pages", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "seroni.i18n", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }

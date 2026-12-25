@@ -134,7 +134,7 @@ priv fn topic_of(r: LongRuns, run: Run) -> Option<str> {
 
 /// For `seroni.partitions`, which makes and drops the weeks. A run is gone when its week is dropped.
 pub fn table(retention: seroni.partitions.Retention) -> seroni.partitions.Table {
-    seroni.partitions.Table { name: "fw_long_runs", by: .Id { column: "id", prefix: "run" }, interval: .Week, ahead: 4, retention }
+    seroni.partitions.Table { name: "fw_long_runs", by: .Id { column: "id", prefix: "run" }, interval: .Week, ahead: 4, retention: retention.clone() }
 }
 
 /// Where the worker writes its log lines.

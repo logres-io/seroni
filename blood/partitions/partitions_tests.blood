@@ -29,7 +29,7 @@ test "bounds.json" {
     }
 }
 
-priv fn table(name: str, move by: By, interval: Interval, retention: Retention) -> Table { Table { name: name.clone(), by, interval, ahead: 2, retention } }
+priv fn table(name: str, move by: By, interval: Interval, move retention: Retention) -> Table { Table { name: name.clone(), by, interval, ahead: 2, retention } }
 
 test "what is declared wrong, and what is due" {
     assert problems([table("readings", by_id("rdg"), .Day, .DropAfterDays(1)), table("telemetry.readings", .Column("at"), .Year, .KeepForever)]) == []
@@ -87,7 +87,7 @@ test "tables of each kind on PostgreSQL" {
         let _ = lease.conn.simple_query(TABLES)?
         let _ = seroni.data.migrate(mut lease.conn, migrations())?
         let all: Vec<Table> = [table("readings", by_id("rdg"), .Day, .DropAfterDays(2)), table("partitions_test.visits", .Column("at"), .Month, .KeepForever), table("days", .DateColumn("day"), .Year, .DropAfterDays(366))]
-        provide { Desk, seroni.metrics.Metrics.Memory(metrics(), 100), seroni.locks.Locks.Memory, seroni.background.Loops.Watched, seroni.Health.Unchecked } {
+        provide { Desk, seroni.metrics.Metrics.Memory(metrics(), 100), seroni.locks.Locks.Memory, seroni.background.Loops.Watched, seroni.Health.Unchecked, seroni.objectstore.Stores.None } {
             Hand.at(NOVEMBER_14)
             // Everything wrong with every table is said at once, and nothing is made for a wrong one.
             let bad = try prepare(mut lease.conn, [table("missing", by_id("rdg"), .Day, .KeepForever), table("plain", by_id("rdg"), .Day, .KeepForever), table("loose", by_id("rdg"), .Day, .KeepForever), table("listed", by_id("rdg"), .Day, .KeepForever),
@@ -114,7 +114,7 @@ test "tables of each kind on PostgreSQL" {
             let _ = seroni.data.exec(mut lease.conn, seroni.data.Statement.new("CREATE TABLE odd PARTITION OF readings FOR VALUES FROM ('a') TO ('b')"))?
             Hand.at(NOVEMBER_14 + 4)
             let done = run_pass(pool, cx, all, .Some("readings"))?
-            assert done == [Passed { table: "partitions_test.readings", made: 3, dropped: 2, failed: [] }]
+            assert done == [Passed { table: "partitions_test.readings", made: 3, dropped: 2 }]
             assert names(mut lease.conn, "readings")? == "odd readings_p20261116 readings_p20261118 readings_p20261119 readings_p20261120" && count(mut lease.conn, "SELECT count(*) FROM readings")? == 0
             assert Hand.said().contains("odd is a partition") && Hand.said().contains("manual pass principal=prn_ops kind=USER tier=ANCHOR correlation=c table=readings outcome=ok")
             assert count(mut lease.conn, "SELECT count(*) FROM fw_partition_passes WHERE table_name = 'partitions_test.readings' AND pass_trigger = 'MANUAL' AND actor = 'prn_ops' AND dropped = 2 AND retention_status = 'OK' AND archive_status = 'SKIPPED'")? == 1

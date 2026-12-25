@@ -66,7 +66,7 @@ priv fn later(pool: sql.pg.Pool, days: i64) needs { seroni.http.Hands, seroni.me
     seroni.http.Hands.turn(days * DAY)
     let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
     defer sql.pg.Pool.release(pool, move lease)
-    provide { seroni.http.RequestLog.Quiet } { let _ = seroni.partitions.prepare(mut lease.conn, [seroni.longrun.table(.KeepForever)]) catch { e => fail seroni.internal("PARTITIONS", "$e") } }
+    provide { seroni.http.RequestLog.Quiet, seroni.objectstore.Stores.None } { let _ = seroni.partitions.prepare(mut lease.conn, [seroni.longrun.table(.KeepForever)]) catch { e => fail seroni.internal("PARTITIONS", "$e") } }
 }
 priv fn store_all(keys: Vec<str>) needs { seroni.objectstore.Stores } fails { seroni.objectstore.StoreError } {
     for k in keys { seroni.objectstore.Stores.put("files", k, seroni.objectstore.Object { content: bytes_of("x"), content_type: "" })? }

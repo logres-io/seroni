@@ -17,7 +17,7 @@ writes, because the port is not released.
 | `auth-database` (`seroni.auth.database`) | sessions, and the used proofs of field workers, in PostgreSQL |
 | `idempotency-database` (`seroni.idempotency.database`) | `Idempotency-Key`s in PostgreSQL |
 | `locks`, `locks-database` | one holder at a time, with fencing tokens: in memory, or in the PostgreSQL table every language shares |
-| `partitions` (`seroni.partitions`) | tables that only grow, cut into days, weeks, months or years, and dropped whole when they are old |
+| `partitions` (`seroni.partitions`) | tables that only grow, cut into days, weeks, months or years, and dropped whole when they are old, or archived first |
 | `doclinks` (`seroni.doclinks`) | a link in a mail that gives its holder one document, without a sign-in |
 | `filesign` (`seroni.filesign`) | signed exports, as a file with a manifest or as one ZIP, and the check of signed files of others |
 | `protect` (`seroni.protect`) | fields about people that only their client's key opens, and erasure by destroying that key |
@@ -783,6 +783,11 @@ priv fn cut() -> Vec<seroni.partitions.Table> {
   drops the old ones, on one instance at a time. It takes two connections. Provide `PartitionsCheck(pool, cut())` and add `metrics()`.
 - **`DropAfterDays` deletes rows for good.** A run of a workflow goes with its week, also when it still runs: keep those for longer than your
   longest run.
+- `ArchiveThenDropAfterDays(400, "cold")` first writes the rows to the object store `cold` of `seroni.objectstore.Stores`: a line of JSON for
+  each, compressed with gzip, under `partitions/{schema}.{table}/{partition}.ndjson.gz` (`archive_key`). The partition is detached, written,
+  read back and compared, listed in `fw_partition_archives`, and only then dropped. When the store fails, the table stays there detached and
+  the next pass goes on with it; `fw_partition_failures_total{step="archive"}` counts that. Nothing reads an archive back into a table.
+  Without archives provide `Stores.None`.
 - Ask for a time with `id >= lo AND id < hi` from `id_range("rdg", from, to)`. A condition on another column reads every partition.
 - What is right only because of a unique key without a time in it, such as idempotency keys, cannot be cut like this.
 
@@ -1200,8 +1205,9 @@ A test provides `seroni.trace.Spans.None`.
 - **A step of a long run must not trap, and must stop by itself**, for the same reasons.
 - **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no
   `GET {prefix}/long-runs/{id}/live`.
-- **Old partitions are dropped, not archived.** The other languages can write one to an object store first. Nor is there a page or an
-  API for operators yet: `seroni.partitions.run_pass` and `ensure` are for a route or a command of your own.
+- **Operators have no page or API for partitions yet.** `seroni.partitions.run_pass` and `ensure` are for a route or a command of your own.
+- **An archived partition is cut by its size before compression**, into objects of 32 MiB of text, because Blood compresses a value only as a
+  whole. The other languages cut at 16 MiB after compression. Both read the same.
 - **The pages for workflows** open a run as a page of its own, not in a drawer, show the
   diagram as its Mermaid text, and have a few texts only in English, because the shared catalogs do not have them.
   Pages can listen to `seroni.workflow.topic_pattern`, which gets a push at every change.

@@ -17,12 +17,18 @@ pub enum By {
 }
 pub fn by_id(prefix: str) -> By { .Id { column: "id", prefix: prefix.clone() } }
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Retention {
     /// A partition is dropped once all of it is older than this. **Its rows are gone then.**
     DropAfterDays(i64),
+    /// The same, but its rows are first written to this object store (`seroni.objectstore.Stores`), read back and compared.
+    ArchiveThenDropAfterDays(i64, str),
     KeepForever,
 }
+/// How old rows get before they go.
+fn Retention.days(r: Retention) -> Option<i64> { match r { .DropAfterDays(d) | .ArchiveThenDropAfterDays(d, _) => .Some(d), .KeepForever => .None } }
+/// Where they go first.
+fn Retention.store(r: Retention) -> Option<str> { if r is .ArchiveThenDropAfterDays(_, s) { .Some(s.clone()) } else { .None } }
 
 /// There is no default for any of this: nothing is deleted that nobody wrote down.
 @derive(Eq, Show)
@@ -52,7 +58,7 @@ pub fn problems(tables: [Table]) -> Vec<str> {
         let column = match t.by { .Id { column, prefix } => { if !seroni.tsid.is_prefix(prefix) { all.push("$at: '$prefix' is not the prefix of an id") }; column.clone() }, .Column(c) => c.clone(), .DateColumn(c) => c.clone() }
         if !is_word(column) { all.push("$at: '$column' is not the name of a column") }
         if t.ahead < 1 || t.ahead > 24 { all.push("$at: 1 to 24 partitions are made ahead, not ${t.ahead}") }
-        if t.retention is .DropAfterDays(d) { if d < span(t.interval) || d > 36500 { all.push("$at: rows are kept for ${span(t.interval)} days, one partition, to 36500; not $d") } }
+        if t.retention.days() is .Some(d) { if d < span(t.interval) || d > 36500 { all.push("$at: rows are kept for ${span(t.interval)} days, one partition, to 36500; not $d") } }
     }
     all
 }
@@ -145,6 +151,6 @@ fn lock_key(schema: str, table: str) -> i64 {
 
 /// Whether all of a partition is older than its rows are kept. Whatever is declared, the current one and those after it never are.
 fn due(t: Table, start: i64, now: std.time.Timestamp) -> bool {
-    let days = match t.retention { .DropAfterDays(d) => std.num.max(d, span(t.interval)), .KeepForever => return false }
+    let days = std.num.max(t.retention.days() ?? return false, span(t.interval))
     next_of(t.interval, start) + days <= day_of(now)
 }

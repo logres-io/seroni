@@ -144,7 +144,7 @@ priv fn fresh(name: str) -> sql.pg.Pool needs { std.sys.Env, std.sys.Net, std.sy
         for m in seroni.longrun.migrations() { all.push(m.clone()) }
         let _ = seroni.data.migrate(mut lease.conn, all) catch { e => fail seroni.internal("MIGRATE", "$e") }
         let _ = lease.conn.simple_query("CREATE TABLE effects (n serial, label text NOT NULL)") catch { e => fail seroni.internal("SQL", "$e") }
-        provide { seroni.http.RequestLog.Quiet } { let _ = seroni.partitions.prepare(mut lease.conn, [seroni.longrun.table(.KeepForever)]) catch { e => fail seroni.internal("PARTITIONS", "$e") } }
+        provide { seroni.http.RequestLog.Quiet, seroni.objectstore.Stores.None } { let _ = seroni.partitions.prepare(mut lease.conn, [seroni.longrun.table(.KeepForever)]) catch { e => fail seroni.internal("PARTITIONS", "$e") } }
     }
     pool
 }
