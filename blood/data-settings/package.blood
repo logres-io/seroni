@@ -1,0 +1,13 @@
+/// The shared settings of a service's database.
+Package {
+    name: "seroni.data.settings"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Random]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni.config", caps: [.Env, .Fs] }
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+}

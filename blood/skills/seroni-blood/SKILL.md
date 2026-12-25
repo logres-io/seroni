@@ -291,6 +291,8 @@ branches, use a workflow.
 
 ## Settings of clients
 
+- The database is `seroni.data.settings.database()` with `pool_of(values, needed)`, and the platform `seroni.logres.settings.logres()` with
+  `receivers_of`, `platform_of` and `problems_of`: those are what `logres init --framework` writes. Do not declare such a setting yourself.
 - A value that a client changes is a `seroni.settings.Setting`, a type without fields with `key`, `standard` and `problem`. Never make a
   table for it, and never put it in the configuration.
 - Change it in a use case: `find` in `load`, `of_rows`, `with(Look {}, value)?`, `saved(plan, settings)`. Follow

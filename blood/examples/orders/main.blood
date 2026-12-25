@@ -6,7 +6,6 @@ priv fn settings() -> Vec<seroni.config.Declared> {
         seroni.config.Declared { module: "http", setting: seroni.config.int("http.port", "The port the service listens on.").or(.Int(8080)) },
         seroni.config.Declared { module: "http", setting: seroni.config.int("http.workers", "How many requests are handled at once.").or(.Int(4)) },
         seroni.config.Declared { module: "http", setting: seroni.config.flag("http.public", "Listen on every interface.").or(.Flag(false)) },
-        seroni.config.Declared { module: "database", setting: seroni.config.secret("database.instances.main.url", "The PostgreSQL URL, with its password.").must() },
         seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.issuer", "The platform whose access tokens are accepted.").must() },
         seroni.config.Declared { module: "auth", setting: seroni.config.text("auth.client-id", "The OAuth client that signs people in.").must() },
         seroni.config.Declared { module: "auth", setting: seroni.config.secret("auth.client-secret", "Its secret, for a confidential client.") },
@@ -14,6 +13,7 @@ priv fn settings() -> Vec<seroni.config.Declared> {
         seroni.config.Declared { module: "auth", setting: seroni.config.secret("auth.cookie-keys", "Keys for the nonces of field workers: {kid}:{base64url of 32 bytes}, separated by commas.").must() },
         seroni.config.Declared { module: "auth", setting: seroni.config.int("auth.proxies", "How many proxies add to X-Forwarded-For.").or(.Int(0)) },
     ]
+    for d in seroni.data.settings.database() { all.push(d.clone()) }
     for d in courier_settings() { all.push(d.clone()) }
     for d in seroni.http.settings.cors() { all.push(d.clone()) }
     for d in seroni.http.settings.metrics() { all.push(d.clone()) }
@@ -70,7 +70,6 @@ priv fn start(args: [str]) -> u8 needs {
     let values = seroni.config.read(".", Map.new(), settings(), seroni.logres.settings.rules()) catch { p => fail not_started(std.text.join([x.text() for x in p.list], "\n  ")) }
     for w in values.warnings { seroni.http.RequestLog.line("warning $w") }
     let local = values.environment == "local" || values.environment == "test"
-    let url = values.secret("database.instances.main.url") catch { e => fail not_started("$e") }
     let issuer = values.text("auth.issuer") catch { e => fail not_started("$e") }
     let sign_in = seroni.auth.SignIn {
         issuer: issuer.clone(),
@@ -84,12 +83,9 @@ priv fn start(args: [str]) -> u8 needs {
     let cors = seroni.http.settings.cors_of(values) catch { e => fail not_started("$e") }
     let own_id = values.text("logres.client-id") catch { e => fail not_started("$e") }
     let own_secret = (values.secret("logres.client-secret") catch { e => fail not_started("$e") }).reveal()
-    let receivers = seroni.logres.Receivers {
-        application: "orders",
-        signing: seroni.logres.Signing { secret: (values.secret("logres.receivers.signing-secret") catch { e => fail not_started("$e") }).reveal() },
-        endpoints: [seroni.logres.MAIL_OUTCOMES_ENDPOINT],
-    }
+    let receivers = seroni.logres.settings.receivers_of(values, "orders", [seroni.logres.MAIL_OUTCOMES_ENDPOINT])
     let problems = sign_in.problems(local)
+    for p in seroni.logres.settings.problems_of(values, "orders") { problems.push(p.clone()) }
     for p in receivers.problems([PARCEL_SENT, seroni.logres.MAIL_OUTCOMES]) { problems.push(p.clone()) }
     let base = values.text("logres.subscription-target-base-url") catch { e => fail not_started("$e") }
     let reach = seroni.logres.Reach { jobs: true, base: .Some(base.clone()) }
@@ -172,18 +168,15 @@ priv fn start(args: [str]) -> u8 needs {
         } } }
     }
 
-    // The changes of flags are listened for on a connection beside the pool.
-    let listener = pg.Config.from_url(url.reveal()) catch { _ => fail not_started("database.instances.main.url is not a PostgreSQL URL") }
-    let config = sql.pg.PoolConfig.from_pg(listener.clone())
     let times = seroni.logres.JobTimes {}
     // A request holds one connection at a time; a job may need a second one to keep its lock. One is for the repair of workflows, and two each for the partitions, the repair of long runs, the refused usage and the clients, whose locks take one.
-    config.max_size = workers + 2 * times.workers + 9
-    config.idle_ttl_ns = 60000000000
-    config.test_on_checkout = true
+    let config = seroni.data.settings.pool_of(values, workers + 2 * times.workers + 9) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
+    // The changes of flags are listened for on a connection beside the pool.
+    let listener = config.pg.clone()
     let pool = sql.pg.Pool.open(config) catch { e => fail not_started("$e") }
     defer sql.pg.Pool.close(move pool)
     // No table of this service is archived, so its stores are not needed yet.
-    provide { seroni.objectstore.Stores.None } { migrate_all(pool)? }
+    if seroni.data.settings.migrates(values) { provide { seroni.objectstore.Stores.None } { migrate_all(pool)? } }
 
     let data_key = seroni.secrets.Ref.parse(seroni.protect.KEY) catch { e => fail not_started("$e") }
     provide { Colours(pool), seroni.i18n.Words.Of(words, ["af"]), seroni.background.Loops.Watched, seroni.metrics.Metrics.Memory(families(), metrics_set.max_series), seroni.trace.Outbound.Memory(tracing.room), seroni.flags.database.Source(pool), seroni.flags.database.Changes(pool), seroni.flags.Flags.Live(flags), seroni.flags.Capturing, seroni.trace.Spans.Recorded(tracing.rules) } {

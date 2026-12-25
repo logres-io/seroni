@@ -1,0 +1,83 @@
+/// The `database.instances.main.*` settings, named as in every language, and as `logres init --framework` writes them. They have a
+/// package of their own so that `seroni.data` needs no access to the environment.
+namespace seroni.data.settings
+
+/// Declare these settings: `for d in seroni.data.settings.database() { all.push(d.clone()) }`.
+pub fn database() -> Vec<seroni.config.Declared> {
+    let all = [
+        seroni.config.secret(URL, "postgres://, postgresql:// or jdbc:postgresql://, with the password or without.").must(),
+        seroni.config.text(USERNAME, "The user, when set instead of the URL's."),
+        seroni.config.secret(PASSWORD, "The password, when set instead of the URL's."),
+        seroni.config.int(MAX, "Most connections, 1 to 1000. Without it as many as the service needs."),
+        seroni.config.int(MIN_IDLE, "Connections kept open when idle, at most as many as the most.").or(.Int(1)),
+        seroni.config.duration(WAIT, "How long a request waits for a connection, 250ms to 5m.").or(.Duration(5000000000)),
+        seroni.config.duration(LOGIN, "How long one connection may take to open, 1s to 5m in whole seconds.").or(.Duration(10000000000)),
+        seroni.config.flag(MIGRATE, "Whether this instance runs the migrations when it starts.").or(.Flag(true)),
+    ]
+    [seroni.config.Declared { module: "database", setting: s.clone() } for s in all]
+}
+priv const URL: str = "database.instances.main.url"
+priv const USERNAME: str = "database.instances.main.username"
+priv const PASSWORD: str = "database.instances.main.password"
+priv const MAX: str = "database.instances.main.pool.max"
+priv const MIN_IDLE: str = "database.instances.main.pool.min-idle"
+priv const WAIT: str = "database.instances.main.pool.connect-timeout"
+priv const LOGIN: str = "database.instances.main.pool.login-timeout"
+priv const MIGRATE: str = "database.instances.main.migrate"
+/// Stands in the URL for a user that has a setting of their own: Blood reads no URL without one.
+priv const NOBODY: str = "nobody-is-named"
+
+/// What is wrong. Never a value.
+@derive(Eq, Show)
+pub struct BadDatabase { pub problems: Vec<str> }
+
+/// The pool, with room for `needed` connections when `pool.max` is not set. `.pg` is what a connection beside it is opened with.
+/// An idle connection is closed after a minute, and tried before it is used again.
+pub fn pool_of(values: seroni.config.Values, needed: u64) -> sql.pg.PoolConfig fails { BadDatabase } {
+    let problems: Vec<str> = []
+    let connection: Option<pg.Config> = .None
+    match (try connection_of(values)) { .Ok(c) => connection = .Some(c), .Err(e) => problems.push(e.why) }
+    let most = values.int(MAX) ?? std.num.min(needed.to_i64(), 1000i64)
+    if most < 1 || most > 1000 { problems.push("$MAX must be 1 to 1000") }
+    let idle = values.int(MIN_IDLE) ?? 1
+    if idle < 0 || (most >= 1 && idle > most) { problems.push("$MIN_IDLE must be 0 to $MAX") }
+    let wait = values.duration(WAIT) ?? 5000000000
+    if wait < 250000000 || wait > 300000000000 { problems.push("$WAIT must be 250ms to 5m") }
+    let login = values.duration(LOGIN) ?? 10000000000
+    if login < 1000000000 || login > 300000000000 || login % 1000000000 != 0 { problems.push("$LOGIN must be 1s to 5m, in whole seconds") }
+    let c = match connection { .Some(c) if problems.is_empty() => c.clone(), _ => fail BadDatabase { problems } }
+    c.connect_timeout_ms = (login / 1000000).to_u64()
+    let config = sql.pg.PoolConfig.from_pg(c)
+    config.max_size = most.to_u64()
+    config.min_idle = idle.to_u64()
+    config.acquire_timeout_ms = (wait / 1000000).to_u64()
+    config.idle_ttl_ns = 60000000000
+    config.test_on_checkout = true
+    config
+}
+
+/// Whether to run the migrations.
+pub fn migrates(values: seroni.config.Values) -> bool { values.flag(MIGRATE) ?? true }
+
+@derive(Eq, Show)
+priv struct Wrong { why: str }
+priv fn wrong(why: str) -> Wrong { Wrong { why: why.clone() } }
+
+priv fn connection_of(values: seroni.config.Values) -> pg.Config fails { Wrong } {
+    let raw = (values.secret(URL) catch { _ => fail wrong("$URL is not set") }).reveal()
+    let url = raw.strip_prefix("jdbc:") ?? raw
+    let (user, password) = (values.text(USERNAME) ?? "", values.secret(PASSWORD) catch { _ => seroni.config.Secret.of("") })
+    let scheme = url.find("://") catch { _ => fail wrong(NOT_A_URL) }
+    let rest = url[scheme + 3..].clone()
+    let host_end = rest.find("/") ?? rest.len()
+    if !rest[..host_end].contains("@") {
+        if user.is_empty() { fail wrong("$USERNAME is not set, and the URL names nobody") }
+        url = "${url[..scheme].clone()}://$NOBODY@$rest"
+    }
+    let c = pg.Config.from_url(url) catch { _ => fail wrong(NOT_A_URL) }
+    if c.database == NOBODY || c.database == c.user { if !rest[host_end..].starts_with("/${c.database}") { fail wrong("$URL names no database") } }
+    if !user.is_empty() { c.user = user }
+    if !password.reveal().is_empty() { c.password = password.reveal() }
+    c
+}
+priv const NOT_A_URL: str = "database.instances.main.url must be jdbc:postgresql://host[:port]/db, postgres://host/db or postgresql://host/db"

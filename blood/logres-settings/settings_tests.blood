@@ -78,6 +78,24 @@ test "the logres settings are those of the vector, and are read under both names
             env.insert(seroni.config.env_name(d.setting.legacy[0]), if d.setting.kind == .Flag { "true" } else if d.setting.kind == .Duration { "90s" } else { "x" })
         }
         let values = seroni.config.load(seroni.config.Sources { env }, seroni.logres.settings.logres(), seroni.logres.settings.rules())?
-        assert values.text("logres.client-id")? == "x" && values.flag("logres.sync.on-boot")? && values.stale.len() == 6 && seroni.logres.settings.stale_ms_of(values) == 90000
+        assert values.text("logres.client-id")? == "x" && values.flag("logres.sync.on-boot")? && values.stale.len() == 10 && seroni.logres.settings.stale_ms_of(values) == 90000
     }
+}
+
+test "a service starts with what logres init writes" {
+    let env: Map<str, str> = Map.new()
+    // The names of `logres init --framework`, which writes all of them.
+    for (k, v) in [
+        ("LOGRES_BASE_URL", "http://localhost:8080/"), ("LOGRES_APPLICATION", "orders"), ("LOGRES_CLIENT_ID", "id"), ("LOGRES_CLIENT_SECRET", "secret"),
+        ("LOGRES_RECEIVERS_SIGNING_SECRET", "signs"), ("LOGRES_RECEIVERS_BEARER_TOKEN", "bears"), ("LOGRES_ENABLED", "true"), ("LOGRES_SUBSCRIPTION_TARGET_BASE_URL", "http://localhost:8092"),
+    ] { env.insert(k.clone(), v.clone()) }
+    let values = seroni.config.load(seroni.config.Sources { env: env.clone() }, seroni.logres.settings.logres(), seroni.logres.settings.rules())?
+    assert seroni.logres.settings.problems_of(values, "orders") == []
+    assert seroni.logres.settings.problems_of(values, "other").len() == 1
+    assert seroni.logres.settings.platform_of(values) == "http://localhost:8080"
+    let r = seroni.logres.settings.receivers_of(values, "orders", ["mail-outcomes"])
+    assert r.signing.secret == "signs" && r.signing.bearer == .Some("bears") && r.problems([]) == []
+    env.insert("LOGRES_ENABLED", "false")
+    let off = seroni.config.load(seroni.config.Sources { env }, seroni.logres.settings.logres(), seroni.logres.settings.rules())?
+    assert seroni.logres.settings.problems_of(off, "orders").len() == 1
 }

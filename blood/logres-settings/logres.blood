@@ -3,6 +3,10 @@ namespace seroni.logres.settings
 
 pub fn logres() -> Vec<seroni.config.Declared> {
     [
+        renamed(seroni.config.flag("logres.enabled", "Must be true: a service in Blood does not run without the platform.").or(.Flag(true))),
+        renamed(seroni.config.text("logres.base-url", "The platform's address, when it differs from `auth.issuer`.")),
+        renamed(seroni.config.text("logres.application", "The application's code at the platform. The code of the service names it, and this must be the same.")),
+        renamed(seroni.config.secret("logres.receivers.bearer-token", "When it is set, a delivery must carry it too.")),
         renamed(seroni.config.text("logres.client-id", "The OAuth client of the service's own account.").must()),
         renamed(seroni.config.secret("logres.client-secret", "Its secret.").must()),
         renamed(seroni.config.secret("logres.receivers.signing-secret", "What the platform signs its deliveries with.").must()),
@@ -10,6 +14,29 @@ pub fn logres() -> Vec<seroni.config.Declared> {
         renamed(seroni.config.flag("logres.sync.on-boot", "Send the definitions at every start. Normally the deploy runs `sync` instead.").or(.Flag(false))),
         renamed(seroni.config.duration("logres.outbox.stale-after", "The health check of the outbox warns when a row waits longer than this for the platform.").or(.Duration(300000000000))),
     ]
+}
+
+/// How deliveries for `application` are received, with the settings of their signature.
+pub fn receivers_of(values: seroni.config.Values, application: str, endpoints: Vec<str>) -> seroni.logres.Receivers {
+    seroni.logres.Receivers {
+        application: application.clone(), endpoints: endpoints.clone(),
+        signing: seroni.logres.Signing { secret: revealed(values, "logres.receivers.signing-secret") ?? "", bearer: revealed(values, "logres.receivers.bearer-token") },
+    }
+}
+priv fn revealed(values: seroni.config.Values, key: str) -> Option<str> { match values.get(key) { .Some(.Secret(s)) => .Some(s.reveal()), _ => .None } }
+
+/// Where the platform's APIs are: `logres.base-url`, or else `auth.issuer`. Without a slash at the end.
+pub fn platform_of(values: seroni.config.Values) -> str {
+    let base = values.text("logres.base-url") ?? values.text("auth.issuer") ?? ""
+    base.strip_suffix("/") ?? base
+}
+
+/// Everything in these settings that keeps `application` from starting.
+pub fn problems_of(values: seroni.config.Values, application: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if !(values.flag("logres.enabled") ?? true) { out.push("logres.enabled is false, and a service in Blood does not run without the platform") }
+    if values.get("logres.application") is .Some(.Text(a)) && a != application { out.push("logres.application is '$a', and this service is '$application'") }
+    out
 }
 
 /// For `seroni.logres.OutboxCheck`.

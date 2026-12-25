@@ -1,0 +1,31 @@
+/// The settings, read as a service reads them.
+namespace seroni.data.settings.test
+
+priv fn pool(pairs: Vec<(str, str)>) -> sql.pg.PoolConfig fails { seroni.data.settings.BadDatabase } {
+    let env: Map<str, str> = Map.new()
+    for (k, v) in pairs { env.insert("DATABASE_INSTANCES_MAIN_$k", v.clone()) }
+    let values = seroni.config.load(seroni.config.Sources { env }, seroni.data.settings.database(), seroni.config.Rules {}) catch { e => fail seroni.data.settings.BadDatabase { problems: [p.text() for p in e.list] } }
+    seroni.data.settings.pool_of(values, 14)?
+}
+
+test "what logres init writes opens the service's database" {
+    let p = pool([("URL", "jdbc:postgresql://localhost:15432/sample_app"), ("USERNAME", "sample_app"), ("PASSWORD", "p@ss:/w%rd")])?
+    assert p.pg.host == "localhost" && p.pg.port == 15432 && p.pg.database == "sample_app"
+    assert p.pg.user == "sample_app" && p.pg.password == "p@ss:/w%rd"
+    assert p.max_size == 14 && p.min_idle == 1 && p.acquire_timeout_ms == 5000 && p.pg.connect_timeout_ms == 10000
+}
+
+test "a URL may hold everything, and the settings beside it win" {
+    let whole = pool([("URL", "postgres://ada:one@db.example/shop?sslmode=disable"), ("POOL_MAX", "3")])?
+    assert whole.pg.user == "ada" && whole.pg.password == "one" && whole.max_size == 3
+    let other = pool([("URL", "postgres://ada:one@db.example/shop"), ("USERNAME", "bob"), ("PASSWORD", "two")])?
+    assert other.pg.user == "bob" && other.pg.password == "two" && other.pg.database == "shop"
+}
+
+test "everything that is wrong is said at once, and no value" {
+    let bad = try pool([("URL", "mysql://ada:secret@db/shop"), ("POOL_MAX", "0"), ("POOL_CONNECT_TIMEOUT", "10ms"), ("POOL_LOGIN_TIMEOUT", "1500ms")])
+    let .Err(seroni.data.settings.BadDatabase { problems }) = bad else { assert false; return }
+    assert problems.len() == 4
+    assert !std.text.join(problems, " ").contains("secret")
+    for url in ["postgres://db/shop", "jdbc:postgresql://ada:x@db", "not a url"] { assert (try pool([("URL", url.clone())])) is .Err(_) }
+}

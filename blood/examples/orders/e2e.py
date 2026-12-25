@@ -5,7 +5,7 @@
 
 Needs openssl and psql. Exits 1 when a check fails.
 """
-import base64, gzip, hashlib, hmac, http.client, http.server, json, os, re, socketserver, subprocess, sys, tempfile, threading, time
+import base64, gzip, hashlib, hmac, http.client, http.server, json, os, re, socketserver, subprocess, sys, tempfile, threading, time, urllib.parse
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 BINARY, DATABASE = os.path.abspath(sys.argv[1]), sys.argv[2]
@@ -201,7 +201,12 @@ def check(what, got, want):
     if got != want: failures.append(what)
 
 
-env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTANCES_MAIN_URL": DATABASE, "AUTH_ISSUER": ISSUER,
+# The database and the platform are named as `logres init --framework` names them.
+_db = urllib.parse.urlsplit(DATABASE)
+env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT),
+       "DATABASE_INSTANCES_MAIN_URL": "jdbc:postgresql://" + _db.netloc.rpartition("@")[2] + _db.path + ("?" + _db.query if _db.query else ""),
+       "DATABASE_INSTANCES_MAIN_USERNAME": urllib.parse.unquote(_db.username), "DATABASE_INSTANCES_MAIN_PASSWORD": urllib.parse.unquote(_db.password or ""),
+       "LOGRES_ENABLED": "true", "LOGRES_BASE_URL": ISSUER, "LOGRES_APPLICATION": "orders", "AUTH_ISSUER": ISSUER,
        "COURIER_BASE_URL": ISSUER + "/courier", "COURIER_CLIENT_SECRET": "s3cret-courier",
        "METERING_CHECK_CACHE_TTL": "5m", "METERING_REFUSALS_INTERVAL": "10s",
        "MCP_ENABLED": "true", "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "FLOWCATALYST_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP,

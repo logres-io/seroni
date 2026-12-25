@@ -10,6 +10,7 @@ writes, because the port is not released.
 | `core` (`seroni`) | ids, errors, the request context |
 | `config` (`seroni.config`) | declared settings, `.env` files, every problem at once |
 | `data` (`seroni.data`) | use cases, the runner, the outbox, migrations; PostgreSQL |
+| `data-settings` (`seroni.data.settings`) | the `database.instances.main.*` settings, as `logres init --framework` writes them, and the pool they ask for |
 | `http` (`seroni.http`) | routes with their access rule, checked parameters and bodies, the error envelope, OpenAPI, rate limits, CORS, idempotency keys, the server |
 | `background` (`seroni.background`) | how the loops beside the server are doing: a health check and metrics |
 | `http-settings` (`seroni.http.settings`) | the `http.cors.*`, `http.metrics.*`, `app.metrics.*` and `app.health.*` settings |
@@ -59,6 +60,9 @@ blood check
 blood test                # the data tests need PostgreSQL: SERONI_TEST_DATABASE_URL
 blood build orders.main -o ./orders-service
 ```
+
+`logres init --framework` writes the database's and the platform's settings to `.env.local`. The URL may be `jdbc:postgresql://…`, with
+`DATABASE_INSTANCES_MAIN_USERNAME` and `DATABASE_INSTANCES_MAIN_PASSWORD` beside it. A service in Blood does not run with `LOGRES_ENABLED=false`.
 
 The example needs `DATABASE_INSTANCES_MAIN_URL`, `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `AUTH_PUBLIC_BASE_URL` and
 `AUTH_COOKIE_KEYS`, `PUSH_TICKET_KEY`, `LOGRES_CLIENT_ID`, `LOGRES_CLIENT_SECRET`, `LOGRES_RECEIVERS_SIGNING_SECRET` and
