@@ -1,0 +1,104 @@
+/// The admin API's flags in Redis, in the records of the other languages.
+namespace seroni.redis
+
+/// Reads and changes the flags for `seroni.flags.WithAdmin`. Redis has no transaction with the outbox, so a change has a line in
+/// the log and no audit row.
+pub layer FlagChanges(server: Server, move prefix: str): seroni.flags.AdminStore needs {
+    seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn read(cx: seroni.Context, all: bool, key: str) -> Vec<seroni.flags.AdminFlag> fails { seroni.Error } {
+        let (_, records) = flag_records(server, prefix, "") catch { e => fail flags_failed(e.why) }
+        let out: Vec<seroni.flags.AdminFlag> = []
+        for r in records {
+            let f = shown_flag(r, all, cx.client) catch { _ => fail flags_failed("a stored flag cannot be read") }
+            if (all || f.governance == "CLIENT_MANAGED") && (key.is_empty() || f.key == key) { out.push(move f) }
+        }
+        out.sort_by(|a, b| std.text.cmp(a.key, b.key))
+        out
+    }
+    fn change(c: seroni.flags.Change) fails { seroni.Error, seroni.http.Refused } {
+        for turn in 0..MOST_TRIES {
+            let (rev, records) = flag_records(server, prefix, "") catch { e => fail flags_failed(e.why) }
+            let found = [r.clone() for r in records if (std.json.Cursor.new(r).str_or("key", "") ?? "") == c.key]
+            if found.is_empty() { fail seroni.flags.no_flag(c.key) }
+            let now = shown_flag(found[0], true, "") catch { _ => fail flags_failed("the stored flag ${c.key} cannot be read") }
+            c.check(seroni.flags.Changed {
+                choices: now.allowedValues.clone() ?? [], client_managed: now.governance == "CLIENT_MANAGED", in_code: now.inCode,
+                locked: [o.locked for o in now.clientOverrides if o.clientId == c.client && o.locked].len() > 0,
+            })?
+            let done: Result<bool, seroni.flags.Unavailable> = if c.kind == .Delete { try write_flags(server, prefix, rev, [], [c.key.clone()]) } else {
+                let next = changed_record(found[0], c, now.version + 1, seroni.instant_text(std.sys.Clock.wall())) catch { _ => fail flags_failed("the stored flag ${c.key} cannot be read") }
+                try write_flags(server, prefix, rev, [(c.key.clone(), next)], [])
+            }
+            match done { .Ok(written) => { if written { return } }, .Err(e) => fail flags_failed(e.why) }
+            wait_a_little(turn)
+        }
+        fail flags_failed("the flags were changed by others the whole time")
+    }
+}
+priv fn flags_failed(why: str) -> seroni.Error { seroni.internal("FLAGS", why) }
+
+/// A record as the API shows it: with every override, or with that of `client` only and without the rules for everybody.
+priv fn shown_flag(record: str, all: bool, client: str) -> seroni.flags.AdminFlag fails { std.json.Bad } {
+    let r = std.json.Cursor.new(record)
+    let kind = r.str_or("valueType", "BOOL")?
+    let own: Vec<seroni.flags.AdminFlagClientOverride> = []
+    if r.opt_field("overrides")? is .Some(given) {
+        let o = given
+        while o.next_field()? is .Some(f) {
+            let id = f.key_str()?
+            if !all && id != client { continue }
+            own.push(seroni.flags.AdminFlagClientOverride { clientId: id, locked: f.value.bool_or("locked", false)?, value: opt_of<seroni.flags.AdminFlagValue>(f.value, "value")?, subRules: rules_in(f.value, "subRules")? })
+        }
+    }
+    own.sort_by(|a, b| std.text.cmp(a.clientId, b.clientId))
+    let words = opt_of<Vec<str>>(r, "allowedValues")? ?? []
+    let changed = r.str_or("updatedAt", "")?
+    seroni.flags.AdminFlag {
+        key: r.field("key")?.as_str()?, valueType: kind.clone(), allowedValues: if words.is_empty() { .None } else { .Some(words) },
+        codeDefault: seroni.flags.AdminFlagValue { value: if kind == "BOOL" { .On(r.bool_or("defaultBool", false)?) } else { .Word(r.str_or("defaultEnum", "")?) } },
+        description: text_in(r, "description")?, lifecycle: r.str_or("lifecycle", "")?, governance: r.str_or("governance", "")?, exposeToClient: r.bool_or("exposeToClient", false)?,
+        reviewAfter: text_in(r, "reviewAfter")?, inCode: r.bool_or("inCode", false)?, killed: r.bool_or("killed", false)?,
+        defaultOverride: opt_of<seroni.flags.AdminFlagValue>(r, "defaultValue")?, rules: if all { rules_in(r, "rules")? } else { .None }, clientOverrides: own, version: r.opt_i64("version")? ?? 0,
+        updatedAt: match (try std.time.parse_rfc3339(changed)) { .Ok(at) => seroni.instant_text(at), .Err(_) => changed },
+    }
+}
+/// A member that is there and not `null`.
+priv fn opt_of<T: std.Json>(c: std.json.Cursor, name: str) -> Option<T> fails { std.json.Bad } {
+    let v = c.opt_field(name)? ?? return .None
+    if v.kind()? == .Null { .None } else { .Some(v.decode<T>()?) }
+}
+priv fn rules_in(c: std.json.Cursor, name: str) -> Option<Vec<seroni.flags.AdminFlagRule>> fails { std.json.Bad } {
+    let all = opt_of<Vec<seroni.flags.AdminFlagRule>>(c, name)? ?? []
+    if all.is_empty() { .None } else { .Some(all) }
+}
+
+/// The record after the change. What this version does not know of stays in it.
+priv fn changed_record(record: str, c: seroni.flags.Change, version: i64, now: str) -> str fails { std.json.Bad } {
+    let told: Vec<(str, str)> = [("version", "$version")]
+    let gone: Vec<str> = []
+    if c.kind == .Update {
+        if c.killed is .Some(k) { told.push(("killed", "$k")) }
+        said_of(c, "defaultValue", "rules", mut told, mut gone)
+        return merged(record, told, gone, now)?
+    }
+    let overrides = if std.json.Cursor.new(record).opt_field("overrides")? is .Some(o) { if o.kind()? == .Null { "{}" } else { std.text.from_utf8_lossy(o.raw()?) } } else { "{}" }
+    if c.kind == .Forget { told.push(("overrides", renewed(overrides, [], [c.client.clone()])?)) } else {
+        let old = if std.json.Cursor.new(overrides).opt_field(c.client)? is .Some(o) { std.text.from_utf8_lossy(o.raw()?) } else { "{}" }
+        let inner: Vec<(str, str)> = []
+        let out: Vec<str> = []
+        if c.locked is .Some(l) { inner.push(("locked", "$l")) }
+        said_of(c, "value", "subRules", mut inner, mut out)
+        told.push(("overrides", renewed(overrides, [(c.client.clone(), renewed(old, inner, out)?)], [])?))
+    }
+    merged(record, told, gone, now)?
+}
+priv fn said_of(c: seroni.flags.Change, value: str, rules: str, mut told: Vec<(str, str)>, mut gone: Vec<str>) {
+    if !(c.value is .Keep) { gone.push(value.clone()); if c.value_json() is .Some(v) { told.push((value.clone(), v)) } }
+    if c.rules is .Some(all) { told.push((rules.clone(), std.json.encode(all))) }
+}
+/// A text that is there and not empty.
+priv fn text_in(c: std.json.Cursor, name: str) -> Option<str> fails { std.json.Bad } {
+    let t = opt_of<str>(c, name)? ?? ""
+    if t.is_empty() { .None } else { .Some(t) }
+}

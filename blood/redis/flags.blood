@@ -10,9 +10,12 @@ pub fn flags_prefix(app: str) -> str { "fw:flags:$app:" }
 priv const READ_FLAGS: str = r"local rev = redis.call('GET', KEYS[2]) or '0'
 if rev == ARGV[1] then return {rev} end
 return {rev, redis.call('HVALS', KEYS[1])}"
-// Nothing, when somebody wrote since the revision that was read.
+// Nothing, when somebody wrote since the revision that was read. After the number of records come their keys and values, then the
+// keys to delete.
 priv const WRITE_FLAGS: str = r"if (redis.call('GET', KEYS[2]) or '0') ~= ARGV[1] then return 0 end
-for i = 2, #ARGV, 2 do redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1]) end
+local last = 2 + 2 * tonumber(ARGV[2])
+for i = 3, last, 2 do redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1]) end
+for i = last + 1, #ARGV do redis.call('HDEL', KEYS[1], ARGV[i]) end
 local rev = redis.call('INCR', KEYS[2])
 redis.call('PUBLISH', KEYS[3], tostring(rev))
 return rev"
@@ -34,9 +37,9 @@ pub layer FlagSource(server: Server, move prefix: str): seroni.flags.Source need
 pub fn sync_flags(server: Server, prefix: str, flags: Vec<seroni.flags.Flag>) needs {
     seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.flags.Unavailable } {
-    for _ in 0..10 {
+    for turn in 0..MOST_TRIES {
         let (rev, records) = flag_records(server, prefix, "")?
-        let words: Vec<str> = [rev]
+        let words: Vec<(str, str)> = []
         let now = seroni.instant_text(std.sys.Clock.wall())
         let known: Map<str, str> = Map.new()
         for r in records { known.insert(std.json.Cursor.new(r).str_or("key", "") catch { _ => fail no_flags("a stored flag cannot be read") }, r.clone()) }
@@ -46,39 +49,59 @@ pub fn sync_flags(server: Server, prefix: str, flags: Vec<seroni.flags.Flag>) ne
             match f.default { .On(b) => { if b { told.push(("defaultBool", "true")) } }, .Word(w) => told.push(("defaultEnum", std.json.encode(w))) }
             told.push(("inCode", "true"))
             let old = known.lookup(f.key) ?? "{\"killed\":false,\"salt\":${std.json.encode(f.key)},\"version\":1}"
-            words.push(f.key.clone())
-            words.push(merged(old, told, DECLARED, now) catch { _ => fail no_flags("the stored flag ${f.key} cannot be read") })
+            words.push((f.key.clone(), merged(old, told, DECLARED, now) catch { _ => fail no_flags("the stored flag ${f.key} cannot be read") }))
         }
         for r in records {
             let c = std.json.Cursor.new(r)
             let (key, in_code) = (c.str_or("key", "") ?? "", c.bool_or("inCode", false) ?? false)
             if !in_code || [f.key.clone() for f in flags].contains(key) { continue }
-            words.push(key.clone())
-            words.push(merged(r, [("inCode", "false")], [], now) catch { _ => fail no_flags("the stored flag $key cannot be read") })
+            words.push((key.clone(), merged(r, [("inCode", "false")], [], now) catch { _ => fail no_flags("the stored flag $key cannot be read") }))
         }
-        let written = asked(server, WRITE_FLAGS, [rev_key(prefix, "flags"), rev_key(prefix, "rev"), rev_key(prefix, "changed")], words)?
-        let done = whole(written) catch { e => fail no_flags(e.why) }
-        if done != 0 { return }
+        if write_flags(server, prefix, rev, words, [])? { return }
+        wait_a_little(turn)
     }
     fail no_flags("the flags were changed by others the whole time")
+}
+
+/// How often a change is made again because others wrote in between, as in the other languages.
+priv const MOST_TRIES: i64 = 25
+priv fn wait_a_little(turn: i64) needs { std.sys.Clock, std.sys.Random } {
+    let dice: Vec<u8> = std.sys.Random.bytes(1) catch { _ => [128] }
+    std.sys.Clock.sleep(std.time.millis(dice[0].to_i64() * (turn + 1) * 2 / 256))
+}
+/// Whether it was written. It is not when somebody else wrote after `rev` was read.
+priv fn write_flags(server: Server, prefix: str, rev: str, records: Vec<(str, str)>, gone: Vec<str>) -> bool
+    needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.flags.Unavailable } {
+    let words: Vec<str> = [rev.clone(), "${records.len()}"]
+    for (key, record) in records { words.push(key.clone()); words.push(record.clone()) }
+    for key in gone { words.push(key.clone()) }
+    let written = asked(server, WRITE_FLAGS, [rev_key(prefix, "flags"), rev_key(prefix, "rev"), rev_key(prefix, "changed")], words)?
+    let done = whole(written) catch { e => fail no_flags(e.why) }
+    done != 0
 }
 
 /// What the code decides about a record. All else in it is the operators'.
 priv const DECLARED: [str; 11] = ["key", "valueType", "allowedValues", "defaultBool", "defaultEnum", "description", "lifecycle", "governance", "exposeToClient", "reviewAfter", "inCode"]
 /// The record with `told` in it, and without the others of `replaced`.
 priv fn merged(record: str, told: Vec<(str, str)>, replaced: [str], now: str) -> str fails { std.json.Bad } {
+    let known: Vec<str> = [r.clone() for r in replaced]
+    known.push("updatedAt")
+    let body = renewed(record, told, known)?
+    "${body[..body.len() - 1]},\"updatedAt\":\"$now\"}"
+}
+/// An object with `told` in it, and without the others of `replaced`. The rest stays as it is, also what this version does not know.
+priv fn renewed(record: str, told: Vec<(str, str)>, replaced: [str]) -> str fails { std.json.Bad } {
     let parts: Vec<str> = []
     let gone: Vec<str> = [r.clone() for r in replaced]
     for (name, value) in told {
-        parts.push("\"$name\":$value")
+        parts.push("${std.json.encode(name)}:$value")
         gone.push(name.clone())
     }
     let c = std.json.Cursor.new(record)
     while c.next_field()? is .Some(f) {
         let name = f.key_str()?
-        if name != "updatedAt" && !gone.contains(name) { parts.push("${std.json.encode(name)}:${std.text.from_utf8_lossy(f.value.raw()?)}") }
+        if !gone.contains(name) { parts.push("${std.json.encode(name)}:${std.text.from_utf8_lossy(f.value.raw()?)}") }
     }
-    parts.push("\"updatedAt\":\"$now\"")
     "{${std.text.join(parts, ",")}}"
 }
 /// The revision, and the records unless it is the one that is known.

@@ -39,7 +39,7 @@ pub fn main() -> u8 {
         for r in routes() { all.push(r.clone()) }
         for r in seroni.longrun.routes() { all.push(r.clone()) }
         for r in seroni.logres.workflows.admin_routes("orders") { all.push(r.clone()) }
-        for r in seroni.flags.database.admin_routes("orders") { all.push(r.clone()) }
+        for r in seroni.flags.admin_routes("orders") { all.push(r.clone()) }
         for r in seroni.clients.admin_routes("orders") { all.push(r.clone()) }
         for r in seroni.partitions.admin_routes("orders") { all.push(r.clone()) }
         let args = std.os.args()
@@ -184,7 +184,7 @@ priv fn start(args: [str]) -> u8 needs {
     provide { seroni.objectstore.Stores.None } { migrate_all(pool)? }
 
     let data_key = seroni.secrets.Ref.parse(seroni.protect.KEY) catch { e => fail not_started("$e") }
-    provide { Colours(pool), seroni.i18n.Words.Of(words, ["af"]), seroni.background.Loops.Watched, seroni.metrics.Metrics.Memory(families(), metrics_set.max_series), seroni.trace.Outbound.Memory(tracing.room), seroni.flags.database.Source(pool), seroni.flags.Flags.Live(flags), seroni.flags.Capturing, seroni.trace.Spans.Recorded(tracing.rules) } {
+    provide { Colours(pool), seroni.i18n.Words.Of(words, ["af"]), seroni.background.Loops.Watched, seroni.metrics.Metrics.Memory(families(), metrics_set.max_series), seroni.trace.Outbound.Memory(tracing.room), seroni.flags.database.Source(pool), seroni.flags.database.Changes(pool), seroni.flags.Flags.Live(flags), seroni.flags.Capturing, seroni.trace.Spans.Recorded(tracing.rules) } {
     // Without them the service runs, with the flags as the code has them.
     seroni.flags.database.sync(pool, flags) catch { e => seroni.http.RequestLog.line("warning the feature flags were not declared: ${e.why}") }
     seroni.flags.Flags.refresh() catch { e => seroni.http.RequestLog.line("warning the feature flags were not read: ${e.why}") }
@@ -199,7 +199,7 @@ priv fn start(args: [str]) -> u8 needs {
                         let field = seroni.auth.FieldRules.of(issuer, "orders", ring)
                         // Who is served is the platform's to say. Everything that comes in for another client stops here.
                         provide { seroni.logres.clients.Clients(issuer.clone(), "orders"), seroni.clients.Registry.Live(clients, pool), seroni.logres.clients.Served(pool), seroni.clients.Transitions } {
-                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.WithProcesses(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.longrun.WithLongRuns(runs, pool), seroni.clients.WithExports(runs, pool), seroni.clients.WithAdmin(runs, pool), seroni.logres.longruns.WithDeliveries(receivers, runs, pool), seroni.logres.longruns.WithViews(views, runs, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.flags.database.WithAdmin("orders", pool), seroni.partitions.WithAdmin("orders", pool, cut()), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.kit.WithKit, seroni.kit.WithClientThemes, seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.clients.Gated(pool), seroni.logres.clients.WithAnnouncements(receivers, pool), seroni.objectstore.WithObjects(photo_links), seroni.doclinks.WithDocumentLinks(receipts, pool), seroni.filesign.WithFileKeys, seroni.http.WithAtOnce([exports_at_once()]), seroni.mcp.WithTools(tools, endpoint), seroni.http.WithCompression } {
+                        provide { seroni.logres.JobReports.Remote(issuer.clone()), seroni.logres.WithReceivers(receivers), seroni.logres.WithProcesses(receivers), seroni.logres.workflows.WithWorkflows(receivers, chasing, pool), seroni.longrun.WithLongRuns(runs, pool), seroni.clients.WithExports(runs, pool), seroni.clients.WithAdmin(runs, pool), seroni.logres.longruns.WithDeliveries(receivers, runs, pool), seroni.logres.longruns.WithViews(views, runs, pool), seroni.logres.workflows.WithWebhooks(webhooks, chasing, pool, couriers), seroni.logres.workflows.WithAdmin(chasing, pool), seroni.flags.WithAdmin("orders"), seroni.partitions.WithAdmin("orders", pool, cut()), seroni.logres.workflows.WithAdminPages(chasing, pool, site, "/api/push/ticket"), seroni.logres.WithJobs(receivers), seroni.logres.WithTickets(topics, "/api"), seroni.pages.WithPages(site), seroni.kit.WithKit, seroni.kit.WithClientThemes, seroni.auth.WithSignIn(sign_in), seroni.http.WithMetrics(metrics_set.path, metrics_set.token), seroni.auth.WithFieldWorkers(field, sign_in.base_url.clone()), seroni.clients.Gated(pool), seroni.logres.clients.WithAnnouncements(receivers, pool), seroni.objectstore.WithObjects(photo_links), seroni.doclinks.WithDocumentLinks(receipts, pool), seroni.filesign.WithFileKeys, seroni.http.WithAtOnce([exports_at_once()]), seroni.mcp.WithTools(tools, endpoint), seroni.http.WithCompression } {
                             provide { seroni.Health.Unchecked, seroni.data.DatabaseCheck(pool), seroni.clients.ClientsCheck, seroni.flags.FlagsCheck, seroni.logres.PlatformCheck, seroni.logres.OutboxCheck(pool, seroni.logres.settings.stale_ms_of(values)), seroni.trace.export.TracingCheck, seroni.background.LoopsCheck([seroni.objectstore.LOOP, seroni.logres.workflows.LOOP, seroni.longrun.LOOP, seroni.partitions.LOOP, seroni.clients.LOOP]), seroni.background.LoopsCheck(meters.loops()), seroni.http.CircuitsCheck(["flowcatalyst"]), seroni.partitions.PartitionsCheck(pool, cut()) } {
                             let unfit = seroni.protect.problems([(Phone {}).label()], data_key)
                             for p in receipts.problems(cut(), local) { unfit.push(p.clone()) }
@@ -283,7 +283,7 @@ priv fn grants() -> Map<str, Vec<str>> {
     // Reading orders is what lets their pages listen to the pushes.
     let support: Vec<str> = [READ, CONTACT, COLOURS]
     for a in seroni.logres.workflows.ADMIN_ACTIONS { support.push(seroni.logres.workflows.admin_permission("orders", a)) }
-    for a in seroni.flags.database.ADMIN_ACTIONS { support.push(seroni.flags.database.admin_permission("orders", a)) }
+    for a in seroni.flags.ADMIN_ACTIONS { support.push(seroni.flags.admin_permission("orders", a)) }
     for a in seroni.partitions.ADMIN_ACTIONS { support.push(seroni.partitions.admin_permission("orders", a)) }
     for a in seroni.clients.ADMIN_ACTIONS { support.push(seroni.clients.admin_permission("orders", a)) }
     table.insert("orders:support", support)

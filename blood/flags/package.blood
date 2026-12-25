@@ -9,5 +9,6 @@ Package {
         Dep { name: "seroni.metrics", caps: [] }
         Dep { name: "seroni", caps: [.Clock, .Random] }
         Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }

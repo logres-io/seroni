@@ -1,0 +1,259 @@
+/// The API that shows and changes flags, under `/api/admin/flags` (flags contract section 7).
+///
+/// An operator of the platform with `manage` changes everything. An administrator of a client with `manage-client` changes the
+/// flags that are for clients to manage, for their own client only, and only while no operator has locked it.
+namespace seroni.flags
+
+/// `true`, `false` or one of the flag's words.
+pub struct AdminFlagValue { pub value: Value }
+impl seroni.http.Described for AdminFlagValue { fn describe(_probe: Option<Self>, mut _out: seroni.http.Shapes) -> seroni.http.Schema { seroni.http.Schema {} } }
+impl std.Json for AdminFlagValue {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x.value { .On(b) => std.Json.to_json(b, mut out, mut at), .Word(w) => std.Json.to_json(w, mut out, mut at) }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> AdminFlagValue fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> AdminFlagValue fails { std.json.Bad } {
+        let start = at
+        let v: std.json.Value = std.Json.from_json_at(bytes, mut at, depth)?
+        match v {
+            .Bool { value } => AdminFlagValue { value: .On(value) }
+            .Str { value } => AdminFlagValue { value: .Word(value.clone()) }
+            _ => { at = start; let _: str = std.Json.from_json_at(bytes, mut at, depth)?; AdminFlagValue { value: .On(false) } }
+        }
+    }
+    fn absent() -> AdminFlagValue fails { std.json.Bad } { let _: str = std.Json.absent()?; AdminFlagValue { value: .On(false) } }
+}
+
+@derive(std.Json, seroni.http.Described)
+pub struct AdminFlagClause { pub attribute: str = "", pub op: str = "", pub values: Vec<str> = [] }
+@derive(std.Json, seroni.http.Described)
+pub struct AdminFlagRollout { pub percent: i32 = 0, @std.Json(omit_empty: true) pub bucketBy: Option<str> = .None }
+@derive(std.Json, seroni.http.Described)
+pub struct AdminFlagRule {
+    pub id: str = "",
+    pub clauses: Vec<AdminFlagClause> = [],
+    @std.Json(omit_empty: true) pub rollout: Option<AdminFlagRollout> = .None,
+    pub value: AdminFlagValue,
+}
+@derive(std.Json, seroni.http.Described)
+pub struct AdminFlagClientOverride {
+    pub clientId: str,
+    pub locked: bool,
+    @std.Json(omit_empty: true) pub value: Option<AdminFlagValue>,
+    @std.Json(omit_empty: true) pub subRules: Option<Vec<AdminFlagRule>>,
+}
+@derive(std.Json, seroni.http.Described)
+pub struct AdminFlag {
+    pub key: str, pub valueType: str,
+    @std.Json(omit_empty: true) pub allowedValues: Option<Vec<str>>,
+    pub codeDefault: AdminFlagValue,
+    @std.Json(omit_empty: true) pub description: Option<str>,
+    pub lifecycle: str, pub governance: str, pub exposeToClient: bool,
+    @std.Json(omit_empty: true) pub reviewAfter: Option<str>,
+    /// Whether the code still has it. One that it no longer has can be deleted.
+    pub inCode: bool,
+    pub killed: bool,
+    @std.Json(omit_empty: true) pub defaultOverride: Option<AdminFlagValue>,
+    @std.Json(omit_empty: true) pub rules: Option<Vec<AdminFlagRule>>,
+    pub clientOverrides: Vec<AdminFlagClientOverride>,
+    pub version: i64, pub updatedAt: str,
+}
+@derive(std.Json, seroni.http.Described)
+pub struct AdminFlagList { pub items: Vec<AdminFlag> }
+/// Only what is said is changed: `defaultOverride` counts with `setDefault`, `rules` with `setRules`.
+@derive(std.Json, seroni.http.Described)
+pub struct AdminFlagUpdateBody {
+    pub killed: Option<bool> = .None,
+    pub defaultOverride: Option<AdminFlagValue> = .None, pub setDefault: bool = false, pub clearDefault: bool = false,
+    pub rules: Option<Vec<AdminFlagRule>> = .None, pub setRules: bool = false,
+}
+/// The same for one client: `value` counts with `setValue`, `subRules` with `setSubRules`.
+@derive(std.Json, seroni.http.Described)
+pub struct AdminFlagClientOverrideBody {
+    pub value: Option<AdminFlagValue> = .None, pub setValue: bool = false, pub clearValue: bool = false,
+    pub subRules: Option<Vec<AdminFlagRule>> = .None, pub setSubRules: bool = false,
+    /// Only an operator may say it. While it is locked, the client cannot change it.
+    pub locked: Option<bool> = .None,
+}
+@derive(std.Json, seroni.http.Described)
+pub struct AdminFlagSimulateBody {
+    @seroni.http.Described(not_blank: true, max_length: 100) pub client: str = "",
+    pub principal: str = "", pub principalKind: str = "", pub tier: str = "", pub roles: Vec<str> = [], pub attrs: Option<Map<str, str>> = .None,
+}
+@derive(std.Json, seroni.http.Described)
+pub struct AdminFlagSimulateResult { pub key: str, pub value: AdminFlagValue, pub reason: str, @std.Json(omit_empty: true) pub ruleId: Option<str> }
+
+/// `{application}:admin:flags:{action}`. `manage` is only for operators: no role that a client manages may have it.
+pub fn admin_permission(application: str, action: str) -> str { "$application:admin:flags:$action" }
+pub const ADMIN_ACTIONS: [str; 3] = ["view", "manage-client", "manage"]
+priv fn may(application: str, action: str) -> seroni.http.Access { .Permission(admin_permission(application, action)) }
+
+/// The routes, for the OpenAPI document as well.
+pub fn admin_routes(application: str) -> Vec<seroni.http.Route> {
+    let all = seroni.http.group("/api/admin/flags", may(application, "view")).tag("admin")
+    let one = all.group("/{key}").error(404, "FLAG_NOT_FOUND", "no feature flag has this key")
+    let client = one.group("/clients/{clientId}").error(403, "FLAG_OPERATORS_ONLY", "only platform operators may change this flag or lock")
+        .error(403, "FLAG_LOCKED", "this client override is locked by an operator").error(403, "CLIENT_FORBIDDEN", "caller may not edit another client's override")
+    let flag = seroni.http.model<AdminFlag>()
+    [
+        all.get("listAdminFlags", "").describe("List feature flags visible to the caller").answers(200, seroni.http.model<AdminFlagList>()),
+        one.get("getAdminFlag", "").describe("Read one feature flag and its visible client overrides").answers(200, flag),
+        one.patch("updateAdminFlag", "", may(application, "manage")).describe("Update master kill switch, global default, or targeting rules").takes(seroni.http.model<AdminFlagUpdateBody>()).answers(200, flag),
+        client.put("setAdminFlagClientOverride", "", may(application, "manage-client")).describe("Set or update a client override on a feature flag").takes(seroni.http.model<AdminFlagClientOverrideBody>()).answers(200, flag),
+        client.delete("deleteAdminFlagClientOverride", "", may(application, "manage-client")).describe("Remove a client override on a feature flag").answers(200, flag),
+        one.post("simulateAdminFlag", "/simulate", may(application, "manage")).describe("Simulate evaluating a feature flag for a sample context").takes(seroni.http.model<AdminFlagSimulateBody>()).answers(200, seroni.http.model<AdminFlagSimulateResult>()),
+        one.delete("deleteAdminOrphanFlag", "", may(application, "manage")).describe("Delete an orphaned flag no longer declared in code").answers_nothing(),
+    ]
+}
+
+/// Where the admin API reads flags and changes them: `seroni.flags.database.Changes(pool)` or `seroni.redis.FlagChanges(server, prefix)`.
+pub shareable service AdminStore {
+    /// Every flag, or with `all: false` those that clients manage, with the override of `client` only. A `key` that is not empty asks for that one.
+    fn read(cx: seroni.Context, all: bool, key: str) -> Vec<AdminFlag> fails { seroni.Error }
+    /// Makes the change as a whole or not at all. It calls `Change.check` while nobody else can change the flag, so that an operator's lock
+    /// cannot come between.
+    fn change(c: Change) fails { seroni.Error, seroni.http.Refused }
+}
+
+/// What to do with a value or with rules.
+pub enum NewValue { Keep, Clear, Set(Option<AdminFlagValue>) }
+@derive(Eq, Copy)
+pub enum ChangeKind { Update, Override, Forget, Delete }
+
+/// One change of a flag, as it was asked for.
+pub struct Change {
+    pub application: str, pub cx: seroni.Context, pub operator: bool, pub kind: ChangeKind, pub key: str,
+    /// The client of an override.
+    pub client: str = "",
+    pub killed: Option<bool> = .None,
+    pub value: NewValue = .Keep,
+    pub rules: Option<Vec<AdminFlagRule>> = .None,
+    pub locked: Option<bool> = .None,
+}
+
+/// What a store knows of the flag when it makes the change. `locked` is the lock of the client's override.
+pub struct Changed { pub choices: Vec<str>, pub client_managed: bool, pub in_code: bool, pub locked: bool }
+
+/// Whether this caller may make this change of this flag.
+pub fn Change.check(c: Change, now: Changed) fails { seroni.http.Refused } {
+    let flag = Flag { key: c.key.clone(), default: .On(false), choices: now.choices.clone() }
+    if c.kind == .Delete && now.in_code { fail refused(400, "VALIDATION", "the flag '${c.key}' is still declared in the code") }
+    if c.kind == .Override || c.kind == .Forget {
+        if !seroni.is_client_id(c.client) { fail seroni.http.invalid("clientId", "INVALID", "is no client id") }
+        if !c.operator {
+            if !now.client_managed { fail refused(403, "FLAG_OPERATORS_ONLY", "flag '${c.key}' is operators-only") }
+            if c.locked is .Some(_) { fail refused(403, "FLAG_OPERATORS_ONLY", "only platform operators may lock or unlock a client override") }
+            if c.cx.client == seroni.PLATFORM_CLIENT || c.cx.client != c.client { fail refused(403, "CLIENT_FORBIDDEN", "caller may only manage overrides for their own client") }
+            if now.locked { fail refused(403, "FLAG_LOCKED", "client override for '${c.key}' is locked by an operator") }
+        }
+    }
+    if c.value is .Set(given) {
+        let v = given.clone() ?? fail refused(400, "VALIDATION", "there is no value to set")
+        if !flag.takes(v.value) { fail refused(400, "VALIDATION", "the flag '${c.key}' cannot have this value") }
+    }
+    if c.rules is .Some(all) { check_rules(flag, all)? }
+}
+priv fn check_rules(flag: Flag, all: Vec<AdminFlagRule>) fails { seroni.http.Refused } {
+    for r in all {
+        let problem: Option<str> = if r.id.trim().is_empty() { .Some("a rule needs an id") } else if !flag.takes(r.value.value) { .Some("the flag '${flag.key}' cannot have its value") } else { .None }
+        for x in r.clauses { if problem is .None { problem = clause_problem(x.attribute, x.op, x.values) } }
+        if r.rollout is .Some(p) && problem is .None { problem = share_problem(p.percent.to_i64(), p.bucketBy.clone() ?? "") }
+        if problem is .Some(why) { fail refused(400, "VALIDATION", "rule '${r.id}': $why") }
+    }
+}
+/// The JSON of the new value; nothing when it is cleared or kept.
+pub fn Change.value_json(c: Change) -> Option<str> { if c.value is .Set(.Some(v)) { .Some(std.json.encode(v)) } else { .None } }
+
+/// The name of a change in the audit rows and the log.
+pub fn Change.operation(c: Change) -> str {
+    match c.kind { .Update => "UpdateFeatureFlag", .Override => "SetFeatureFlagClientOverride", .Forget => "DeleteFeatureFlagClientOverride", .Delete => "DeleteFeatureFlag" }
+}
+/// What an audit row says of it: what was asked for, as JSON.
+pub fn Change.data(c: Change) -> Option<str> {
+    let said: Vec<str> = []
+    let one = c.kind != .Update
+    if c.kind == .Override || c.kind == .Forget { said.push("\"clientId\":${std.json.encode(c.client)}") }
+    if c.killed is .Some(k) { said.push("\"killed\":$k") }
+    if !(c.value is .Keep) { said.push("\"${if one { "value" } else { "defaultOverride" }}\":${c.value_json() ?? "null"}") }
+    if c.rules is .Some(all) { said.push("\"${if one { "subRules" } else { "rules" }}\":${std.json.encode(all)}") }
+    if c.locked is .Some(l) { said.push("\"locked\":$l") }
+    if said.is_empty() { .None } else { .Some("{${std.text.join(said, ",")}}") }
+}
+
+/// Adds the routes that show and change flags. A change holds here at once, and in the other copies of the service when they
+/// read the flags again.
+pub layer WithAdmin(application: str): seroni.http.Api needs { seroni.http.Api, AdminStore, Flags, seroni.http.RequestLog } {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = own_routes()
+        for r in admin_routes(application) { all.push(r.clone()) }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        if ![r.id.clone() for r in admin_routes(application)].contains(call.route) { return own_handle(call)? }
+        administer(application, call)?
+    }
+}
+priv fn own_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn own_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }
+
+priv fn refused(status: u16, code: str, why: str) -> seroni.http.Refused { seroni.http.Refused.new(status, code, why) }
+/// The refusal when there is no such flag.
+pub fn no_flag(key: str) -> seroni.http.Refused { refused(404, "FLAG_NOT_FOUND", "no feature flag is named '$key'") }
+
+priv fn administer(application: str, call: seroni.http.Call) -> http.Response needs { AdminStore, Flags, seroni.http.RequestLog } fails { seroni.Error, seroni.http.Refused } {
+    let cx = call.caller()?
+    let anchor = cx.tier == .Some("ANCHOR")
+    let operator = anchor && cx.may(admin_permission(application, "manage"))
+    let reading = call.route == "listAdminFlags" || call.route == "getAdminFlag"
+    let for_client = call.route == "setAdminFlagClientOverride" || call.route == "deleteAdminFlagClientOverride"
+    if !reading && !for_client && !operator { fail refused(403, "FLAG_OPERATORS_ONLY", "only platform operators may do this") }
+    if call.route == "listAdminFlags" { return http.Response.json(200, AdminFlagList { items: AdminStore.read(cx, anchor, "")? }) }
+    let key = call.param("key")?
+    if call.route == "simulateAdminFlag" { return simulate(call, key)? }
+    if !reading {
+        AdminStore.change(change_of(application, call, cx, operator, key)?)?
+        seroni.http.RequestLog.line("flag $key: ${call.route}${if for_client { " for ${call.param("clientId")?}" } else { "" }} by ${cx.principal ?? "-"} correlation=${cx.correlation}")
+        // The change is made; when this fails, it holds at the next reading.
+        let _ = try Flags.refresh()
+    }
+    if call.route == "deleteAdminOrphanFlag" { return http.Response.no_content() }
+    let found = AdminStore.read(cx, if reading { anchor } else { operator }, key)?
+    if found.is_empty() { fail no_flag(key) }
+    http.Response.json(200, found[0])
+}
+
+priv fn change_of(application: str, call: seroni.http.Call, cx: seroni.Context, operator: bool, key: str) -> Change fails { seroni.http.Refused } {
+    let c = Change { application: application.clone(), cx: cx.clone(), operator, kind: .Delete, key: key.clone() }
+    match call.route {
+        "updateAdminFlag" => {
+            let b: AdminFlagUpdateBody = call.json()?
+            c.kind = .Update
+            c.killed = b.killed
+            c.value = if b.clearDefault { .Clear } else if b.setDefault { .Set(b.defaultOverride) } else { .Keep }
+            c.rules = if b.setRules { .Some(b.rules.clone() ?? []) } else { .None }
+        }
+        "setAdminFlagClientOverride" => {
+            let b: AdminFlagClientOverrideBody = call.json()?
+            c.kind = .Override
+            c.client = call.param("clientId")?
+            c.value = if b.clearValue { .Clear } else if b.setValue { .Set(b.value) } else { .Keep }
+            c.rules = if b.setSubRules { .Some(b.subRules.clone() ?? []) } else { .None }
+            c.locked = b.locked
+        }
+        "deleteAdminFlagClientOverride" => { c.kind = .Forget; c.client = call.param("clientId")? }
+        _ => {}
+    }
+    c
+}
+
+priv fn simulate(call: seroni.http.Call, key: str) -> http.Response needs { Flags } fails { seroni.http.Refused } {
+    let b: AdminFlagSimulateBody = call.json()?
+    let who = Who { client: b.client.clone(), principal: b.principal.clone(), kind: b.principalKind.clone(), tier: b.tier.clone(), roles: b.roles.clone() }
+    if b.attrs is .Some(all) { for k in all.keys() { who = who.with(k, all.lookup(k) ?? "") } }
+    for f in Flags.declared() {
+        if f.key != key { continue }
+        let a = Flags.answer(f, who)
+        return http.Response.json(200, AdminFlagSimulateResult { key: key.clone(), value: AdminFlagValue { value: a.value.clone() }, reason: a.reason.text(), ruleId: if a.rule.is_empty() { .None } else { .Some(a.rule.clone()) } })
+    }
+    fail no_flag(key)
+}

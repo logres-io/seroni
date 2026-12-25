@@ -1116,11 +1116,12 @@ The flags can also be kept elsewhere: provide another source, and call its `sync
 - `seroni.logres.FlagSource(issuer, application)` reads them from Logres, where operators change them in its console. The service's
   account needs the permissions there to read the snapshot and to sync the flags.
 
-`seroni.flags.database.WithAdmin(application, pool)` adds the routes under `/api/admin/flags` that show and change flags, with the
+`seroni.flags.WithAdmin(application)` adds the routes under `/api/admin/flags` that show and change flags. Provide where they are kept:
+`seroni.flags.database.Changes(pool)` or `seroni.redis.FlagChanges(server, prefix)`, with the prefix of its `FlagSource`. The routes have the
 permissions of `admin_permission(application, action)`. Whoever has `manage` and is an operator of the platform changes everything.
 Whoever has `manage-client` changes the flags declared with `for_clients_to_manage()`, for their own client and until an operator
-locks it. A role that clients manage must not have `manage`; `sync` refuses it. Each change is a line in the log. It
-holds at once in the copy that made it, and in the others when they read again. Whoever changes the tables by SQL must raise
+locks it. A role that clients manage must not have `manage`; `sync` refuses it. Each change is a line in the log, and in
+PostgreSQL an audit row too. It holds at once in the copy that made it, and in the others when they read again. Whoever changes the tables by SQL must raise
 `fw_feature_flag_revisions.revision` too, or nobody reads it.
 
 ## Metrics
@@ -1288,8 +1289,8 @@ A test provides `seroni.trace.Spans.None`.
   other languages wait for it. With `platform` both work.
 - **Of tracing, these are not built:** the `OTEL_*` variables as a second source of settings, and the server's address and name on a statement's span. The
   collector must speak plain HTTP or TLS 1.3.
-- **Of feature flags, these are not built:** pages to change them, the admin API for flags in Redis, and waking up at a change:
-  a change holds when the snapshot is read again, after 30 seconds unless you say otherwise.
+- **A changed flag holds after the next reading** in the other copies of the service, 30 seconds unless you say otherwise: Blood does not listen for the
+  notice that PostgreSQL and Redis send. Flags that the platform keeps are changed in its console only.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
 - **Of pages, these are not built:** streams that the service holds itself, Brotli (Blood has only a decoder), and

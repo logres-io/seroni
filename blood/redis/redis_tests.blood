@@ -183,3 +183,93 @@ test "copies that start together lose nothing that operators change meanwhile" {
         assert admin.cmd_strs(["HGET", "${prefix}flags", "route"])?.into_str()?.contains("\"killed\":true,\"defaultValue\":\"fast\"")
     }
 }
+
+priv fn asks(kind: seroni.flags.ChangeKind, key: str, operator: bool) -> seroni.flags.Change {
+    seroni.flags.Change { application: "orders", cx: seroni.Context { client: "clt_1", correlation: "c" }, operator, kind, key: key.clone() }
+}
+priv fn word(w: str) -> seroni.flags.NewValue { .Set(.Some(seroni.flags.AdminFlagValue { value: .Word(w.clone()) })) }
+/// `ok`, or the status and the code.
+priv fn made(c: seroni.flags.Change) -> str needs { seroni.flags.AdminStore } {
+    try { seroni.flags.AdminStore.change(c)? } catch {
+        seroni.http.Refused { status, code, .. } => return "$status $code"
+        seroni.Error { code, .. } => return "error $code"
+    }
+    "ok"
+}
+
+test "operators and clients change flags in Redis" {
+    provide { std.sys.Host, seroni.metrics.Metrics.None, seroni.http.RequestLog.Quiet, std.tasks.PoolTasks } {
+        let server = seroni.redis.Server.open(url())?
+        defer seroni.redis.Server.close(move server)
+        let admin = redis.Client.connect_url(url())?
+        defer admin.close()
+        let prefix = "${fresh()}flags:"
+        let records = "${prefix}flags"
+        let cx = seroni.Context { client: "clt_1", correlation: "c" }
+        provide { seroni.redis.FlagChanges(server, prefix.clone()) } {
+            assert seroni.flags.AdminStore.read(cx, true, "")?.is_empty() && made(asks(.Update, "route", true)) == "404 FLAG_NOT_FOUND"
+            let _ = admin.cmd_strs(["HSET", records.clone(), "route", ROUTE, "old", OLD])?
+
+            // An operator sees all, and a client the flags that it may change, with its own override.
+            assert [f.key.clone() for f in seroni.flags.AdminStore.read(cx, true, "")?] == ["old", "route"]
+            let old = seroni.flags.AdminStore.read(cx, true, "old")?
+            assert std.json.encode(old[0]) == r#"{"key":"old","valueType":"BOOL","codeDefault":false,"description":"\"quoted\" é","lifecycle":"RELEASE","governance":"OPERATORS_ONLY","exposeToClient":false,"inCode":true,"killed":false,"clientOverrides":[{"clientId":"clt_1","locked":true,"value":true}],"version":2,"updatedAt":"2026-12-24T12:00:00.123456Z"}"#
+            let route = seroni.flags.AdminStore.read(cx, false, "")?
+            assert route.len() == 1 && route[0].key == "route" && route[0].rules is .None && route[0].codeDefault.value == .Word("short")
+
+            // A client's own override: made, changed in one part only, locked by an operator, and gone.
+            let mine = asks(.Override, "route", false)
+            mine.client = "clt_1"
+            mine.value = word("fast")
+            assert made(mine) == "ok"
+            let theirs = mine.clone()
+            theirs.client = "clt_2"
+            let odd = mine.clone()
+            odd.value = word("nowhere")
+            let empty = mine.clone()
+            empty.value = .Set(.None)
+            let lock = asks(.Override, "route", false)
+            lock.client = "clt_1"
+            lock.locked = .Some(true)
+            assert [made(theirs), made(odd), made(empty), made(lock)] == ["403 CLIENT_FORBIDDEN", "400 VALIDATION", "400 VALIDATION", "403 FLAG_OPERATORS_ONLY"]
+            lock.operator = true
+            assert made(lock) == "ok" && made(mine) == "403 FLAG_LOCKED"
+            let kept = seroni.flags.AdminStore.read(cx, false, "route")?
+            assert std.json.encode(kept[0].clientOverrides) == r#"[{"clientId":"clt_1","locked":true,"value":"fast"}]"#
+            let forget = asks(.Forget, "route", false)
+            forget.client = "clt_1"
+            assert made(forget) == "403 FLAG_LOCKED"
+            forget.operator = true
+            assert made(forget) == "ok" && seroni.flags.AdminStore.read(cx, true, "route")?[0].clientOverrides.is_empty()
+
+            // For everybody. What this version does not know of stays in the record, and each change is a new version and revision.
+            let all = asks(.Update, "route", true)
+            all.killed = .Some(false)
+            all.value = .Clear
+            all.rules = .Some([])
+            assert made(all) == "ok"
+            let now = admin.cmd_strs(["HGET", records.clone(), "route"])?.into_str()?
+            assert now.contains("\"later\":{\"b\":1,\"a\":[]}") && now.contains("\"killed\":false") && !now.contains("defaultValue") && now.contains("\"version\":11")
+            assert admin.cmd_strs(["GET", "${prefix}rev"])?.into_str()? == "4"
+
+            assert made(asks(.Delete, "route", true)) == "400 VALIDATION"
+            let _ = admin.cmd_strs(["HSET", records.clone(), "old", std.text.replace(OLD, "\"inCode\":true", "\"inCode\":false")])?
+            assert made(asks(.Delete, "old", true)) == "ok" && [f.key.clone() for f in seroni.flags.AdminStore.read(cx, true, "")?] == ["route"]
+
+            // Changes at one moment are all kept.
+            let done = std.tasks.run_workers<bool>(6, |k: u64| -> bool { made(own_word("clt_$k")) == "ok" })
+            assert done == [true, true, true, true, true, true] && seroni.flags.AdminStore.read(cx, true, "route")?[0].clientOverrides.len() == 6
+
+            let _ = admin.cmd_strs(["HSET", records.clone(), "odd", "{"])?
+            // One that cannot be read is said, and does not hold up the others.
+            assert made(asks(.Update, "route", true)) == "ok" && made(asks(.Update, "odd", true)) == "404 FLAG_NOT_FOUND" && (try seroni.flags.AdminStore.read(cx, true, "")) is .Err(_)
+            let _ = admin.cmd_strs(["HDEL", records.clone(), "odd"])?
+        }
+    }
+}
+priv fn own_word(client: str) -> seroni.flags.Change {
+    let c = asks(.Override, "route", true)
+    c.client = client.clone()
+    c.value = word("fast")
+    c
+}
