@@ -136,4 +136,7 @@ Shared fixtures live under `conformance/filesign/` and are verified across Go fr
 - `fcsig-v1.json`: single-file, multi-file, `EdDSA`, `RS256`, hybrid `EdDSA+ML-DSA-65`, hybrid `RS256+ML-DSA-65`, tampered payload, tampered manifest, wrong `clientId`, wrong `purpose`, wrong `issuer`, algorithm confusion, short/long ML-DSA-65 signature, policy enforcement (`classical` vs `hybrid` vs `pq`).
 - `zip-v1.json`: valid single-file & multi-file signed ZIPs (base64), tampered entry, extra unsigned entry, missing entry, zip-slip entry.
 - `cms-sap.json`: real OpenSSL-generated SAP-style CMS fixtures — detached DER, detached PEM, detached bare Base64, attached `.p7m` (RSA-SHA256 & ECDSA-P256-SHA256), self-signed PSE cert pinned, CA-chained cert, tampered payload, untrusted signer cert, expired cert, SHA-1 refusal & opt-in.
+- `cms-forms.json`: the other forms that OpenSSL writes — RSA-PSS with every salt length, moduli that are no whole number of bytes, SHA-384/512, P-384, signers named by key identifier, certificates left out, several signers, no signed attributes, streamed BER, Base64 and PEM with CRLF, damaged files.
+- `cms-chains.json`, `cms-name-constraints.json`: which certificate chains make a signer trusted, given one explicit root.
+- `cms-rules.json`: what no signing program writes — certificates that may not issue others, contradicting or repeated attributes and algorithms, and RSA signatures with a wrong padding.
 - `pgp.json`: OpenPGP detached ASCII-armored, detached binary, inline signed, tampered payload, untrusted key.

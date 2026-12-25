@@ -639,6 +639,10 @@ export function parseX509CertDer(der: Uint8Array): Result<ParsedCertificate, str
   if (idx + 5 >= tbs.length) {
     return err("truncated TBSCertificate");
   }
+  // RFC 5280, 4.1.1.2: the algorithm is named twice, and only the inner name is signed.
+  if (!Buffer.from(tbs[idx + 1]!.fullBytes).equals(certChildrenRes.value[1]!.fullBytes)) {
+    return err("certificate names two different signature algorithms");
+  }
   const serialRes = decodeIntegerBigInt(tbs[idx]!.valueBytes);
   if (!serialRes.ok) return err(`parse cert serial: ${serialRes.error}`);
   const serialNumber = serialRes.value;

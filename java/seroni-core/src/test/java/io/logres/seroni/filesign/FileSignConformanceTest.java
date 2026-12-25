@@ -123,7 +123,17 @@ class FileSignConformanceTest {
 
   @Test
   void cmsSapConformanceVectors() throws Exception {
-    JsonNode v = JSON.readTree(Conformance.read("filesign/cms-sap.json"));
+    runCmsVectors("filesign/cms-sap.json", 13);
+  }
+
+  @Test
+  void cmsFormsConformanceVectors() throws Exception {
+    runCmsVectors("filesign/cms-forms.json", 56);
+  }
+
+  private static void runCmsVectors(String file, int count) throws Exception {
+    JsonNode v = JSON.readTree(Conformance.read(file));
+    assertThat(v.path("cases").size()).as(file).isEqualTo(count);
     Instant now = Instant.parse(v.path("now").asString());
     List<X509Certificate> pinned = new ArrayList<>();
     for (JsonNode p : v.path("certsPem")) {

@@ -28,36 +28,7 @@ const cmsNamesVector = "filesign/cms-name-constraints.json"
 
 func TestConformanceVectors_CMSNameConstraints(t *testing.T) {
 	t.Parallel()
-	var v cmsChainsFile
-	conformance.ReadJSON(t, cmsNamesVector, &v)
-	now, err := time.Parse(time.RFC3339, v.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	payload, err := base64.StdEncoding.DecodeString(v.PayloadBase64)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range v.Cases {
-		t.Run(c.Name, func(t *testing.T) {
-			t.Parallel()
-			roots := x509.NewCertPool()
-			if !roots.AppendCertsFromPEM([]byte(c.RootPEM)) {
-				t.Fatal("no root certificate")
-			}
-			sig, err := base64.StdEncoding.DecodeString(c.SignatureBase64)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := "valid"
-			if _, err = VerifyDetached(sig, bytes.NewReader(payload), VerifyOptions{Roots: roots, VerifyTime: now}); err != nil {
-				got = ReasonOf(err)
-			}
-			if got != c.Expect {
-				t.Fatalf("got %q (%v), want %q", got, err, c.Expect)
-			}
-		})
-	}
+	runCMSChains(t, cmsNamesVector)
 }
 
 // TestCMSNameConstraints_WriteVectors makes the vector; the private keys are thrown away.

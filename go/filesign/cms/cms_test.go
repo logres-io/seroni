@@ -45,10 +45,18 @@ type cmsCase struct {
 
 func TestConformanceVectors_CMSSAP(t *testing.T) {
 	t.Parallel()
-	raw := conformance.ReadFile(t, "filesign/cms-sap.json")
+	runCMSVectors(t, "filesign/cms-sap.json", 13)
+}
+
+func runCMSVectors(t *testing.T, file string, count int) {
+	t.Helper()
+	raw := conformance.ReadFile(t, file)
 	var v cmsVector
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)
+	}
+	if len(v.Cases) != count {
+		t.Fatalf("%s has %d cases, want %d", file, len(v.Cases), count)
 	}
 	now, err := time.Parse(time.RFC3339, v.Now)
 	if err != nil {
@@ -272,6 +280,7 @@ func makeCert(t *testing.T, cn string, subjectKey, issuerKey any, parent *x509.C
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
 		IsCA:                  isCA,
+		SubjectKeyId:          serial.FillBytes(make([]byte, 20)),
 	}
 	if isCA {
 		tmpl.KeyUsage |= x509.KeyUsageCertSign | x509.KeyUsageCRLSign

@@ -41,8 +41,13 @@ type cmsChainsCase struct {
 
 func TestConformanceVectors_CMSChains(t *testing.T) {
 	t.Parallel()
+	runCMSChains(t, cmsChainsVector)
+}
+
+func runCMSChains(t *testing.T, file string) {
+	t.Helper()
 	var v cmsChainsFile
-	conformance.ReadJSON(t, cmsChainsVector, &v)
+	conformance.ReadJSON(t, file, &v)
 	now, err := time.Parse(time.RFC3339, v.Now)
 	if err != nil {
 		t.Fatal(err)

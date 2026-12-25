@@ -140,8 +140,11 @@ describe("Conformance: filesign/zip-v1.json", () => {
   }
 });
 
-describe("Conformance: filesign/cms-sap.json", () => {
-  const vec = readConformanceJson<CmsVector>("filesign/cms-sap.json");
+for (const [file, count] of [
+  ["filesign/cms-sap.json", 13],
+  ["filesign/cms-forms.json", 56],
+] as const) describe(`Conformance: ${file}`, () => {
+  const vec = readConformanceJson<CmsVector>(file);
   const pinned: cms.ParsedCertificate[] = [];
   for (const pem of vec.certsPem) {
     const res = cms.parseCertificatesPem(pem);
@@ -152,7 +155,7 @@ describe("Conformance: filesign/cms-sap.json", () => {
   assert.ok(caRes.ok, caRes.ok ? "" : caRes.error.message);
   const roots = caRes.value;
 
-  assert.ok(vec.cases.length >= 13, `expected >= 13 cms-sap cases, got ${vec.cases.length}`);
+  assert.equal(vec.cases.length, count);
 
   for (const tc of vec.cases) {
     it(tc.name, async () => {
@@ -275,6 +278,7 @@ interface CmsChainsVector {
 for (const [file, atLeast] of [
   ["filesign/cms-chains.json", 16],
   ["filesign/cms-name-constraints.json", 45],
+  ["filesign/cms-rules.json", 39],
 ] as const) {
   describe(`Conformance: ${file}`, () => {
     const vec = readConformanceJson<CmsChainsVector>(file);
