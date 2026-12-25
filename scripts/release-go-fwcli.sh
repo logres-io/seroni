@@ -75,7 +75,7 @@ while read -r path version; do
 		exit 1
 	fi
 	echo "  template requires $path $version ($tag)"
-done < <(awk '$1 ~ /^github.com\/flowcatalyst\/framework\/go/ && $2 ~ /^v[0-9]/ {print $1, $2}' "$template_mod")
+done < <(awk '$1 ~ /^seroni\.logres\.io\/go(\/|$)/ && $2 ~ /^v[0-9]/ {print $1, $2}' "$template_mod")
 
 clean_re='^[0-9]+\.[0-9]+\.[0-9]+$'
 current="$(git tag --list "$prefix/v*" \
@@ -142,4 +142,4 @@ esac
 
 git tag -a "$tag" -m "go/fwcli v$new"
 git push origin HEAD:main "$tag"
-echo "✓ $tag pushed. Use: go run $module/cmd/fw@v$new new <directory> ..."
+echo "✓ $tag pushed. Use: go run $module/cmd/seroni@v$new new <directory> ..."

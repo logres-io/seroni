@@ -87,8 +87,7 @@ OpenAPI, tests and CI. Its `package.blood` has every package and grant.
 go run seroni.logres.io/go/fwcli/cmd/seroni@latest new shop --lang blood --app shop --title "Shop" --aggregate order --plural orders
 ```
 
-This needs the first `fwcli` release after v0.21.0. Until then run it from a clone of this repository, in `go/fwcli`: `go run ./cmd/seroni new
-<directory> --lang blood ..`. The template is `go/fwcli/_template/blood-service`, and `make -C go blood-template-check` makes three services from
+This needs `fwcli` v0.22.0 or later. The template is `go/fwcli/_template/blood-service`, and `make -C go blood-template-check` makes three services from
 it with the packages of the commit that is checked out. When a package that it uses changes, put the new commit in the template's `package.blood`
 and `package.lock`.
 
