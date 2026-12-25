@@ -1,5 +1,4 @@
-/// Keys for AWS: from the environment, or from the role of an ECS task, which gets new ones before they end. Profiles,
-/// instance roles and web identities are not read.
+/// Keys for AWS: from the environment, a profile, or a role (web identity, ECS, EKS, EC2), whose keys are renewed before they end.
 namespace seroni.aws
 
 /// It has no `Show`, so that it cannot get into a log.
@@ -19,27 +18,110 @@ pub struct NoKeys { pub why: str }
 
 pub enum Source {
     Fixed(Keys),
-    /// The address at the agent of the container.
-    Container(str),
+    /// The agent of a container: ECS, or the pod identity of EKS. `token` goes with the question, and `token_file` is read each time.
+    Container { url: str, token: str, token_file: str },
+    /// A token in a file that somebody else renews, as Kubernetes does, for the keys of `role`.
+    WebIdentity { sts: str, role: str, session: str, token_file: str },
+    /// The role of an EC2 instance, asked for with a session (IMDSv2) only.
+    Instance { at: str },
 }
 
-/// Where this process finds its keys. The environment goes first, as in the SDKs of AWS.
-pub fn source() -> Source needs { std.sys.Env } fails { NoKeys } {
-    let id = std.sys.Env.var("AWS_ACCESS_KEY_ID") ?? ""
-    let secret = std.sys.Env.var("AWS_SECRET_ACCESS_KEY") ?? ""
-    if !id.is_empty() && !secret.is_empty() { return .Fixed(Keys { id, secret, token: std.sys.Env.var("AWS_SESSION_TOKEN") ?? "" }) }
+/// Where this process finds its keys, in the order of the SDKs of AWS: the environment, a web identity, a profile, the
+/// container, the instance. Whether an instance has a role shows only when the first keys are asked for.
+pub fn source() -> Source needs { std.sys.Env, std.sys.Fs } fails { NoKeys } {
+    let (id, secret) = (var("AWS_ACCESS_KEY_ID"), var("AWS_SECRET_ACCESS_KEY"))
+    if !id.is_empty() && !secret.is_empty() { return .Fixed(Keys { id, secret, token: var("AWS_SESSION_TOKEN") }) }
     if !id.is_empty() || !secret.is_empty() { fail NoKeys { why: "only one of AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY is set" } }
-    let path = std.sys.Env.var("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI") ?? ""
-    if !path.starts_with("/") { fail NoKeys { why: "there are no AWS keys: neither AWS_ACCESS_KEY_ID nor the role of a container" } }
-    .Container("$AGENT$path")
+
+    let (token_file, role) = (var("AWS_WEB_IDENTITY_TOKEN_FILE"), var("AWS_ROLE_ARN"))
+    if !token_file.is_empty() {
+        if role.is_empty() { fail NoKeys { why: "AWS_WEB_IDENTITY_TOKEN_FILE is set without AWS_ROLE_ARN" } }
+        let named = var("AWS_ROLE_SESSION_NAME")
+        return .WebIdentity { sts: sts_at(var("AWS_ENDPOINT_URL_STS"), zone() ?? ""), role, session: if named.is_empty() { "seroni" } else { named }, token_file }
+    }
+
+    if from_profile(var("AWS_PROFILE"), profile())? is .Some(k) { return .Fixed(k.twin()) }
+
+    let (path, full) = (var("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI"), var("AWS_CONTAINER_CREDENTIALS_FULL_URI"))
+    if path.starts_with("/") { return .Container { url: "$AGENT$path", token: "", token_file: "" } }
+    if !full.is_empty() {
+        if !may_ask(full) { fail NoKeys { why: "AWS_CONTAINER_CREDENTIALS_FULL_URI must be https, or an agent on this machine" } }
+        return .Container { url: full, token: var("AWS_CONTAINER_AUTHORIZATION_TOKEN"), token_file: var("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE") }
+    }
+
+    if std.text.ascii_lower_str(var("AWS_EC2_METADATA_DISABLED")) == "true" { fail NoKeys { why: "there are no AWS keys: none in the environment, a profile or a container, and AWS_EC2_METADATA_DISABLED is true" } }
+    let at = var("AWS_EC2_METADATA_SERVICE_ENDPOINT")
+    .Instance { at: if at.is_empty() { INSTANCE } else { without_slash(at) } }
 }
 
-/// `AWS_REGION`, else `AWS_DEFAULT_REGION`.
-pub fn zone() -> Option<str> needs { std.sys.Env } {
+/// `AWS_REGION`, else `AWS_DEFAULT_REGION`, else the region of the profile.
+pub fn zone() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     for name in ["AWS_REGION", "AWS_DEFAULT_REGION"] {
-        let found = std.sys.Env.var(name) ?? ""
+        let found = var(name)
         if !found.is_empty() { return .Some(found) }
     }
+    let found = (profile().lookup("region") ?? "").clone()
+    if found.is_empty() { .None } else { .Some(found) }
+}
+
+priv fn var(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+priv fn without_slash(at: str) -> str { if at.ends_with("/") { at[..at.len() - 1].clone() } else { at.clone() } }
+priv fn sts_at(given: str, area: str) -> str {
+    if !given.is_empty() { without_slash(given) }
+    else if area.is_empty() { "https://sts.amazonaws.com" }
+    else if area.starts_with("cn-") { "https://sts.$area.amazonaws.com.cn" }
+    else { "https://sts.$area.amazonaws.com" }
+}
+/// A token must not go over a network in clear text: `http` is for this machine and the agents of ECS and EKS, as in the SDKs.
+priv fn may_ask(url: str) -> bool {
+    if url.starts_with("https://") { return true }
+    for host in ["localhost", "127.0.0.1", "[::1]", "169.254.170.2", "169.254.170.23", "[fd00:ec2::23]"] {
+        for end in ["/", ":"] { if url.starts_with("http://$host$end") && !url.contains("@") { return true } }
+    }
+    false
+}
+
+/// What the files of AWS say about the profile that `AWS_PROFILE` names, else about `default`. `credentials` goes before `config`.
+priv fn profile() -> Map<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let (chosen, home) = (var("AWS_PROFILE"), var("HOME"))
+    let name = if chosen.is_empty() { "default" } else { chosen }
+    let out: Map<str, str> = Map.new()
+    for (setting, file) in [("AWS_CONFIG_FILE", "config"), ("AWS_SHARED_CREDENTIALS_FILE", "credentials")] {
+        let given = var(setting)
+        if given.is_empty() && home.is_empty() { continue }
+        let text = std.sys.Fs.read_text(if given.is_empty() { "$home/.aws/$file" } else { given }) catch { _ => continue }
+        for (k, v) in section(text, name) { out.insert(k.clone(), v.clone()) }
+    }
+    out
+}
+priv fn section(text: str, name: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let inside = false
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") || line.starts_with(";") { continue }
+        if line.starts_with("[") {
+            let title = line[1..line.find("]") ?? line.len()].trim()
+            inside = title == name || (title.starts_with("profile ") && title[8..].trim() == name)
+            continue
+        }
+        // What is indented belongs to the setting above it, as with `s3 =`.
+        if !inside || raw.starts_with(" ") || raw.starts_with("\t") { continue }
+        let at = line.find("=") catch { _ => continue }
+        out.push((std.text.ascii_lower_str(line[..at].trim()), line[at + 1..].trim().clone()))
+    }
+    out
+}
+priv fn from_profile(chosen: str, p: Map<str, str>) -> Option<Keys> fails { NoKeys } {
+    let called = if chosen.is_empty() { "default" } else { chosen.clone() }
+    if !chosen.is_empty() && p.is_empty() { fail NoKeys { why: "there is no AWS profile $called" } }
+    let (id, secret) = (p.lookup("aws_access_key_id") ?? "", p.lookup("aws_secret_access_key") ?? "")
+    if !id.is_empty() && !secret.is_empty() { return .Some(Keys { id: id.clone(), secret: secret.clone(), token: (p.lookup("aws_session_token") ?? "").clone() }) }
+    if !id.is_empty() || !secret.is_empty() { fail NoKeys { why: "the AWS profile $called has only one of aws_access_key_id and aws_secret_access_key" } }
+    for k in ["sso_session", "sso_start_url", "role_arn", "credential_process", "login_session"] {
+        if p.contains(k) { fail NoKeys { why: "the AWS profile $called uses $k, which is not read here: put its keys in the environment with `aws configure export-credentials --profile $called --format env`" } }
+    }
+    if !chosen.is_empty() { fail NoKeys { why: "the AWS profile $called has no keys" } }
     .None
 }
 
@@ -48,6 +130,7 @@ pub shareable service Credentials {
 }
 
 priv const AGENT: str = "http://169.254.170.2"
+priv const INSTANCE: str = "http://169.254.169.254"
 /// New ones are asked for five minutes before the old ones end.
 priv const EARLY: i64 = 300000000000
 
@@ -56,15 +139,12 @@ pub layer Credentials.Of(move from: Source): Credentials
     let kept: std.sync.Shared<std.sync.Mutex<Option<Keys>>> = std.sync.Shared.new_mutex<Option<Keys>>(.None)
 
     fn current() -> Keys fails { NoKeys } {
-        let url = match from {
-            .Fixed(k) => return k.twin()
-            .Container(u) => u.clone()
-        }
+        if from is .Fixed(k) { return k.twin() }
         let now = std.sys.Clock.wall().ns
         let known: Option<Keys> = std.sync.Shared.with_mutex(kept, { mut k => match k { .Some(x) => .Some(x.twin()), .None => .None } })
         if known is .Some(k) && lasts(k, now + EARLY) { return k.twin() }
         // Two that ask at once each get keys, which does no harm.
-        match (try ask(url)) {
+        match (try ask(from)) {
             .Ok(k) => {
                 std.sync.Shared.with_mutex(kept, { mut old => { old = .Some(k.twin()) } })
                 k.twin()
@@ -79,23 +159,76 @@ pub layer Credentials.Of(move from: Source): Credentials
 
 priv fn lasts(k: Keys, at: i64) -> bool { match k.until { .Some(t) => at < t.ns, .None => true } }
 
-/// The agent is on a link-local address without TLS, which the service's own client refuses.
-priv fn ask(url: str) -> Keys needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { NoKeys } {
-    provide { http.DnsLookup } { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-        let wait = http.ClientTimeout { connect_ms: 2000, headers_ms: 5000, total_ms: 5000, idle_ms: 5000 }
-        let r = http.Client.execute(http.ClientRequest.get(url).with_timeout(wait).with_max_response_bytes(65536)) catch { _ => fail NoKeys { why: "the container's agent gave no AWS keys: it did not answer" } }
-        if r.status != 200 { fail NoKeys { why: "the container's agent gave no AWS keys: status ${r.status}" } }
-        parse(r.bytes())?
-    } }
+/// The agents are on link-local addresses without TLS, which the service's own client refuses.
+priv fn ask(from: Source) -> Keys needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { NoKeys } {
+    provide { http.DnsLookup } { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { fetch(from)? } }
+}
+priv fn fetch(from: Source) -> Keys needs { http.Client, std.sys.Fs } fails { NoKeys } {
+    match from {
+        .Fixed(k) => k.twin()
+        .Container { url, token, token_file } => {
+            let given = if token_file.is_empty() { token.clone() } else { secret_file(token_file)? }
+            parse(body_of("the container's agent", http.ClientRequest.get(url), if given.is_empty() { [] } else { [("Authorization", given)] })?, "the container's agent")?
+        }
+        .Instance { at } => {
+            let who = "the EC2 instance"
+            let session = body_of(who, http.ClientRequest.put("$at/latest/api/token"), [("X-aws-ec2-metadata-token-ttl-seconds", "300")])?
+            let roles = "$at/latest/meta-data/iam/security-credentials/"
+            let role = body_of(who, http.ClientRequest.get(roles), [("X-aws-ec2-metadata-token", session.clone())])?.trim().split("\n")[0].trim().clone()
+            if role.is_empty() || role.contains("/") { fail NoKeys { why: "$who gave no AWS keys: it has no role" } }
+            parse(body_of(who, http.ClientRequest.get("$roles$role"), [("X-aws-ec2-metadata-token", session)])?, who)?
+        }
+        .WebIdentity { sts, role, session, token_file } => {
+            let form = "Action=AssumeRoleWithWebIdentity&Version=2011-06-15&RoleArn=${coded(role)}&RoleSessionName=${coded(session)}&WebIdentityToken=${coded(secret_file(token_file)?)}"
+            parse_sts(body_of("AWS STS", http.ClientRequest.post("$sts/").with_text_body(form), [("Content-Type", "application/x-www-form-urlencoded")])?)?
+        }
+    }
+}
+/// The body of a `200`. `who` is named in what went wrong, and nothing of the answer is.
+priv fn body_of(who: str, move request: http.ClientRequest, headers: Vec<(str, str)>) -> str needs { http.Client } fails { NoKeys } {
+    let wait = http.ClientTimeout { connect_ms: 2000, headers_ms: 5000, total_ms: 5000, idle_ms: 5000 }
+    let r = request.with_timeout(wait).with_max_response_bytes(65536)
+    for (n, v) in headers { r.headers.set(n, v) catch { _ => fail NoKeys { why: "$who was not asked for AWS keys: the token cannot be in a header" } } }
+    let answer = http.Client.execute(r) catch { _ => fail NoKeys { why: "$who gave no AWS keys: it did not answer" } }
+    if answer.status != 200 { fail NoKeys { why: "$who gave no AWS keys: status ${answer.status}" } }
+    std.text.from_utf8_slice(answer.bytes()) catch { _ => fail NoKeys { why: "$who gave no AWS keys: not text" } }
+}
+priv fn secret_file(path: str) -> str needs { std.sys.Fs } fails { NoKeys } {
+    let text = std.sys.Fs.read_text(path) catch { _ => fail NoKeys { why: "the file with the token for AWS keys cannot be read" } }
+    if text.trim().is_empty() { fail NoKeys { why: "the file with the token for AWS keys is empty" } }
+    text.trim().clone()
+}
+/// A value of a form.
+priv fn coded(v: str) -> str {
+    let out: Vec<u8> = []
+    let hex: [u8] = "0123456789ABCDEF"
+    let all: [u8] = v
+    for b in all {
+        if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95 || b == 126 { out.push(b) }
+        else { out.push(37); out.push(hex[(b / 16).to_u64()]); out.push(hex[(b % 16).to_u64()]) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
 }
 
 @derive(std.Json)
 priv struct Answer { AccessKeyId: str = "", SecretAccessKey: str = "", Token: str = "", Expiration: str = "" }
 
-priv fn parse(body: [u8]) -> Keys fails { NoKeys } {
-    let text = std.text.from_utf8_slice(body) catch { _ => fail NoKeys { why: "the container's agent gave no AWS keys: not text" } }
-    let a = std.json.decode<Answer>(text) catch { _ => fail NoKeys { why: "the container's agent gave no AWS keys: not the JSON that was expected" } }
-    if a.AccessKeyId.is_empty() || a.SecretAccessKey.is_empty() { fail NoKeys { why: "the container's agent gave no AWS keys: some are missing" } }
-    let until = std.time.parse_rfc3339(a.Expiration) catch { _ => fail NoKeys { why: "the container's agent gave AWS keys without their end" } }
-    Keys { id: a.AccessKeyId, secret: a.SecretAccessKey, token: a.Token, until: .Some(until) }
+priv fn parse(text: str, who: str) -> Keys fails { NoKeys } {
+    let a = std.json.decode<Answer>(text) catch { _ => fail NoKeys { why: "$who gave no AWS keys: not the JSON that was expected" } }
+    whole(who, a.AccessKeyId, a.SecretAccessKey, a.Token, a.Expiration)?
+}
+/// STS answers in XML, and none of these values has anything that XML escapes.
+priv fn parse_sts(text: str) -> Keys fails { NoKeys } {
+    whole("AWS STS", within(text, "AccessKeyId"), within(text, "SecretAccessKey"), within(text, "SessionToken"), within(text, "Expiration"))?
+}
+priv fn within(text: str, name: str) -> str {
+    let from = text.find("<$name>") catch { _ => return "" }
+    let rest = text[from + name.len() + 2..]
+    let to = rest.find("</$name>") catch { _ => return "" }
+    rest[..to].trim().clone()
+}
+priv fn whole(who: str, id: str, secret: str, token: str, ends: str) -> Keys fails { NoKeys } {
+    if id.is_empty() || secret.is_empty() { fail NoKeys { why: "$who gave no AWS keys: some are missing" } }
+    let until = std.time.parse_rfc3339(ends) catch { _ => fail NoKeys { why: "$who gave AWS keys without their end" } }
+    Keys { id: id.clone(), secret: secret.clone(), token: token.clone(), until: .Some(until) }
 }

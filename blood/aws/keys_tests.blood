@@ -1,15 +1,127 @@
-/// The keys of a container's role, from an agent in this test.
+/// Where the keys come from, and what the agents, an instance and STS say, all from a stub.
 namespace seroni.aws
 
-priv fn answer(until: i64) -> str { "{\"RoleArn\":\"r\",\"AccessKeyId\":\"AK\",\"SecretAccessKey\":\"S\",\"Token\":\"T\",\"Expiration\":\"${std.time.format_rfc3339(std.time.Timestamp { ns: until })}\"}" }
+priv const ENDS: str = "2026-12-24T00:00:00Z"
+priv fn answer(ends: str) -> str { "{\"Code\":\"Success\",\"AccessKeyId\":\"AK\",\"SecretAccessKey\":\"S\",\"Token\":\"T\",\"Expiration\":\"$ends\"}" }
 
-test "what the agent says" {
-    let k = parse(answer(1796292000000000000))?
-    assert k.id == "AK" && k.secret == "S" && k.token == "T" && k.until is .Some(t) && t.ns == 1796292000000000000
-    for text in ["", "[]", "{}", "{\"AccessKeyId\":\"AK\",\"SecretAccessKey\":\"S\",\"Expiration\":\"soon\"}", "{\"AccessKeyId\":\"AK\",\"Expiration\":\"2026-12-24T00:00:00Z\"}"] {
-        let got = try parse(text)
-        let .Err(e) = got else { assert false; return }
-        assert !e.why.contains("AK")
+/// An environment with these variables and nothing else.
+priv layer Only(all: Vec<(str, str)>): std.sys.Env {
+    fn var(name: str) -> Option<str> { for (k, v) in all { if k == name { return .Some(v.clone()) } }; .None }
+    fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "test" }
+}
+priv fn found(all: Vec<(str, str)>) -> str needs { std.sys.Fs } {
+    provide { Only(all) } {
+        match (try source()) {
+            .Ok(.Fixed(k)) => "fixed ${k.id} ${k.secret} ${k.token}"
+            .Ok(.Container { url, token, token_file }) => "container $url $token $token_file"
+            .Ok(.WebIdentity { sts, role, session, token_file }) => "web $sts $role $session $token_file"
+            .Ok(.Instance { at }) => "instance $at"
+            .Err(e) => "no: ${e.why}"
+        }
     }
-    assert lasts(k, 1796291999000000000) && !lasts(k, 1796292000000000000)
+}
+priv fn zone_of(all: Vec<(str, str)>) -> str needs { std.sys.Fs } { provide { Only(all) } { zone() ?? "none" } }
+priv fn folder(name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let at = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/seroni-aws-$name-${std.sys.Process.pid()}"
+    std.sys.Fs.make_dir_all(at)?
+    at
+}
+
+test "the environment, a web identity, a container and an instance, in this order" {
+    provide { std.sys.Host } {
+        let web: Vec<(str, str)> = [("AWS_WEB_IDENTITY_TOKEN_FILE", "/t"), ("AWS_ROLE_ARN", "arn:r"), ("AWS_REGION", "eu-west-1"), ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/x")]
+        assert found([("AWS_ACCESS_KEY_ID", "AK"), ("AWS_SECRET_ACCESS_KEY", "S"), ("AWS_SESSION_TOKEN", "T"), ("AWS_WEB_IDENTITY_TOKEN_FILE", "/t")]) == "fixed AK S T"
+        assert found([("AWS_ACCESS_KEY_ID", "AK")]) == "no: only one of AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY is set"
+        assert found(web) == "web https://sts.eu-west-1.amazonaws.com arn:r seroni /t"
+        assert found([("AWS_WEB_IDENTITY_TOKEN_FILE", "/t")]) == "no: AWS_WEB_IDENTITY_TOKEN_FILE is set without AWS_ROLE_ARN"
+        assert found([("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/x")]) == "container http://169.254.170.2/v2/x  "
+        assert found([("AWS_CONTAINER_CREDENTIALS_FULL_URI", "http://169.254.170.23/v1/credentials"), ("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "/t")]) == "container http://169.254.170.23/v1/credentials  /t"
+        for bad in ["http://evil.test/x", "http://169.254.170.23.evil.test/", "http://localhost:1@evil.test/", "ftp://localhost/"] { assert found([("AWS_CONTAINER_CREDENTIALS_FULL_URI", bad.clone())]).starts_with("no: ") }
+        assert found([]) == "instance http://169.254.169.254" && found([("AWS_EC2_METADATA_DISABLED", "TRUE")]).starts_with("no: there are no AWS keys")
+        assert sts_at("", "") == "https://sts.amazonaws.com" && sts_at("", "cn-north-1") == "https://sts.cn-north-1.amazonaws.com.cn" && sts_at("http://localhost:4566/", "x") == "http://localhost:4566"
+    }
+}
+
+test "a profile of the files" {
+    provide { std.sys.Host } {
+        let at = folder("profile")?
+        defer { std.sys.Fs.remove_tree(at) catch { _ => {} } }
+        std.sys.Fs.make_dir_all("$at/.aws")?
+        std.sys.Fs.write_atomic("$at/.aws/config", "[default]\r\nregion = eu-west-1\r\n[profile work]\nregion=us-east-2\naws_access_key_id = OLD\ns3 =\n  region = nested\n[profile people]\nsso_session = x\n[profile bare]\nregion = x\n")?
+        std.sys.Fs.write_atomic("$at/.aws/credentials", "# mine\n[work]\nAWS_ACCESS_KEY_ID = AKW\naws_secret_access_key = a=b/c+\naws_session_token = T\n[half]\naws_access_key_id = AKH\n")?
+        assert found([("HOME", at.clone()), ("AWS_PROFILE", "work"), ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/x")]) == "fixed AKW a=b/c+ T"
+        assert zone_of([("HOME", at.clone()), ("AWS_PROFILE", "work")]) == "us-east-2" && zone_of([("HOME", at.clone())]) == "eu-west-1" && zone_of([("HOME", at.clone()), ("AWS_DEFAULT_REGION", "z")]) == "z" && zone_of([]) == "none"
+        // `default` has no keys, so the search goes on.
+        assert found([("HOME", at.clone())]) == "instance http://169.254.169.254"
+        for (name, why) in [("half", "only one of"), ("nobody", "there is no AWS profile nobody"), ("bare", "has no keys"), ("people", "aws configure export-credentials --profile people")] {
+            let said = found([("HOME", at.clone()), ("AWS_PROFILE", name.clone())])
+            assert said.starts_with("no: ") && said.contains(why) && !said.contains("AKH")
+        }
+        assert found([("AWS_SHARED_CREDENTIALS_FILE", "$at/.aws/credentials"), ("AWS_PROFILE", "work")]) == "fixed AKW a=b/c+ T"
+    }
+}
+
+priv fn asked(from: Source) -> str needs { http.Client, std.sys.Fs } {
+    match (try fetch(from)) { .Ok(k) => "${k.id} ${k.secret} ${k.token} ${match k.until { .Some(t) => std.time.format_rfc3339(t), .None => "" }}", .Err(e) => "no: ${e.why}" }
+}
+
+test "what is asked, and what is made of the answers" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let at = folder("token")?
+        defer { std.sys.Fs.remove_tree(at) catch { _ => {} } }
+        let file = "$at/token"
+        std.sys.Fs.write_atomic(file, "one\n")?
+        let good = "AK S T $ENDS"
+
+        http.ClientStubCtrl.on_get("/v1", 200, answer(ENDS))
+        let pod = Source.Container { url: "http://169.254.170.23/v1", token: "unused", token_file: file.clone() }
+        assert asked(pod) == good
+        // The file is read again each time, because somebody else renews it.
+        std.sys.Fs.write_atomic(file, "two")?
+        assert asked(pod) == good && asked(.Container { url: "http://169.254.170.2/v1", token: "", token_file: "" }) == good
+        let sent = http.ClientStubCtrl.requests()
+        assert [r.headers.get("Authorization") ?? "none" for r in sent] == ["one", "two", "none"]
+
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.add_route(http.StubRoute { method: .Some(.Put), matcher: .Exact { path: "/latest/api/token" }, reply: .Ok { status: 200, headers: http.ClientHeaders.new(), body: [115, 49] } })
+        http.ClientStubCtrl.on_get("/latest/meta-data/iam/security-credentials/", 200, "shop-role\n")
+        http.ClientStubCtrl.on_get("/latest/meta-data/iam/security-credentials/shop-role", 200, answer(ENDS))
+        assert asked(.Instance { at: "http://169.254.169.254" }) == good
+        let steps = http.ClientStubCtrl.requests()
+        assert steps.len() == 3 && steps[0].headers.get("X-aws-ec2-metadata-token-ttl-seconds") == .Some("300") && steps[1].headers.get("X-aws-ec2-metadata-token") == .Some("s1") && steps[2].headers.get("X-aws-ec2-metadata-token") == .Some("s1")
+
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on_post("/", 200, "<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials><SessionToken>T</SessionToken><SecretAccessKey>S</SecretAccessKey><Expiration>$ENDS</Expiration><AccessKeyId>AK</AccessKeyId></Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>")
+        let web = Source.WebIdentity { sts: "https://sts.eu-west-1.amazonaws.com", role: "arn:aws:iam::1:role/shop", session: "seroni", token_file: file.clone() }
+        assert asked(web) == good
+        let form = "Action=AssumeRoleWithWebIdentity&Version=2011-06-15&RoleArn=arn%3Aaws%3Aiam%3A%3A1%3Arole%2Fshop&RoleSessionName=seroni&WebIdentityToken=two"
+        assert http.ClientStubCtrl.requests()[0].body == .Text { data: form }
+
+        // What goes wrong names nothing of the answer or the token.
+        std.sys.Fs.write_atomic(file, " \n")?
+        assert asked(web) == "no: the file with the token for AWS keys is empty" && asked(.WebIdentity { sts: "https://x", role: "r", session: "s", token_file: "$at/none" }) == "no: the file with the token for AWS keys cannot be read"
+        std.sys.Fs.write_atomic(file, "canary\nX-B: 1")?
+        assert asked(pod) == "no: the container's agent was not asked for AWS keys: the token cannot be in a header"
+        for (status, body) in [(403u16, "canary"), (200, "canary"), (200, "{\"AccessKeyId\":\"canary\",\"Expiration\":\"$ENDS\"}"), (200, answer("canary"))] {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_get("/v1", status, body)
+            http.ClientStubCtrl.on_post("/", status, body)
+            for from in [Source.Container { url: "http://169.254.170.2/v1", token: "", token_file: "" }, Source.WebIdentity { sts: "https://x", role: "r", session: "s", token_file: file.clone() }] {
+                let said = asked(from)
+                assert said.starts_with("no: ") && !said.contains("canary")
+            }
+        }
+        http.ClientStubCtrl.set_default_reply(.Some(.Err { kind: .Connect { detail: "canary" } }))
+        assert asked(.Instance { at: "http://169.254.169.254" }) == "no: the EC2 instance gave no AWS keys: it did not answer"
+    }
+}
+
+test "when keys end" {
+    let k = parse(answer(ENDS), "x")?
+    let at = std.time.parse_rfc3339(ENDS)?.ns
+    assert lasts(k, at - 1) && !lasts(k, at)
 }

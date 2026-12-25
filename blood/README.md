@@ -44,7 +44,7 @@ writes, because the port is not released.
 | `objectstore-s3` (`seroni.objectstore.s3`) | the same store in Amazon S3, on [blood-aws](https://github.com/adonm/blood-aws) (Apache-2.0) |
 | `secrets` (`seroni.secrets`) | the credentials that a service holds for each client, by reference: from variables, files or memory, with a cache |
 | `logres-secrets` (`seroni.logres.secrets`) | the same from the platform's encrypted configuration |
-| `aws` (`seroni.aws`) | the keys for AWS: from the environment, or the role of an ECS task |
+| `aws` (`seroni.aws`) | the keys for AWS: from the environment, a profile, or a role (web identity, ECS, EKS, EC2) |
 | `pages` (`seroni.pages`) | pages that the service renders, and `<fc-push>`, which updates an open one |
 | `i18n` (`seroni.i18n`) | the texts of the pages in more than one language |
 | `kit` (`seroni.kit`) | the components of `ui-kit/`, their style sheet and their icons |
@@ -341,6 +341,12 @@ provide { seroni.aws.Credentials.Of(seroni.aws.source()?) } {
 
 or `Objects.Memory(links)` in tests, or `Objects.Folder(folder, links)`, which is refused unless `APP_ENV` is `local` or `test`.
 Check `bucket.problems()` at the start, and `bucket.reach()` where the role has `s3:ListBucket`.
+
+`seroni.aws.source()` looks where the SDKs of AWS look, in their order: `AWS_ACCESS_KEY_ID` and its secret; the web identity of
+Kubernetes (`AWS_WEB_IDENTITY_TOKEN_FILE`); the profile of `AWS_PROFILE`, else `default`; the agent of ECS, or of EKS with a pod identity;
+the role of the EC2 instance. The keys of a role are renewed five minutes before they end. Those of a profile are read once, at the start.
+`seroni.aws.zone()` is the region of the environment or the profile. On a machine that is none of these, the first use fails, not the start:
+set `AWS_EC2_METADATA_DISABLED=true` to have the start fail.
 
 A service with more than one store gives each a name, from the outside in:
 
@@ -1365,7 +1371,8 @@ A test provides `seroni.trace.Spans.None`.
   languages go on with the old one. It was tested with RustFS and LocalStack, not with Amazon S3.
 - **Of secrets, these are not built:** the platform's admin page for them, and so eviction when somebody changes one there. No language
   has a store for AWS Secrets Manager or Parameter Store yet.
-- **AWS keys** come from the environment or an ECS task's role. Profiles, instance roles and web identities are not read.
+- **AWS profiles** with keys of their own are read. One that uses SSO, another role or a command is refused with a hint: put its keys in the
+  environment with `aws configure export-credentials`. An EC2 instance is asked with a session (IMDSv2) only.
 - **A body over a route's limit** is refused by Blood itself, with a plain `413` and no envelope, when the limit is 1 MiB or more.
 - **Of MCP, these are not built:** `mcp.accept-issuer-audience`, which the other languages have for one release only, and
   keeping the spans of a call because its caller asks for it.

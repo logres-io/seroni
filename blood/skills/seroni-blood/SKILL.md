@@ -187,7 +187,8 @@ branches, use a workflow.
   kills the service on SIGTERM, although it stops well on macOS.
 - A client's password or key goes into `seroni.secrets`, never into a table or a setting: store the reference, and call
   `seroni.secrets.need(cx.client, at)` at the moment of use. Take the client from the context. Do not keep, log or show the value.
-- Something of AWS is signed with `aws.sign_v4` of blood-aws and the keys of `seroni.aws.Credentials`. Give it a query that is not
+- Something of AWS is signed with `aws.sign_v4` of blood-aws and the keys of `seroni.aws.Credentials`, provided from `seroni.aws.source()`, which
+  finds them as the SDKs of AWS do. Never read or log a key yourself. Give it a query that is not
   encoded yet. The dependency is pinned to a commit: read what changed before you move it.
 - Make pages with `seroni.kit.Html` and its components (`page_header`, `data_table`, `field`, `button`, ..): see `kit/*.blood` for the
   props, and `logres-workflows/admin_pages.blood` for whole pages. `finish()?` fails when something refused was put in. Add `WithKit`,
