@@ -50,7 +50,7 @@
     },
     "packages/admin": {
       "name": "@seroni/admin",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/http": "workspace:*",
@@ -88,7 +88,7 @@
     },
     "packages/admin-ui": {
       "name": "@seroni/admin-ui",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/admin": "workspace:*",
         "@seroni/core": "workspace:*",
@@ -108,7 +108,7 @@
     },
     "packages/auth": {
       "name": "@seroni/auth",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -126,7 +126,7 @@
     },
     "packages/client-lifecycle": {
       "name": "@seroni/client-lifecycle",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -149,7 +149,7 @@
     },
     "packages/client-settings": {
       "name": "@seroni/client-settings",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -163,14 +163,14 @@
     },
     "packages/core": {
       "name": "@seroni/core",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "devDependencies": {
         "@seroni/testing": "workspace:*",
       },
     },
     "packages/db": {
       "name": "@seroni/db",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "kysely": "^0.28.2",
@@ -184,7 +184,7 @@
     },
     "packages/doclinks": {
       "name": "@seroni/doclinks",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -202,7 +202,7 @@
     },
     "packages/filesign": {
       "name": "@seroni/filesign",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
       },
@@ -212,7 +212,7 @@
     },
     "packages/flags": {
       "name": "@seroni/flags",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -227,7 +227,7 @@
     },
     "packages/http": {
       "name": "@seroni/http",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/schema": "workspace:*",
@@ -238,7 +238,7 @@
     },
     "packages/httpclient": {
       "name": "@seroni/httpclient",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
       },
@@ -250,7 +250,7 @@
     },
     "packages/i18n": {
       "name": "@seroni/i18n",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
       },
@@ -260,7 +260,7 @@
     },
     "packages/idempotency": {
       "name": "@seroni/idempotency",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -273,7 +273,7 @@
     },
     "packages/kit": {
       "name": "@seroni/kit",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/i18n": "workspace:*",
         "@seroni/views": "workspace:*",
@@ -283,7 +283,7 @@
     },
     "packages/lint": {
       "name": "@seroni/lint",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
       },
@@ -305,7 +305,7 @@
     },
     "packages/locks": {
       "name": "@seroni/locks",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -318,7 +318,7 @@
     },
     "packages/logres": {
       "name": "@seroni/logres",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -361,7 +361,7 @@
     },
     "packages/longrun": {
       "name": "@seroni/longrun",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -380,7 +380,7 @@
     },
     "packages/mail": {
       "name": "@seroni/mail",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -393,7 +393,7 @@
     },
     "packages/mcp": {
       "name": "@seroni/mcp",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/auth": "workspace:*",
         "@seroni/core": "workspace:*",
@@ -409,7 +409,7 @@
     },
     "packages/measure": {
       "name": "@seroni/measure",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
       },
@@ -419,7 +419,7 @@
     },
     "packages/metering": {
       "name": "@seroni/metering",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -432,7 +432,7 @@
     },
     "packages/objectstore": {
       "name": "@seroni/objectstore",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/http": "workspace:*",
@@ -445,7 +445,7 @@
     },
     "packages/openapi": {
       "name": "@seroni/openapi",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/http": "workspace:*",
@@ -457,7 +457,7 @@
     },
     "packages/partitions": {
       "name": "@seroni/partitions",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -471,7 +471,7 @@
     },
     "packages/process": {
       "name": "@seroni/process",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
       },
@@ -481,7 +481,7 @@
     },
     "packages/protect": {
       "name": "@seroni/protect",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/locks": "workspace:*",
@@ -495,7 +495,7 @@
     },
     "packages/push-server": {
       "name": "@seroni/push-server",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -513,7 +513,7 @@
     },
     "packages/ratelimit": {
       "name": "@seroni/ratelimit",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/http": "workspace:*",
@@ -525,14 +525,14 @@
     },
     "packages/redis": {
       "name": "@seroni/redis",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
       },
     },
     "packages/runtime": {
       "name": "@seroni/runtime",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -547,7 +547,7 @@
     },
     "packages/runtime-bun": {
       "name": "@seroni/runtime-bun",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -557,7 +557,7 @@
     },
     "packages/runtime-node": {
       "name": "@seroni/runtime-node",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -570,14 +570,14 @@
     },
     "packages/schema": {
       "name": "@seroni/schema",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
       },
     },
     "packages/secrets": {
       "name": "@seroni/secrets",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
       },
@@ -587,7 +587,7 @@
     },
     "packages/testing": {
       "name": "@seroni/testing",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -598,14 +598,14 @@
     },
     "packages/theme": {
       "name": "@seroni/theme",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "devDependencies": {
         "@seroni/testing": "workspace:*",
       },
     },
     "packages/trace": {
       "name": "@seroni/trace",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/http": "workspace:*",
@@ -622,7 +622,7 @@
     },
     "packages/ui": {
       "name": "@seroni/ui",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/http": "workspace:*",
@@ -641,7 +641,7 @@
     },
     "packages/usecase": {
       "name": "@seroni/usecase",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
@@ -654,7 +654,7 @@
     },
     "packages/views": {
       "name": "@seroni/views",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/http": "workspace:*",
@@ -667,7 +667,7 @@
     },
     "packages/workflow": {
       "name": "@seroni/workflow",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@seroni/core": "workspace:*",
         "@seroni/db": "workspace:*",
