@@ -15,6 +15,7 @@ import (
 	"seroni.logres.io/go/fw"
 	"seroni.logres.io/go/longrun"
 	"seroni.logres.io/go/protect"
+	"seroni.logres.io/go/usecase"
 )
 
 func operator() fw.Context {
@@ -412,6 +413,76 @@ func TestAClientThePlatformFindsAgainIsServedAgain(t *testing.T) {
 		if row.FailureCode != "" || row.PlatformStatus != clientlifecycle.PlatformActive {
 			t.Fatalf("announced %v: %+v", announced, row)
 		}
+	}
+}
+
+func TestASuspensionThatWaitsOutlivesTheFailureOfTheOnboarding(t *testing.T) {
+	fails, closed := true, 0
+	r := newRig(t, rigOptions{adopt: true, noExport: true, serving: []fw.ClientID{acme}, hooks: func(r *rig) error {
+		if err := clientlifecycle.OnOnboard(r.registry, "prepare", func(_ context.Context, _ fw.Context, s *clientlifecycle.Step[none]) (clientlifecycle.Outcome[none], error) {
+			if fails {
+				return s.Fail(usecase.MustErrorCode("NO_ROOM"), "There is no room."), nil
+			}
+			return s.Done(1), nil
+		}); err != nil {
+			return err
+		}
+		return clientlifecycle.OnSuspend(r.registry, "close", func(_ context.Context, _ fw.Context, s *clientlifecycle.Step[none]) (clientlifecycle.Outcome[none], error) {
+			closed++
+			return s.Done(1), nil
+		})
+	}})
+	r.platform.Suspend(acme)
+	r.run()
+	fails = false
+	if _, err := r.registry.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	if row := r.wantState(acme, clientlifecycle.Suspended); row.Failures != 0 || row.PendingTransition != "" || closed != 1 {
+		t.Fatalf("the suspension's hook ran %d times: %+v", closed, row)
+	}
+}
+
+func TestAReturnThatWaitsIsOvertakenByTheNextSuspension(t *testing.T) {
+	opened := 0
+	r := newRig(t, rigOptions{adopt: true, noExport: true, serving: []fw.ClientID{acme}, hooks: func(r *rig) error {
+		if err := clientlifecycle.OnOnboard(r.registry, "prepare", func(_ context.Context, _ fw.Context, s *clientlifecycle.Step[none]) (clientlifecycle.Outcome[none], error) {
+			return s.Done(1), nil
+		}); err != nil {
+			return err
+		}
+		return clientlifecycle.OnResume(r.registry, "open", func(_ context.Context, _ fw.Context, s *clientlifecycle.Step[none]) (clientlifecycle.Outcome[none], error) {
+			opened++
+			return s.Done(1), nil
+		})
+	}})
+	for _, next := range []func(fw.ClientID) string{r.platform.Suspend, r.platform.Serve, r.platform.Suspend} {
+		next(acme)
+		r.platform.DropAnnouncements()
+		if _, err := r.registry.Reconcile(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.run()
+	if row := r.wantState(acme, clientlifecycle.Suspended); opened != 0 || row.PendingTransition != "" {
+		t.Fatalf("the return's hook ran %d times for a suspended client: %+v", opened, row)
+	}
+}
+
+func TestAClientArrivesWhenTheHooksThatFailedAreGone(t *testing.T) {
+	r := newRig(t, rigOptions{noExport: true, hooks: func(*rig) error { return nil }})
+	r.platform.Serve(acme)
+	r.run()
+	r.wantState(acme, clientlifecycle.Active)
+	if _, err := r.db.Pool().Exec(t.Context(), "UPDATE fw_clients SET state = 'ONBOARDING', onboarded_at = NULL, run_transition = 'onboard', failure_code = 'NO_ROOM', failures = 5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.registry.RetryTransition(t.Context(), operator(), acme); err != nil {
+		t.Fatal(err)
+	}
+	if row := r.wantState(acme, clientlifecycle.Active); row.FailureCode != "" || row.Failures != 0 || row.OnboardedAt.IsZero() {
+		t.Fatalf("the client has not arrived: %+v", row)
 	}
 }
 

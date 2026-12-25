@@ -216,6 +216,10 @@ func hookPointOf(transition string) hookPoint {
 // way, marks it pending. A suspension or return without hooks starts nothing.
 func (r *Registry) startTransition(cx fw.Context, c *Client, transition, offboardingID string, steps *[]usecase.Step) error {
 	if transition != transitionPurge && !r.hasHooks(hookPointOf(transition)) {
+		// A suspension or return that waited is overtaken all the same.
+		if c.PendingTransition == transitionSuspend || c.PendingTransition == transitionResume {
+			c.PendingTransition = ""
+		}
 		return nil
 	}
 	if c.RunID != "" {
@@ -228,6 +232,17 @@ func (r *Registry) startTransition(cx fw.Context, c *Client, transition, offboar
 	}
 	c.RunID, c.RunTransition, c.PendingTransition = started.ID(), transition, ""
 	*steps = append(*steps, started.Step())
+	return nil
+}
+
+// startAgain starts the row's failed transition once more. One that waited for it still waits: the
+// last step of the new run starts it.
+func (r *Registry) startAgain(cx fw.Context, c *Client, offboardingID string, steps *[]usecase.Step) error {
+	waiting := c.PendingTransition
+	if err := r.startTransition(cx, c, c.RunTransition, offboardingID, steps); err != nil {
+		return err
+	}
+	c.PendingTransition = waiting
 	return nil
 }
 
@@ -513,7 +528,7 @@ func (r *Registry) executeRecordFailure(_ context.Context, cx fw.Context, cmd co
 		if c.RunTransition == transitionPurge {
 			offboarding = c.OffboardingID
 		}
-		if err := r.startTransition(cx, &c, c.RunTransition, offboarding, &steps); err != nil {
+		if err := r.startAgain(cx, &c, offboarding, &steps); err != nil {
 			return nil, err
 		}
 	}
@@ -540,10 +555,28 @@ func (r *Registry) executeRestart(_ context.Context, cx fw.Context, cmd command,
 	if c.RunTransition == transitionPurge {
 		offboarding = c.OffboardingID
 	}
-	if err := r.startTransition(cx, &c, c.RunTransition, offboarding, &steps); err != nil {
+	if err := r.startAgain(cx, &c, offboarding, &steps); err != nil {
 		return nil, err
 	}
-	ev, err := r.event(cx, "transition-started", c, c.State)
+	from, what := c.State, "transition-started"
+	if c.RunID == "" {
+		// The program no longer has the hooks that failed: a client that arrives has arrived, and
+		// what waited starts.
+		c.FailureCode, c.FailureAt = "", time.Time{}
+		pending := c.PendingTransition
+		c.PendingTransition = ""
+		if c.State == Onboarding {
+			c.State, c.OnboardedAt, what = Suspended, now, "onboarded"
+			if c.serve() {
+				c.State = Active
+			}
+		} else if pending != "" {
+			if err := r.startTransition(cx, &c, pending, "", &steps); err != nil {
+				return nil, err
+			}
+		}
+	}
+	ev, err := r.event(cx, what, c, from)
 	if err != nil {
 		return nil, err
 	}

@@ -1113,7 +1113,10 @@ only; a purge run fails when the remainder exceeds what is kept with a stated ba
    `purge-forced`, so that every operator's act has its audit row and event.
 4. **One transition at a time, and a pending one.** The registry row's `run_id` keeps one
    transition per client. A change that arrives while a run is under way (a suspension during
-   onboarding) is written to `pending_transition` and started by the last step of the run. The
+   onboarding) is written to `pending_transition` and started by the last step of the run; when the
+   run fails and is started again, it goes on waiting. A later suspension or return replaces one
+   that waits, also when it has no hooks of its own. Starting a failed transition again whose hooks
+   the program no longer has ends it: a client that arrives has arrived (all 2026-12-25). The
    kind `client-lifecycle` therefore allows two active runs per client (the ending one and the
    next); `client-export` allows three.
 5. **Bookkeeping is not a use case.** Writing a run's id, a recorded failure or a confirmed

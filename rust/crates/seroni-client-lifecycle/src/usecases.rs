@@ -237,6 +237,13 @@ impl ClientRegistry {
         if transition != TRANSITION_PURGE {
             let has = hook_point_of(transition).is_some_and(|p| self.inner.has_hooks(p));
             if !has {
+                // A suspension or return that waited is overtaken all the same.
+                if matches!(
+                    c.pending_transition.as_deref(),
+                    Some(TRANSITION_SUSPEND | TRANSITION_RESUME)
+                ) {
+                    c.pending_transition = None;
+                }
                 return Ok(());
             }
         }
@@ -1033,7 +1040,10 @@ impl ClientRegistry {
                 let offboarding = (tr == TRANSITION_PURGE)
                     .then(|| c.offboarding_id.clone())
                     .flatten();
+                // One that waited for it still waits: the last step of the new run starts it.
+                let waiting = c.pending_transition.take();
                 self.start_transition(cx, &mut c, &tr, offboarding, &mut steps)?;
+                c.pending_transition = waiting;
             }
             let mut ev = LifecycleEvent::from_client("transition-failed", &c, Some(c.state), now);
             ev.failure_code = Some(failure_code.to_owned());
@@ -1085,8 +1095,29 @@ impl ClientRegistry {
             let offboarding = (tr == TRANSITION_PURGE)
                 .then(|| c.offboarding_id.clone())
                 .flatten();
+            // One that waited for it still waits: the last step of the new run starts it.
+            let waiting = c.pending_transition.take();
             self.start_transition(cx, &mut c, &tr, offboarding, &mut steps)?;
-            let ev = LifecycleEvent::from_client("transition-started", &c, Some(c.state), now);
+            c.pending_transition = waiting;
+            let from = c.state;
+            let mut what = "transition-started";
+            if c.run_id.is_none() {
+                // The program no longer has the hooks that failed: a client that arrives has
+                // arrived, and what waited starts.
+                let pending = c.pending_transition.take();
+                if c.state == ClientState::Onboarding {
+                    c.state = if c.serves() {
+                        ClientState::Active
+                    } else {
+                        ClientState::Suspended
+                    };
+                    c.onboarded_at = Some(now);
+                    what = "onboarded";
+                } else if let Some(pending) = pending {
+                    self.start_transition(cx, &mut c, &pending, None, &mut steps)?;
+                }
+            }
+            let ev = LifecycleEvent::from_client(what, &c, Some(from), now);
             Ok(TransitionAction::write(WriteAction {
                 insert: false,
                 expected_version: version,

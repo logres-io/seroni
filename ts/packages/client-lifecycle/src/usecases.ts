@@ -297,7 +297,11 @@ export function defineUseCases(i: LifecycleInner): LifecycleUseCases {
   const startTransition = (ctx: Context, c: ClientDraft, transition: string, runs: Started[]): void => {
     if (transition !== TRANSITION_PURGE) {
       const point = hookPointOf(transition);
-      if (point === undefined || !i.hooks.has(point)) return;
+      if (point === undefined || !i.hooks.has(point)) {
+        // A suspension or return that waited is overtaken all the same.
+        if (c.pendingTransition === TRANSITION_SUSPEND || c.pendingTransition === TRANSITION_RESUME) c.pendingTransition = undefined;
+        return;
+      }
     }
     if (c.runId !== undefined) {
       c.pendingTransition = transition;
@@ -568,6 +572,13 @@ export function defineUseCases(i: LifecycleInner): LifecycleUseCases {
     return planFor(ctx, row, c, eventOf(ctx, "exported", c, c.state, { exportRunId: cmd.exportRunId }));
   });
 
+  /** Starts a failed transition once more. One that waited for it still waits: the last step of the new run starts it. */
+  const startAgain = (ctx: Context, c: ClientDraft, transition: string, runs: Started[]): void => {
+    const waiting = c.pendingTransition;
+    startTransition(ctx, c, transition, runs);
+    c.pendingTransition = waiting;
+  };
+
   const recordFailure = define<RecordFailureCommand>(
     "record-client-transition-failure",
     internal,
@@ -583,7 +594,7 @@ export function defineUseCases(i: LifecycleInner): LifecycleUseCases {
       const transition = c.runTransition;
       const runs: Started[] = [];
       if (c.failures < i.transitionAttempts && transition !== undefined) {
-        startTransition(ctx, c, transition, runs);
+        startAgain(ctx, c, transition, runs);
       }
       const event = eventOf(ctx, "transition-failed", c, c.state, {
         failureCode: cmd.failureCode,
@@ -604,8 +615,22 @@ export function defineUseCases(i: LifecycleInner): LifecycleUseCases {
     c.failures = 0;
     c.updatedAt = now;
     const runs: Started[] = [];
-    startTransition(ctx, c, transition, runs);
-    return planFor(ctx, loadedRow, c, eventOf(ctx, "transition-started", c, c.state), runs);
+    startAgain(ctx, c, transition, runs);
+    const from = c.state;
+    let what: "transition-started" | "onboarded" = "transition-started";
+    if (c.runId === undefined) {
+      // The program no longer has the hooks that failed: a client that arrives has arrived, and what waited starts.
+      const pending = c.pendingTransition;
+      c.pendingTransition = undefined;
+      if (c.state === ClientStates.ONBOARDING) {
+        c.state = servedState(c);
+        c.onboardedAt = now;
+        what = "onboarded";
+      } else if (pending !== undefined) {
+        startTransition(ctx, c, pending, runs);
+      }
+    }
+    return planFor(ctx, loadedRow, c, eventOf(ctx, what, c, from), runs);
   });
 
   const operatorName = (ctx: Context): string => ctx.principal?.id ?? "operator";

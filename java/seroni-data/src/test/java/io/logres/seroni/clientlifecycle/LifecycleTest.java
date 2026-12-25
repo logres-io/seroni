@@ -375,6 +375,48 @@ class LifecycleTest {
   }
 
   @Test
+  void aSuspensionThatWaitsOutlivesTheFailureOfTheOnboarding() throws Exception {
+    try (Rig r = Rig.start(Rig.Options.defaults().adopting().serving(ACME), dir)) {
+      r.failOn.set(true);
+      r.platform().suspend(ACME);
+      r.run();
+      r.failOn.set(false);
+      r.registry.reconcile();
+      r.run();
+      Client row = r.wantState(ACME, ClientState.SUSPENDED);
+      assertThat(row.failures()).isZero();
+      assertThat(row.pendingTransition()).isNull();
+      assertThat(r.suspended.get()).isEqualTo(1);
+    }
+  }
+
+  private static void sql(Rig r, String text) throws Exception {
+    try (var c = r.dataSource.getConnection(); var s = c.createStatement()) {
+      s.executeUpdate(text);
+    }
+  }
+
+  @Test
+  void withoutHooksAClientArrivesAndAReturnThatWaitsIsOvertaken() throws Exception {
+    try (Rig r = Rig.start(Rig.Options.defaults().withoutHooks().withoutProtection(), dir)) {
+      r.platform().serve(ACME);
+      r.platform().announce();
+      r.wantState(ACME, ClientState.ACTIVE);
+      sql(r, "UPDATE fw_clients SET state = 'ONBOARDING', onboarded_at = NULL, run_transition = 'onboard', failure_code = 'NO_ROOM', failures = 5");
+      assertThat(r.registry.retryTransition(operator(), ACME)).isInstanceOf(UseCaseResult.Committed.class);
+      Client row = r.wantState(ACME, ClientState.ACTIVE);
+      assertThat(row.failureCode()).isNull();
+      assertThat(row.failures()).isZero();
+      assertThat(row.onboardedAt()).isNotNull();
+
+      sql(r, "UPDATE fw_clients SET run_id = 'run_1', run_transition = 'onboard', pending_transition = 'resume'");
+      r.platform().suspend(ACME);
+      r.platform().announce();
+      assertThat(r.wantState(ACME, ClientState.SUSPENDED).pendingTransition()).isNull();
+    }
+  }
+
+  @Test
   void theReconcileFindsWhatAnAnnouncementWouldHaveSaid() throws Exception {
     try (Rig r = rig()) {
       r.platform().serve(ACME);

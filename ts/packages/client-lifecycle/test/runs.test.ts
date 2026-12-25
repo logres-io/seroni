@@ -271,6 +271,56 @@ describe("client-lifecycle on the long runs", () => {
     assert.deepEqual([healed.state, healed.failures, healed.failureCode], [ClientStates.ACTIVE, 0, undefined]);
   });
 
+  it("a return that waits outlives the failure of the suspension", async () => {
+    const iso = await freshDb();
+    const p = await bootApp(iso.db);
+    const reg = await buildRegistry(p.registry(), p.boot);
+    let broken = true;
+    let returns = 0;
+    must(reg.onSuspend("pause", (s) => (broken ? s.fail("NO_ROOM", "There is no room.") : s.done(0))));
+    must(
+      reg.onResume("go-on", (s) => {
+        returns += 1;
+        return s.done(0);
+      }),
+    );
+    const platform = platformOf(p, reg);
+    platform.serve(acme);
+    await settle(platform);
+    platform.dropAnnouncements();
+    platform.suspend(acme);
+    must(await reg.reconcile());
+    platform.serve(acme);
+    must(await reg.reconcile());
+    assert.equal((await stateOf(reg, acme)).pendingTransition, "resume");
+    await settle(platform);
+    broken = false;
+    must(await reg.reconcile());
+    await settle(platform);
+    const back = await stateOf(reg, acme);
+    assert.deepEqual([back.state, back.failures, back.pendingTransition, returns], [ClientStates.ACTIVE, 0, undefined, 1]);
+  });
+
+  it("without hooks a client arrives, and a return that waits is overtaken", async () => {
+    const iso = await freshDb();
+    const p = await bootApp(iso.db);
+    const reg = await buildRegistry(p.registry(), p.boot);
+    const platform = platformOf(p, reg);
+    platform.serve(acme);
+    await settle(platform);
+    must(await iso.db.execute("UPDATE fw_clients SET state = 'ONBOARDING', onboarded_at = NULL, run_transition = 'onboard', failure_code = 'NO_ROOM', failures = 5", []));
+    must(await reg.retryTransition(operatorContext(ClientId.PLATFORM, [MANAGE]), acme));
+    const here = await stateOf(reg, acme);
+    assert.deepEqual([here.state, here.failures, here.failureCode], [ClientStates.ACTIVE, 0, undefined]);
+    assert.ok(here.onboardedAt !== undefined);
+
+    must(await iso.db.execute("UPDATE fw_clients SET run_id = 'run_1', run_transition = 'onboard', pending_transition = 'resume'", []));
+    platform.suspend(acme);
+    must(await reg.reconcile());
+    const held = await stateOf(reg, acme);
+    assert.deepEqual([held.state, held.pendingTransition], [ClientStates.SUSPENDED, undefined]);
+  });
+
   it("the application's run of a suspended client waits, goes on when it returns, and ends at its time limit", async () => {
     const iso = await freshDb();
     const p = await bootApp(iso.db, { env: ONE_STEP_PER_DELIVERY });

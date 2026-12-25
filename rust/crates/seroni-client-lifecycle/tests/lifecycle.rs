@@ -2177,6 +2177,88 @@ async fn reconcile_confirms_with_one_before_marking_client_gone() {
     );
 }
 
+#[tokio::test]
+async fn without_hooks_a_client_arrives_and_a_return_that_waits_is_overtaken() {
+    let mut rig = start_rig(RigOptions::default()).await;
+    let acme = cid("acme");
+    rig.platform.serve(&acme);
+    rig.platform.run().await.unwrap();
+    sqlx::query("UPDATE fw_clients SET state = 'ONBOARDING', onboarded_at = NULL, run_transition = 'onboard', failure_code = 'NO_ROOM', failures = 5")
+        .execute(rig.db.pool())
+        .await
+        .unwrap();
+    rig.registry
+        .retry_transition(&op_ctx(), &acme)
+        .await
+        .unwrap();
+    let row = rig.registry.state(&acme).await.unwrap().unwrap();
+    assert_eq!(row.state, ClientState::Active);
+    assert_eq!((row.failures, row.failure_code), (0, None));
+    assert!(row.onboarded_at.is_some());
+
+    sqlx::query("UPDATE fw_clients SET run_id = 'run_1', run_transition = 'onboard', pending_transition = 'resume'")
+        .execute(rig.db.pool())
+        .await
+        .unwrap();
+    rig.platform.suspend(&acme);
+    rig.platform.drop_announcements();
+    rig.registry.reconcile().await.unwrap();
+    let row = rig.registry.state(&acme).await.unwrap().unwrap();
+    assert_eq!(row.state, ClientState::Suspended);
+    assert_eq!(row.pending_transition, None);
+}
+
+#[tokio::test]
+async fn a_return_that_waits_outlives_the_failure_of_the_suspension() {
+    let mut rig = start_rig(RigOptions::default()).await;
+    let acme = cid("acme");
+    let broken = Arc::new(AtomicBool::new(true));
+    let returns = Arc::new(AtomicUsize::new(0));
+    let flag = Arc::clone(&broken);
+    rig.registry
+        .on_suspend::<(), _>("pause", move |_s| {
+            let flag = Arc::clone(&flag);
+            Box::pin(async move {
+                if flag.load(Ordering::SeqCst) {
+                    return Ok(HookOutcome::fail(
+                        ErrorCode::of("NO_ROOM"),
+                        "There is no room.",
+                    ));
+                }
+                Ok(HookOutcome::done(0))
+            })
+        })
+        .unwrap();
+    let count = Arc::clone(&returns);
+    rig.registry
+        .on_resume::<(), _>("go-on", move |_s| {
+            let count = Arc::clone(&count);
+            Box::pin(async move {
+                count.fetch_add(1, Ordering::SeqCst);
+                Ok(HookOutcome::done(0))
+            })
+        })
+        .unwrap();
+    rig.platform.serve(&acme);
+    rig.platform.run().await.unwrap();
+    rig.platform.suspend(&acme);
+    rig.platform.drop_announcements();
+    rig.registry.reconcile().await.unwrap();
+    rig.platform.serve(&acme);
+    rig.platform.drop_announcements();
+    rig.registry.reconcile().await.unwrap();
+    let row = rig.registry.state(&acme).await.unwrap().unwrap();
+    assert_eq!(row.pending_transition.as_deref(), Some("resume"));
+    rig.platform.run().await.unwrap();
+    broken.store(false, Ordering::SeqCst);
+    rig.registry.reconcile().await.unwrap();
+    rig.platform.run().await.unwrap();
+    let row = rig.registry.state(&acme).await.unwrap().unwrap();
+    assert_eq!(row.state, ClientState::Active);
+    assert_eq!((row.failures, row.pending_transition), (0, None));
+    assert_eq!(returns.load(Ordering::SeqCst), 1);
+}
+
 /// By reconcile and by announcement, at the revision the client had.
 #[tokio::test]
 async fn a_client_the_platform_finds_again_is_served_again() {

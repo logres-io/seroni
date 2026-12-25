@@ -140,6 +140,10 @@ final class LifecycleCases {
    */
   private void startTransition(Context cx, Draft c, String transition, @Nullable String offboardingId, List<Starting.Started> runs) {
     if (!transition.equals(Transitions.PURGE) && !r.hasHooks(pointOf(transition))) {
+      // A suspension or return that waited is overtaken all the same.
+      if (Transitions.SUSPEND.equals(c.pendingTransition) || Transitions.RESUME.equals(c.pendingTransition)) {
+        c.pendingTransition = null;
+      }
       return;
     }
     if (c.runId != null) {
@@ -415,6 +419,13 @@ final class LifecycleCases {
 
   // ---- record-client-transition-failure ----------------------------------------------------------
 
+  /** Starts a failed transition once more. One that waited for it still waits: the last step of the new run starts it. */
+  private void startAgain(Context cx, Draft c, String transition, List<Starting.Started> runs) {
+    String waiting = c.pendingTransition;
+    startTransition(cx, c, transition, transition.equals(Transitions.PURGE) ? c.offboardingId : null, runs);
+    c.pendingTransition = waiting;
+  }
+
   private Decision<ClientEvent> executeRecordFailure(Context cx, Command cmd, Optional<Client> row) {
     if (row.isEmpty()) {
       return Decision.noChange("no row");
@@ -433,7 +444,7 @@ final class LifecycleCases {
     List<Starting.Started> runs = new ArrayList<>();
     String transition = c.runTransition;
     if (c.failures < r.settings().attempts() && transition != null) {
-      startTransition(cx, c, transition, transition.equals(Transitions.PURGE) ? c.offboardingId : null, runs);
+      startAgain(cx, c, transition, runs);
     }
     return planFor(c, event(cx, "transition-failed", c, c.state).withFailure(code, c.runTransition), runs);
   }
@@ -456,8 +467,25 @@ final class LifecycleCases {
     c.failures = 0;
     c.updatedAt = r.now();
     List<Starting.Started> runs = new ArrayList<>();
-    startTransition(cx, c, transition, transition.equals(Transitions.PURGE) ? c.offboardingId : null, runs);
-    return planFor(c, event(cx, "transition-started", c, c.state), runs);
+    startAgain(cx, c, transition, runs);
+    ClientState from = c.state;
+    String what = "transition-started";
+    if (c.runId == null) {
+      // The program no longer has the hooks that failed: a client that arrives has arrived, and what
+      // waited starts.
+      c.failureCode = null;
+      c.failureAt = null;
+      String pending = c.pendingTransition;
+      c.pendingTransition = null;
+      if (c.state == ClientState.ONBOARDING) {
+        c.state = c.served() ? ClientState.ACTIVE : ClientState.SUSPENDED;
+        c.onboardedAt = c.updatedAt;
+        what = "onboarded";
+      } else if (pending != null) {
+        startTransition(cx, c, pending, null, runs);
+      }
+    }
+    return planFor(c, event(cx, what, c, from), runs);
   }
 
   private Decision<ClientEvent> executeConfirmDate(Context cx, Command cmd, Optional<Client> row) {
