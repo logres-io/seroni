@@ -886,8 +886,8 @@ provide { seroni.logres.clients.Clients(platform, "orders"), seroni.clients.Regi
 }
 ```
 
-- `begin(pool)` compares the table with the platform before the server opens, and `keep_current(pool, stop)` in a `fork` does so every
-  hour under a lock. An announcement of the platform (`POST /fc/dispatch/client-lifecycle`) is acted on at once: it only says which
+- `begin(pool)` takes the table as it is before the server opens. `keep_current(pool, stop)` in a `fork` compares it with the platform at
+  the start and then every hour, under a lock. An announcement of the platform (`POST /fc/dispatch/client-lifecycle`) is acted on at once: it only says which
   client to ask about, and what counts is the platform's answer.
 - A request for a client that is not served gets `CLIENT_NOT_READY` (503), `CLIENT_SUSPENDED`, `CLIENT_CLOSED` or `CLIENT_NOT_SERVED` (403). An operator
   may still act for a suspended client. `.open_to_held()` on a route lets its people in as well, for an export or a bill.
@@ -895,7 +895,8 @@ provide { seroni.logres.clients.Clients(platform, "orders"), seroni.clients.Regi
 - For a client without a row the platform is asked, at most once a minute. If it cannot answer, the client is refused.
 - A new service needs the platform once: it is not ready until it has read its clients. After that it starts and serves without the
   platform, from the table.
-- A client that disappears from the platform is suspended, never closed, and an `ERROR` in the log says so.
+- A client that disappears from the platform is suspended, never closed, and an `ERROR` in the log says so. When the platform
+  finds it again, it is served again.
 - Put `event_types(application)` and `subscription(receivers)` of `seroni.logres.clients` in the definitions, `ClientsCheck` in the health
   checks and `LOOP` in the loops, and add `settings()`, `metrics()` and `migrations()`. Allow the pool two more connections.
 - `only_active(pool, codes)` is for work that goes through clients, like a nightly job.

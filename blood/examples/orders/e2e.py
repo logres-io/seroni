@@ -193,7 +193,8 @@ env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT), "DATABASE_INSTA
        "TRACING_EXPORTER": "otlp", "TRACING_OTLP_ENDPOINT": ISSUER, "TRACING_OTLP_HEADERS": "X-Collector-Key=never-kept-key", "TRACING_SAMPLE_RATIO": "0"}
 log = open(os.path.join(work.name, "log"), "w+")
 def ready():
-    for _ in range(100):
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
         try:
             if Browser().ask("GET", "/health/ready")[0] == 200: return True
         except OSError: pass
