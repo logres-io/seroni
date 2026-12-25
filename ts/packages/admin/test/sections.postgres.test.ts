@@ -471,8 +471,12 @@ describe("the clients section", () => {
       assert.equal(got.headers.get("Cache-Control"), "private, no-store");
       assert.equal((await s.send(operator, "GET", `${base}/acme/export/files/orders/none.json`)).status, 404);
 
-      assert.equal((await s.send(operator, "POST", `${base}/acme/retry`)).code, "NOTHING_TO_RESTART");
-      assert.equal((await s.send(operator, "POST", `${base}/acme/confirm-date`)).code, "NOTHING_TO_CONFIRM");
+      for (const [act, code] of [["retry", "NOTHING_TO_RESTART"], ["confirm-date", "NOTHING_TO_CONFIRM"]] as const) {
+        const a = await s.send(operator, "POST", `${base}/acme/${act}`);
+        assert.deepEqual([a.status, a.code], [409, code]);
+        const op = part.section.operations.find((o) => o.path === `${base}/{client}/${act}`);
+        assert.ok(op?.errors?.some((e) => e.status === 409 && e.code === code), `the document of ${act}`);
+      }
       assert.equal((await s.send(operator, "POST", `${base}/acme/purge-without-export`, { confirm: "acm" })).code, "CONFIRMATION_MISMATCH");
       assert.equal((await s.send(operator, "POST", `${base}/acme/purge-without-export`, { confirm: "acme" })).code, "NOTHING_TO_FORCE");
       const reconciled = await s.send(operator, "POST", `${base}/reconcile`);

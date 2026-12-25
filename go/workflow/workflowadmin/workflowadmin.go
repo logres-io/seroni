@@ -124,7 +124,7 @@ func Declare(_ *httpfw.Declared, adm *admin.Declared, app fw.ApplicationCode) *D
 			ID("retryAdminWorkflow").Tag("admin").Permission(retryPerm).Path(pID).
 			Error(404, "WORKFLOW_NOT_FOUND", "workflow run not found").
 			Error(409, "WORKFLOW_BUSY", "workflow run is advancing").
-			Error(422, "WORKFLOW_NOT_FAILED", "only failed non-purged runs can be retried").Build(),
+			Error(409, "WORKFLOW_NOT_FAILED", "only failed non-purged runs can be retried").Build(),
 		cancelOp: httpfw.Post[ReasonBody, workflow.RunView]("/api/admin/workflows/{id}/cancel", reasonRules).
 			ID("cancelAdminWorkflow").Tag("admin").Permission(cancelPerm).Path(pID).
 			Error(404, "WORKFLOW_NOT_FOUND", "workflow run not found").Build(),
@@ -134,7 +134,7 @@ func Declare(_ *httpfw.Declared, adm *admin.Declared, app fw.ApplicationCode) *D
 		signalOp: httpfw.Post[SignalBody, workflow.RunView]("/api/admin/workflows/{id}/signal", signalRules).
 			ID("signalAdminWorkflow").Tag("admin").Permission(signalPerm).Path(pID).
 			Error(404, "WORKFLOW_NOT_FOUND", "workflow run or wait not found").
-			Error(422, "WORKFLOW_SIGNAL_NOT_ALLOWED", "manual signal not enabled for this workflow").Build(),
+			Error(409, "WORKFLOW_SIGNAL_NOT_ALLOWED", "manual signal not enabled for this workflow").Build(),
 	}
 
 	ops := []httpfw.Described{d.listOp, d.defsOp, d.getOp, d.payloadOp, d.retryOp, d.cancelOp, d.wakeOp, d.signalOp}

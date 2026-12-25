@@ -290,12 +290,12 @@ describe("retry, wake and cancel", () => {
 
   test("a failed action is an error flash and the drawer is left alone", async () => {
     const rig = await newRig();
-    rig.workflows.fail.set("retry", { status: 422, code: "WORKFLOW_NOT_FAILED", message: "only failed non-purged runs can be retried" });
+    rig.workflows.fail.set("retry", { status: 409, code: "WORKFLOW_NOT_FAILED", message: "only failed non-purged runs can be retried" });
     const p = await post(rig, "/admin/workflows/wfr_05COMPLETED/retry", operator, "", true);
     expect(p, 200, "only failed non-purged runs can be retried");
     expectNot(p, "selector #admin-drawer");
     const a = await post(rig, "/admin/workflows/wfr_05COMPLETED/retry", operator);
-    expect(a, 422, "only failed non-purged runs can be retried", 'id="admin-failure"');
+    expect(a, 409, "only failed non-purged runs can be retried", 'id="admin-failure"');
   });
 
   test("a run that is gone is a failure, not a redirect", async () => {

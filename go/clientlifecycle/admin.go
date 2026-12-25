@@ -150,12 +150,12 @@ func declareAdmin(adm *admin.Declared) *adminOperations {
 		ID("retryAdminClientTransition").Summary("Start a failed transition of a client again").Tag("admin").
 		Path(clientPath).Permission(manage).OperatorsOnly().
 		Error(http.StatusNotFound, "CLIENT_NOT_FOUND", "the registry has no such client").
-		Error(http.StatusUnprocessableEntity, "NOTHING_TO_RESTART", "no failed transition waits for an operator").Build()
+		Error(http.StatusConflict, "NOTHING_TO_RESTART", "no failed transition waits for an operator").Build()
 	o.confirmOp = httpfw.PostNoBody[ClientView](adminBase+"/{client}/confirm-date").
 		ID("confirmAdminClientPurgeDate").Summary("Confirm an offboarding date nearer than the minimum wait").Tag("admin").
 		Path(clientPath).Permission(manage).OperatorsOnly().
 		Error(http.StatusNotFound, "CLIENT_NOT_FOUND", "the registry has no such client").
-		Error(http.StatusUnprocessableEntity, "NOTHING_TO_CONFIRM", "no offboarding date waits for a confirmation").Build()
+		Error(http.StatusConflict, "NOTHING_TO_CONFIRM", "no offboarding date waits for a confirmation").Build()
 	o.reconcileOp = httpfw.PostNoBody[Reconciled](adminBase + "/reconcile").
 		ID("reconcileAdminClients").Summary("Compare the registry with the platform's listing now").Tag("admin").
 		Permission(manage).OperatorsOnly().Build()
@@ -163,7 +163,7 @@ func declareAdmin(adm *admin.Declared) *adminOperations {
 		ID("startAdminClientExport").Summary("Start an export of everything the application holds of a client").Tag("admin").
 		Path(clientPath).Permission(manage).OperatorsOnly().Status(http.StatusAccepted).
 		Error(http.StatusNotFound, "CLIENT_NOT_FOUND", "the registry has no such client").
-		Error(http.StatusUnprocessableEntity, "CLIENT_NOT_EXPORTABLE", "the client's data cannot be exported in its state").Build()
+		Error(http.StatusConflict, "CLIENT_NOT_EXPORTABLE", "the client's data cannot be exported in its state").Build()
 	o.readExportOp = httpfw.Get[ExportView](adminBase+"/{client}/export").
 		ID("getAdminClientExport").Summary("Read the latest export of a client: its state and its files").Tag("admin").
 		Path(clientPath).Permission(manage).OperatorsOnly().
@@ -174,7 +174,7 @@ func declareAdmin(adm *admin.Declared) *adminOperations {
 		Path(clientPath).Permission(manage).OperatorsOnly().
 		Error(http.StatusNotFound, "CLIENT_NOT_FOUND", "the registry has no such client").
 		Error(http.StatusUnprocessableEntity, "CONFIRMATION_MISMATCH", "the confirmation is not the client's code").
-		Error(http.StatusUnprocessableEntity, "NOTHING_TO_FORCE", "the client is not offboarding without an export").Build()
+		Error(http.StatusConflict, "NOTHING_TO_FORCE", "the client is not offboarding without an export").Build()
 	adm.Section(admin.NewSection(SectionID, "Clients", "/admin/clients", ViewPermission(app)).
 		WithIcon("i-lucide-building-2").
 		WithDescription("The clients the application serves, their states, failed transitions, exports and the proofs of purges.").

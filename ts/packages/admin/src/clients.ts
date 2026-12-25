@@ -238,7 +238,7 @@ export function clientsAdmin(application: ApplicationCode): ClientsAdmin {
     response: Client,
     errors: [
       NOT_FOUND,
-      { status: 422, code: "NOTHING_TO_RESTART", message: "no failed transition waits for an operator" },
+      { status: 409, code: "NOTHING_TO_RESTART", message: "no failed transition waits for an operator" },
     ],
   });
   const confirmDate = operation({
@@ -252,7 +252,7 @@ export function clientsAdmin(application: ApplicationCode): ClientsAdmin {
     response: Client,
     errors: [
       NOT_FOUND,
-      { status: 422, code: "NOTHING_TO_CONFIRM", message: "no offboarding date waits for a confirmation" },
+      { status: 409, code: "NOTHING_TO_CONFIRM", message: "no offboarding date waits for a confirmation" },
     ],
   });
   const reconcile = operation({
@@ -276,7 +276,7 @@ export function clientsAdmin(application: ApplicationCode): ClientsAdmin {
     response: Run,
     errors: [
       NOT_FOUND,
-      { status: 422, code: "CLIENT_NOT_EXPORTABLE", message: "the client's data cannot be exported in its state" },
+      { status: 409, code: "CLIENT_NOT_EXPORTABLE", message: "the client's data cannot be exported in its state" },
     ],
   });
   const readExport = operation({
@@ -303,7 +303,7 @@ export function clientsAdmin(application: ApplicationCode): ClientsAdmin {
     errors: [
       NOT_FOUND,
       { status: 422, code: "CONFIRMATION_MISMATCH", message: "the confirmation is not the client's code" },
-      { status: 422, code: "NOTHING_TO_FORCE", message: "the client is not offboarding without an export" },
+      { status: 409, code: "NOTHING_TO_FORCE", message: "the client is not offboarding without an export" },
     ],
   });
 

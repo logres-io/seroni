@@ -364,7 +364,7 @@ func newOperations(base string, perm fw.Permission) *operations {
 		start: httpfw.PostNoBody[longrun.RunView](base+"/client-export").
 			ID("startClientExport").Summary("Export everything the application holds of the caller's client").Tag("client-export").
 			Status(http.StatusAccepted).RequiresContext().Permission(perm).
-			Error(422, "CLIENT_NOT_EXPORTABLE", "the client's data cannot be exported in its state").
+			Error(409, "CLIENT_NOT_EXPORTABLE", "the client's data cannot be exported in its state").
 			Error(409, "LONG_RUN_LIMIT", "too many exports are already in progress").Build(),
 		read: httpfw.Get[ExportView](base+"/client-export").
 			ID("getClientExport").Summary("Read the latest export of the caller's client: its state and its files").Tag("client-export").

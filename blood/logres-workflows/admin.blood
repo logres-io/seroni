@@ -110,11 +110,11 @@ pub fn admin_routes(application: str) -> Vec<seroni.http.Route> {
         one.get("getAdminWorkflow", "").describe("Read a run, its ledger and its diagram").answers(200, seroni.http.model<AdminRunDetail>()),
         one.route("getAdminWorkflowPayload", .Get, "/payload", may(application, "inspect-payload")).describe("Read a run's payloads; this is recorded").answers(200, seroni.http.model<AdminPayload>()),
         one.post("retryAdminWorkflow", "/retry", may(application, "retry")).describe("Let a failed run go on").takes(seroni.http.model<AdminReason>()).answers(200, seroni.http.model<AdminRun>())
-            .error(409, "WORKFLOW_BUSY", "workflow run is advancing").error(422, "WORKFLOW_NOT_FAILED", "only failed non-purged runs can be retried"),
+            .error(409, "WORKFLOW_BUSY", "workflow run is advancing").error(409, "WORKFLOW_NOT_FAILED", "only failed non-purged runs can be retried"),
         one.post("cancelAdminWorkflow", "/cancel", may(application, "cancel")).describe("Cancel a run").takes(seroni.http.model<AdminReason>()).answers(200, seroni.http.model<AdminRun>()),
         one.post("wakeAdminWorkflow", "/wake", may(application, "retry")).describe("Wake a stranded run").answers(200, seroni.http.model<AdminRun>()),
         one.post("signalAdminWorkflow", "/signal", may(application, "signal")).describe("Answer a wait by hand").takes(seroni.http.model<AdminSignal>()).answers(200, seroni.http.model<AdminRun>())
-            .error(422, "WORKFLOW_SIGNAL_NOT_ALLOWED", "manual signal not enabled for this workflow"),
+            .error(409, "WORKFLOW_SIGNAL_NOT_ALLOWED", "manual signal not enabled for this workflow"),
     ]
 }
 

@@ -258,7 +258,7 @@ export function workflowsAdmin(application: ApplicationCode): WorkflowsAdmin {
     errors: [
       NOT_FOUND,
       { status: 409, code: "WORKFLOW_BUSY", message: "workflow run is advancing" },
-      { status: 422, code: "WORKFLOW_NOT_FAILED", message: "only failed non-purged runs can be retried" },
+      { status: 409, code: "WORKFLOW_NOT_FAILED", message: "only failed non-purged runs can be retried" },
     ],
   });
   const cancel = operation({
@@ -293,7 +293,7 @@ export function workflowsAdmin(application: ApplicationCode): WorkflowsAdmin {
     response: Run,
     errors: [
       { status: 404, code: "WORKFLOW_NOT_FOUND", message: "workflow run or wait not found" },
-      { status: 422, code: "WORKFLOW_SIGNAL_NOT_ALLOWED", message: "manual signal not enabled for this workflow" },
+      { status: 409, code: "WORKFLOW_SIGNAL_NOT_ALLOWED", message: "manual signal not enabled for this workflow" },
     ],
   });
 

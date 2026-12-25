@@ -823,6 +823,9 @@ metrics module refuses a gauge name ending in `_seconds`, so the unit is in the 
   - actions (`manage`): start a failed transition again; run the reconcile now; start an export;
     confirm a date that is too near; start a purge without an export. The last two ask for the
     client's code to be typed, and every action is a use case with its audit row.
+  - an action that the client's state does not allow is a broken business rule, so `409`
+    (`NOTHING_TO_RESTART`, `NOTHING_TO_CONFIRM`, `NOTHING_TO_FORCE`, `CLIENT_NOT_EXPORTABLE`); a code
+    typed wrongly is `422 CONFIRMATION_MISMATCH`.
   - It does not suspend, resume or offboard a client: that is done on the platform, in one place.
 
 ## 14. Threats and failures

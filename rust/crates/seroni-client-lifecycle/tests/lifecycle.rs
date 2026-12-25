@@ -1232,6 +1232,16 @@ async fn http_gate_auth_open_to_held_export_download_and_admin_routes() {
     assert_eq!(detail.client.state, ClientState::Suspended);
     assert!(detail.client.latest_export_run_id.is_some());
 
+    // What the state does not allow is a conflict, as in every other API.
+    let resp = send_with_cookie(
+        Method::POST,
+        "/api/admin/clients/acme/confirm-date",
+        &operator_cookie,
+        None,
+    )
+    .await;
+    assert_eq!(resp.status, StatusCode::CONFLICT);
+
     // Admin file download works too.
     let resp = send_with_cookie(
         Method::GET,

@@ -165,9 +165,7 @@ export interface ClientDetail {
 }
 
 function useCaseErrorToResponse(e: UseCaseError): Response {
-  // too many runs at once is a conflict with them, as the long-run module answers it
-  const broken = e.kind === "BUSINESS_RULE" && e.code !== "LONG_RUN_LIMIT";
-  return problem(serviceError(broken ? 422 : e.httpStatus, e.code, e.message, e.details));
+  return problem(serviceError(e.httpStatus, e.code, e.message, e.details));
 }
 
 function lifecycleErrorToResponse(e: LifecycleError): Response {

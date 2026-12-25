@@ -569,7 +569,7 @@ impl ClientRegistry {
                 .require_permission(&perm_str)
                 .response::<RunView>(202)
                 .error(
-                    422,
+                    409,
                     "CLIENT_NOT_EXPORTABLE",
                     "the client's data cannot be exported in its state",
                 )
@@ -691,7 +691,7 @@ impl ClientRegistry {
         .response::<ClientView>(200)
         .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
         .error(
-            422,
+            409,
             "NOTHING_TO_RESTART",
             "no failed transition waits for an operator",
         )
@@ -709,7 +709,7 @@ impl ClientRegistry {
         .response::<ClientView>(200)
         .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
         .error(
-            422,
+            409,
             "NOTHING_TO_CONFIRM",
             "no offboarding date waits for a confirmation",
         )
@@ -739,7 +739,7 @@ impl ClientRegistry {
         .response::<RunView>(202)
         .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
         .error(
-            422,
+            409,
             "CLIENT_NOT_EXPORTABLE",
             "the client's data cannot be exported in its state",
         )
@@ -776,7 +776,7 @@ impl ClientRegistry {
             "the confirmation is not the client's code",
         )
         .error(
-            422,
+            409,
             "NOTHING_TO_FORCE",
             "the client is not offboarding without an export",
         )

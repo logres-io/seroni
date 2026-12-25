@@ -607,9 +607,9 @@ describe("client-lifecycle on the long runs", () => {
     assert.equal(answers[0]!.headers.get("location"), p.runs.path(body.id));
     assert.equal(body.state, "QUEUED");
     assert.equal(((await answers[3]!.json()) as { error: string }).error, "LONG_RUN_LIMIT");
-    // an operator's action that the state does not allow stays 422
+    // so is an operator's action that the state does not allow
     const none = await http.post("/api/admin/clients/acme/retry", undefined, { "x-op": "1" });
-    assert.equal(none.status, 422);
+    assert.equal(none.status, 409);
   });
 
   it("runs each client's turn in a span of its own, once, and goes on after a failure", async () => {

@@ -180,7 +180,7 @@ public final class ClientLifecycle {
                 .status(202)
                 .requiresContext()
                 .permission(exportPermission)
-                .error(422, "CLIENT_NOT_EXPORTABLE", "the client's data cannot be exported in its state")
+                .error(409, "CLIENT_NOT_EXPORTABLE", "the client's data cannot be exported in its state")
                 .error(409, "LONG_RUN_LIMIT", "too many exports are already in progress")
                 .build();
         readOp =
@@ -526,7 +526,7 @@ public final class ClientLifecycle {
             .permission(manage)
             .operatorsOnly()
             .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
-            .error(422, "NOTHING_TO_RESTART", "no failed transition waits for an operator")
+            .error(409, "NOTHING_TO_RESTART", "no failed transition waits for an operator")
             .build();
     Operation<NoBody, ClientView> confirm =
         Operation.post(ADMIN_BASE + "/{client}/confirm-date", ClientView.class)
@@ -537,7 +537,7 @@ public final class ClientLifecycle {
             .permission(manage)
             .operatorsOnly()
             .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
-            .error(422, "NOTHING_TO_CONFIRM", "no offboarding date waits for a confirmation")
+            .error(409, "NOTHING_TO_CONFIRM", "no offboarding date waits for a confirmation")
             .build();
     Operation<NoBody, Reconciled> reconcile =
         Operation.post(ADMIN_BASE + "/reconcile", Reconciled.class)
@@ -557,7 +557,7 @@ public final class ClientLifecycle {
             .operatorsOnly()
             .status(202)
             .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
-            .error(422, "CLIENT_NOT_EXPORTABLE", "the client's data cannot be exported in its state")
+            .error(409, "CLIENT_NOT_EXPORTABLE", "the client's data cannot be exported in its state")
             .build();
     Operation<NoBody, ExportView> readExport =
         Operation.get(ADMIN_BASE + "/{client}/export", ExportView.class)
@@ -583,7 +583,7 @@ public final class ClientLifecycle {
             .operatorsOnly()
             .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
             .error(422, "CONFIRMATION_MISMATCH", "the confirmation is not the client's code")
-            .error(422, "NOTHING_TO_FORCE", "the client is not offboarding without an export")
+            .error(409, "NOTHING_TO_FORCE", "the client is not offboarding without an export")
             .build();
     AdminSection section =
         AdminSection.of(ClientRegistry.SECTION_ID, "Clients", "/admin/clients", view)
@@ -639,7 +639,7 @@ public final class ClientLifecycle {
     if (result instanceof UseCaseResult.Failed<ClientEvent>) {
       return failed(result);
     }
-    return Outcome.failed(422, "NOTHING_TO_EXPORT", "This application exports nothing.");
+    return Outcome.failed(409, "NOTHING_TO_EXPORT", "This application exports nothing.");
   }
 
   private static void bindRoutes(
