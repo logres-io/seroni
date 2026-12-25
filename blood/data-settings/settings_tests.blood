@@ -29,3 +29,15 @@ test "everything that is wrong is said at once, and no value" {
     assert !std.text.join(problems, " ").contains("secret")
     for url in ["postgres://db/shop", "jdbc:postgresql://ada:x@db", "not a url"] { assert (try pool([("URL", url.clone())])) is .Err(_) }
 }
+
+test "the URL without a password is in the committed .env, and the password only beside it" {
+    let committed = seroni.config.File { path: ".env", text: "DATABASE_INSTANCES_MAIN_URL=jdbc:postgresql://localhost:15432/sample_app\nDATABASE_INSTANCES_MAIN_USERNAME=sample_app\n" }
+    let own = seroni.config.File { path: ".env.local", text: "DATABASE_INSTANCES_MAIN_PASSWORD=pw\n" }
+    let env: Map<str, str> = Map.new()
+    env.insert("APP_ENV", "local")
+    let values = seroni.config.load(seroni.config.Sources { env: env.clone(), files: [committed.clone(), own.clone()] }, seroni.data.settings.database(), seroni.config.Rules {})?
+    let p = seroni.data.settings.pool_of(values, 2)?
+    assert p.pg.user == "sample_app" && p.pg.password == "pw" && p.pg.port == 15432
+    let wrong = seroni.config.File { path: ".env", text: "${committed.text}DATABASE_INSTANCES_MAIN_PASSWORD=pw\n" }
+    assert (try seroni.config.load(seroni.config.Sources { env, files: [wrong] }, seroni.data.settings.database(), seroni.config.Rules {})) is .Err(_)
+}

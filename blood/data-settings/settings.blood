@@ -5,7 +5,7 @@ namespace seroni.data.settings
 /// Declare these settings: `for d in seroni.data.settings.database() { all.push(d.clone()) }`.
 pub fn database() -> Vec<seroni.config.Declared> {
     let all = [
-        seroni.config.secret(URL, "postgres://, postgresql:// or jdbc:postgresql://, with the password or without.").must(),
+        seroni.config.text(URL, "postgres://, postgresql:// or jdbc:postgresql://. Without a password it may be in .env, which is committed.").must(),
         seroni.config.text(USERNAME, "The user, when set instead of the URL's."),
         seroni.config.secret(PASSWORD, "The password, when set instead of the URL's."),
         seroni.config.int(MAX, "Most connections, 1 to 1000. Without it as many as the service needs."),
@@ -64,7 +64,7 @@ priv struct Wrong { why: str }
 priv fn wrong(why: str) -> Wrong { Wrong { why: why.clone() } }
 
 priv fn connection_of(values: seroni.config.Values) -> pg.Config fails { Wrong } {
-    let raw = (values.secret(URL) catch { _ => fail wrong("$URL is not set") }).reveal()
+    let raw = values.text(URL) catch { _ => fail wrong("$URL is not set") }
     let url = raw.strip_prefix("jdbc:") ?? raw
     let (user, password) = (values.text(USERNAME) ?? "", values.secret(PASSWORD) catch { _ => seroni.config.Secret.of("") })
     let scheme = url.find("://") catch { _ => fail wrong(NOT_A_URL) }
