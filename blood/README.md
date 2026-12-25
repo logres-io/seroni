@@ -925,7 +925,26 @@ pub layer LinksClosed: seroni.clients.Hooks needs { std.sys.Net, std.sys.Poll } 
   `client-lifecycle.transition-attempts` (5) it waits for an operator: `fw_client_lifecycle_stuck` counts these, and `restart(pool, cx, client)`
   begins again.
 
-**Nothing is exported or erased yet** (see Known gaps).
+### The export of a client
+
+A client that leaves gets everything that your service has of it as files, and its administrator can ask for them at any time.
+A hook of `.Export` makes them, some in each step:
+
+```blood
+let did = if more { seroni.clients.not_yet(at) } else { seroni.clients.finished(at.orders) }
+did.with_file("orders-${at.files}.csv", "text/csv; charset=utf-8", bytes)
+```
+
+- Set `export_store` (the name of an object store), `export_permission` and `target_url` (`seroni.logres.clients.target(base, receivers)`) of the
+  `Lifecycle`, put `seroni.clients.export_kind()` among the kinds of long runs, and provide `seroni.clients.WithExports(runs, pool)`.
+- That adds `POST` and `GET /api/client-export` and `GET /api/client-export/files/{hook}/{name}`, for who has the permission. They
+  still work when the client is suspended or leaving. The address of a file works for `client-lifecycle.export-link-expiry` (5m).
+- A file is `clients/{client}/exports/{run}/{hook}/{name}`, and `manifest.json` beside them lists each with its size and SHA-256.
+- One file is in memory at a time, so begin another before it gets large. What is protected is only in it when the hook reveals it.
+- The export of an offboarding starts by itself. When the offboarding is cancelled, its run ends and all exports of the client are deleted.
+- The proof that a client may leave needs the export. A service without a hook of `.Export` counts as having nothing to hand over.
+
+**Nothing is erased yet** (see Known gaps).
 
 ## Settings of clients
 
@@ -1132,7 +1151,7 @@ A test provides `seroni.trace.Spans.None`.
   `std.tasks.scope_cancelled()`.
 - **Signed questions for process managers need Logres 0.57.3 or later.** Earlier versions sign them unlike their other deliveries,
   and every service refuses them with a 401.
-- **A client that leaves is refused, but its data stays.** Nothing is exported or purged, and an `ERROR` in the log says so when
+- **A client that leaves is refused, but its data stays.** It is exported, but nothing is purged, and an `ERROR` in the log says so when
   one leaves. Do not promise a client's offboarding date with a Blood service yet. Operators have no page or API for clients:
   `seroni.clients.restart` is for a route or a command of your own.
 - **`fw_usage_recorded_total` counts a joined use case when it ends**, though its caller may still roll back. The rows are right.

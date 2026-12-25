@@ -1,7 +1,7 @@
 /// The clients this service serves: whether each may be served now, and how one arrives, is suspended and leaves.
 Package {
     name: "seroni.clients"
-    version: "0.3.0"
+    version: "0.4.0"
     caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs, .Env]
     test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
     deps: [
@@ -12,6 +12,8 @@ Package {
         Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
         Dep { name: "seroni.longrun", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "seroni.locks", caps: [.Clock, .Random] }
+        Dep { name: "seroni.objectstore", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "seroni.partitions", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "seroni.mail", caps: [.Clock, .Random] }
         Dep { name: "seroni.metrics", caps: [] }

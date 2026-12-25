@@ -11,6 +11,7 @@ Package {
         Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
         Dep { name: "seroni.logres", caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Process, .Stdio] }
         Dep { name: "seroni.metrics", caps: [] }
+        Dep { name: "seroni.objectstore", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "seroni.trace", caps: [.Clock, .Random] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }

@@ -269,7 +269,8 @@ branches, use a workflow.
 - Work that goes through clients uses `seroni.clients.only_active(pool, codes)`.
 - What the service does when a client arrives, is suspended or returns is a `seroni.clients.Hook`, as in `examples/orders/clients.blood`. Read
   and write by `cx.client` only, in batches with `not_yet`, and so that a second run is harmless. Without hooks provide `Hooks.None`.
-- Nothing is exported or erased when a client leaves. Say so if somebody asks for offboarding, and do not write a purge of your own.
+- Data of a client in a new table goes into a hook of `.Export` too (`finished(n).with_file(..)`), by `cx.client` only. Never a secret, a token or a hash of one.
+- Nothing is erased when a client leaves. Say so if somebody asks for offboarding, and do not write a purge of your own.
 - In tests provide `seroni.logres.Admission.Everyone`, and `seroni.clients.Registry.Fixed([("acme", .Active)])` where states matter.
 
 ## Settings of clients

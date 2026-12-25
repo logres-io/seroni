@@ -54,7 +54,7 @@ priv fn deliver(pool: sql.pg.Pool, client: str) needs {
 }
 
 test "a client is served when the hooks of its arrival are done, and those of a suspension and a return run after it" {
-    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
         let pool = fresh_with_runs("cl_hooks")?
         defer sql.pg.Pool.close(move pool)
         provide { Registry.Live(rules(), pool), Chores(chores(), []), seroni.longrun.Steps(long_runs()), NoWork } { provide { Transitions } {
@@ -87,7 +87,7 @@ test "a client is served when the hooks of its arrival are done, and those of a 
 }
 
 test "a client that is suspended while its arrival runs is not served afterwards" {
-    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
         let pool = fresh_with_runs("cl_hooks_held")?
         defer sql.pg.Pool.close(move pool)
         provide { Registry.Live(rules(), pool), Chores(chores(), []), seroni.longrun.Steps(long_runs()), NoWork } { provide { Transitions } {
@@ -103,7 +103,7 @@ test "a client that is suspended while its arrival runs is not served afterwards
 }
 
 test "hooks that fail are begun again, then wait for an operator, and a hook that is gone holds nobody up" {
-    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
         let pool = fresh_with_runs("cl_hooks_fail")?
         defer sql.pg.Pool.close(move pool)
         let boss = seroni.Context { client: seroni.PLATFORM_CLIENT, correlation: "corr-3", principal: .Some("prn_boss"), kind: "USER", tier: .Some("ANCHOR") }
@@ -147,7 +147,7 @@ test "hooks that fail are begun again, then wait for an operator, and a hook tha
 }
 
 test "a run that is lost or stopped counts as a failure" {
-    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
         let pool = fresh_with_runs("cl_hooks_lost")?
         defer sql.pg.Pool.close(move pool)
         provide { Registry.Live(rules(), pool), Chores(chores(), []), seroni.longrun.Steps(long_runs()), NoWork } { provide { Transitions } {
@@ -174,7 +174,7 @@ test "a run that is lost or stopped counts as a failure" {
 }
 
 test "an offboarding that is cancelled while the arrival runs leaves the client waiting for its hooks" {
-    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
         let pool = fresh_with_runs("cl_hooks_back")?
         defer sql.pg.Pool.close(move pool)
         // The second hook begins without what the first one left.
@@ -193,7 +193,7 @@ test "an offboarding that is cancelled while the arrival runs leaves the client 
 }
 
 test "a client that was here before the registry is served while its hooks run, and a suspension waits for them, also after a failure" {
-    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
         let pool = fresh_with_runs("cl_hooks_adopt")?
         defer sql.pg.Pool.close(move pool)
         let l = rules()
@@ -220,9 +220,11 @@ test "a client that was here before the registry is served while its hooks run, 
 }
 
 test "hooks are checked at the start" {
-    assert hook_problems(chores(), long_runs()).is_empty()
-    assert hook_problems([], seroni.longrun.LongRuns { application: "orders", target_url: "x", kinds: [] }).is_empty()
-    let bad = hook_problems([hook(.Arrival, "Close"), hook(.Return, "open"), hook(.Return, "open"), hook(.Suspension, "open")], seroni.longrun.LongRuns { application: "orders", target_url: "x", kinds: [] })
+    provide { seroni.objectstore.Stores.None } {
+    assert hook_problems(chores(), rules(), long_runs()).is_empty()
+    assert hook_problems([], rules(), seroni.longrun.LongRuns { application: "orders", target_url: "x", kinds: [] }).is_empty()
+    let bad = hook_problems([hook(.Arrival, "Close"), hook(.Return, "open"), hook(.Return, "open"), hook(.Suspension, "open")], rules(), seroni.longrun.LongRuns { application: "orders", target_url: "x", kinds: [] })
     assert bad.len() == 3
     assert std.text.join(bad, "\n").contains("on-resume open\": declared twice")
+    }
 }

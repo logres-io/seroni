@@ -57,6 +57,7 @@ impl seroni.data.UseCase<Option<Client>> for ApplyState {
         let from: Option<State> = if row is .Some(r) { .Some(r.state) } else { .None }
         let plan = seroni.data.Plan.new(told(c.l.application, next, from, happened[0], c.at))
         if step is .Some(s) { plan = plan.step(s.clone()) }
+        if d.event == "offboarding-cancelled" && c.l.export_store.is_some() && !c.l.target_url.is_empty() { plan = plan.dispatch(job(c.l, Job { kind: CLEANUP })) }
         for what in happened[1..] { plan = plan.emit(told(c.l.application, next, from, what, c.at)) }
         .Commit(if row.is_none() { plan.insert("Client", next.code, next.code, inserting(next)) } else { plan.update("Client", next.code, next.code, updating(next)) })
     }
@@ -135,9 +136,11 @@ priv fn changed(cmd: ApplyState, d: Change, row: Option<Client>) -> (Client, Vec
         let (at, near) = purge_at(cmd.l, o)
         c.purge_at = .Some(at)
         if near { trouble(mut c, DATE_TOO_NEAR, cmd.at) }
+        // A service that exports nothing has nothing to hand over, so nothing waits for it.
+        if !exports_something(cmd.hooks) { c.exported = .Some(cmd.at) }
     }
     let happened: Vec<str> = [d.event.clone()]
-    let step: Option<seroni.data.ModuleStep> = if d.start is .Some(s) {
+    let step: Option<seroni.data.ModuleStep> = if d.leave && exports_something(cmd.hooks) { .Some(start_export_run(mut c, leaving_id(c), cmd.run)) } else if d.start is .Some(s) {
         start_hooks(mut c, match s { .Onboard => .Arrival, .Suspend => .Suspension, .Resume => .Return }, cmd.hooks, cmd.run)
     } else { .None }
     if d.start == .Some(.Onboard) && step.is_none() && c.pending_transition.is_none() {

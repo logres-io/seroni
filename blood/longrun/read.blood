@@ -87,6 +87,12 @@ pub fn view(r: LongRuns, mut db: pg.Conn, cx: seroni.Context, id: str) -> RunVie
     view_of(r, cx, readable(r, mut db, cx, id)?)
 }
 
+/// A run of this client, whoever started it: for a package that has asked itself whether the caller may see it.
+pub fn view_of_any(r: LongRuns, mut db: pg.Conn, cx: seroni.Context, id: str) -> RunView needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
+    let run = match read_run(mut db, cx, id)? { .Some(x) => x.clone(), .None => fail no_such_run() }
+    view_of(r, cx, run)
+}
+
 /// The answer of a route that has just started a run: 202, where the run is, and the run.
 pub fn accepted(r: LongRuns, mut db: pg.Conn, cx: seroni.Context, id: str) -> http.Response needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { seroni.Error } {
     let run = match read_run(mut db, cx, id)? { .Some(x) => x.clone(), .None => fail no_such_run() }

@@ -90,7 +90,7 @@ priv fn asks(pool: sql.pg.Pool, cx: seroni.Context) -> str needs {
 }
 
 test "clients arrive, are suspended, come back and leave as the platform says, and every change has its event and its audit row" {
-    provide { std.sys.Host, Desks, Kept, Hooks.None, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.Ids.Live } {
+    provide { std.sys.Host, Desks, Kept, Hooks.None, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.Ids.Live } {
         let pool = fresh("cl_life")?
         defer sql.pg.Pool.close(move pool)
         provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
@@ -125,7 +125,7 @@ test "clients arrive, are suspended, come back and leave as the platform says, a
             assert announced(pool, cx, "clt_1")? == 0
             Told.put("acme", leaving("clt_1", 4, 60))
             assert announced(pool, cx, "clt_1")? == 0
-            assert text_of(pool, "SELECT concat_ws(' ', state, offboarding_id, offboard_date - purge_at, failure_code, exported_at) FROM fw_clients")? == "OFFBOARDING cof_1 3 days"
+            assert text_of(pool, "SELECT concat_ws(' ', state, offboarding_id, offboard_date - purge_at, failure_code, exported_at IS NOT NULL) FROM fw_clients")? == "OFFBOARDING cof_1 3 days t"
             assert Lines.all().contains("error a client leaves, and this version does not delete its data")
             Told.put("acme", active_one("clt_1", 5))
             assert announced(pool, cx, "clt_1")? == 0
@@ -141,7 +141,7 @@ test "clients arrive, are suspended, come back and leave as the platform says, a
 }
 
 test "a date that is too near is told, and a purge that is late is counted" {
-    provide { std.sys.Host, Desks, Kept, Hooks.None, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.Ids.Live } {
+    provide { std.sys.Host, Desks, Kept, Hooks.None, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.Ids.Live } {
         let pool = fresh("cl_near")?
         defer sql.pg.Pool.close(move pool)
         provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
@@ -160,7 +160,7 @@ test "a date that is too near is told, and a purge that is late is counted" {
 }
 
 test "a client that is only missing from a list stays, one that the platform lost is held, and one that returns is well again" {
-    provide { std.sys.Host, Desks, Kept, Hooks.None, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
+    provide { std.sys.Host, Desks, Kept, Hooks.None, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
         let pool = fresh("cl_lost")?
         defer sql.pg.Pool.close(move pool)
         provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
@@ -191,7 +191,7 @@ test "a client that is only missing from a list stays, one that the platform los
 }
 
 test "a client that is not in the registry is refused, and the platform is asked about it once in a while" {
-    provide { std.sys.Host, Desks, Kept, Hooks.None, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.Ids.Live } {
+    provide { std.sys.Host, Desks, Kept, Hooks.None, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.Ids.Live } {
         let pool = fresh("cl_unknown")?
         defer sql.pg.Pool.close(move pool)
         provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
@@ -218,7 +218,7 @@ test "a client that is not in the registry is refused, and the platform is asked
 }
 
 test "a state is remembered for as long as the setting says, and a change made here is seen at once" {
-    provide { std.sys.Host, Desks, Kept, Hooks.None, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
+    provide { std.sys.Host, Desks, Kept, Hooks.None, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
         let pool = fresh("cl_cache")?
         defer sql.pg.Pool.close(move pool)
         provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
@@ -236,7 +236,7 @@ test "a state is remembered for as long as the setting says, and a change made h
 }
 
 test "two copies that apply the same answer at once make one change" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Desks, Kept, Hooks.None, seroni.data.Modules.None } { provide { seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Desks, Kept, Hooks.None, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
         let pool = fresh("cl_race")?
         defer sql.pg.Pool.close(move pool)
         provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {
@@ -259,7 +259,7 @@ test "two copies that apply the same answer at once make one change" {
 }
 
 test "clients that are named in code are served, and a service with clients starts without the platform" {
-    provide { std.sys.Host, Kept, Source.Named(["acme", "beta"]), Hooks.None, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
+    provide { std.sys.Host, Kept, Source.Named(["acme", "beta"]), Hooks.None, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live } {
         let pool = fresh("cl_named")?
         defer sql.pg.Pool.close(move pool)
         provide { seroni.trace.Spans.None, Registry.Live(rules(), pool), seroni.Health.Unchecked } { provide { ClientsCheck } {
@@ -279,7 +279,7 @@ test "clients that are named in code are served, and a service with clients star
 }
 
 test "the loop fills the registry at once, and stops when it is told to" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Desks, Kept, Hooks.None, seroni.data.Modules.None } { provide { seroni.metrics.Metrics.None, seroni.locks.Locks.Memory, seroni.background.Loops.Watched, seroni.Ids.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Desks, Kept, Hooks.None, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.metrics.Metrics.None, seroni.locks.Locks.Memory, seroni.background.Loops.Watched, seroni.Ids.Live } {
         let pool = fresh("cl_loop")?
         defer sql.pg.Pool.close(move pool)
         provide { seroni.trace.Spans.None, Registry.Live(rules(), pool) } {

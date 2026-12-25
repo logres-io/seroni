@@ -1,0 +1,207 @@
+/// The export of a client, on a real PostgreSQL and a store in memory.
+namespace seroni.clients
+
+@derive(std.Json)
+priv struct PageAt { page: i64 }
+/// `orders` writes two files, a step for each, and `bills` one. A hook named in `odd` writes a file that may not be.
+priv layer Papers(broken: Vec<str>, odd: str): Hooks {
+    fn all() -> Vec<Hook> { [hook(.Export, "orders"), hook(.Suspension, "close"), hook(.Export, "bills")] }
+    fn step(mut _tx: pg.Conn, cx: seroni.Context, s: HookStep) -> Did fails { seroni.longrun.Failed, seroni.Error } {
+        if broken.contains(s.name) { return give_up("NO_PAPER", "There is no paper.") }
+        if s.name == "close" { return finished(0).with_file("a.txt", "", []) }
+        // A hook begins without what the one before it had.
+        if s.name == "bills" && s.checkpoint<PageAt>()?.is_some() { return give_up("NOT_MINE", "This is the checkpoint of another hook.") }
+        if s.name == "bills" { return finished(1).with_file(if odd.is_empty() { "all.txt" } else { odd.clone() }, "", bytes_of("bill of ${cx.client}")) }
+        let page = (s.checkpoint<PageAt>()? ?? PageAt { page: 1 }).page
+        let did = if page < 2 { not_yet(PageAt { page: page + 1 }) } else { finished(page) }
+        did.with_file("page-$page.csv", "text/csv", bytes_of("${cx.client},$page"))
+    }
+}
+priv fn bytes_of(text: str) -> Vec<u8> { std.bytes.of_str(text).view_of().to_vec() }
+priv fn with_store() -> Lifecycle { Lifecycle { application: "orders", export_store: .Some("files"), export_permission: .Some("orders:client:data:export"), target_url: "https://orders.example.com/fc/dispatch/client-lifecycle" } }
+/// One step for each delivery.
+priv fn slow_runs() -> seroni.longrun.LongRuns { let r = long_runs(); r.kinds.push(export_kind()); r.budget_ms = 0; r }
+
+priv const EXPORTS: str = "SELECT concat_ws(' ', state, CASE WHEN export_run_id IS NULL THEN 'no export' WHEN export_run_id = latest_export_run_id THEN 'exported' ELSE 'exported before' END, exported_at IS NOT NULL, failure_code) FROM fw_clients WHERE client_id = 'acme'"
+priv const LAST_RUN: str = "SELECT concat_ws(' ', r.state, r.steps, r.error_code) FROM fw_long_runs r WHERE kind = 'client-export' ORDER BY id DESC LIMIT 1"
+
+/// Delivers steps `from` to `to` of the client's latest export.
+priv fn export_steps(pool: sql.pg.Pool, client: str, from: i64, to: i64) needs {
+    seroni.longrun.Work, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    run_steps(pool, client, text_of(pool, "SELECT latest_export_run_id FROM fw_clients WHERE client_id = '$client'")?, from, to)?
+}
+priv fn run_steps(pool: sql.pg.Pool, client: str, run: str, from: i64, to: i64) needs {
+    seroni.longrun.Work, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let cx = seroni.Context { client: client.clone(), correlation: "corr-9", principal: .Some("svc_orders"), kind: "SERVICE" }
+    provide { seroni.longrun.Journal.Logged } { for seq in from..to + 1 { let _ = seroni.longrun.deliver(slow_runs(), pool, cx, seroni.longrun.Wake { run: run.clone(), seq })? } }
+}
+priv fn kept(prefix: str) -> str needs { seroni.objectstore.Stores } fails { seroni.objectstore.StoreError } {
+    std.text.join([e.key.clone() for e in seroni.objectstore.Stores.list("files", prefix, "", 100)?.entries], " ")
+}
+priv fn administrator(client: str) -> seroni.Context { let cx = someone(client); cx.permissions = ["orders:client:data:export"]; cx }
+priv const JOBS: str = "SELECT string_agg(concat_ws(' ', payload::jsonb->>'code', payload::jsonb->>'targetUrl', payload::jsonb->>'payload'), '|' ORDER BY id) FROM outbox_messages WHERE type = 'DISPATCH_JOB' AND payload::jsonb->>'code' LIKE '%client-lifecycle:%'"
+
+test "a client that leaves gets everything as files, and they go when it stays after all" {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
+        let pool = fresh_with_runs("cl_export")?
+        defer sql.pg.Pool.close(move pool)
+        provide { Registry.Live(with_store(), pool), Papers([], ""), seroni.longrun.Steps(slow_runs()), NoWork } { provide { Transitions } {
+            Told.put("acme", active_one("clt_1", 1))
+            Told.put("acmeco", active_one("clt_2", 1))
+            let _ = reconcile(pool)?
+            // Somebody of another client asked for theirs.
+            let theirs = start_export(pool, administrator("acmeco"), "acmeco")?
+            export_steps(pool, "acmeco", 1, 4)?
+            let others = "clients/acmeco/exports/$theirs/bills/all.txt clients/acmeco/exports/$theirs/manifest.json clients/acmeco/exports/$theirs/orders/page-1.csv clients/acmeco/exports/$theirs/orders/page-2.csv"
+            assert kept("")? == others
+
+            Told.put("acme", leaving("clt_1", 2, 90))
+            let _ = reconcile(pool)?
+            assert text_of(pool, EXPORTS)? == "OFFBOARDING no export f"
+            assert (try latest_export(slow_runs(), pool, administrator("nobody"))) is .Err(_)
+            // Two are under way for one offboarding, and the first that is done counts.
+            let first = text_of(pool, "SELECT latest_export_run_id FROM fw_clients WHERE client_id = 'acme'")?
+            let _ = start_export(pool, administrator("acme"), "acme")?
+            export_steps(pool, "acme", 1, 3)?
+            let half = latest_export(slow_runs(), pool, administrator("acme"))?
+            assert half.run.state == "RUNNING" && half.files.is_empty()
+            export_steps(pool, "acme", 4, 4)?
+            assert text_of(pool, EXPORTS)? == "OFFBOARDING exported t"
+            let counted = text_of(pool, "SELECT export_run_id FROM fw_clients WHERE client_id = 'acme'")?
+            run_steps(pool, "acme", first, 1, 4)?
+            assert text_of(pool, "SELECT r.state || (c.export_run_id = '$counted') FROM fw_clients c JOIN fw_long_runs r ON r.id = '$first' WHERE c.client_id = 'acme'")? == "SUCCEEDEDtrue"
+            // Only of the offboarding that there is.
+            {
+                let lease = seroni.data.take(pool) catch { e => fail seroni.internal("POOL", "$e") }
+                defer seroni.data.give(pool, move lease)
+                let _ = lease.conn.simple_query("BEGIN") catch { e => fail seroni.internal("SQL", "$e") }
+                assert recorded(mut lease.conn, administrator("acme"), "cof_1", first)? && !recorded(mut lease.conn, administrator("acme"), "cof_0", first)?
+                let _ = lease.conn.simple_query("COMMIT") catch { e => fail seroni.internal("SQL", "$e") }
+            }
+            let whole = latest_export(slow_runs(), pool, administrator("acme"))?
+            assert whole.run.state == "SUCCEEDED" && ["${f.hook}/${f.name} ${f.bytes}" for f in whole.files] == ["orders/page-1.csv 6", "orders/page-2.csv 6", "bills/all.txt 12"]
+            assert whole.files[0].sha256 == std.enc.hex_32(std.crypto.sha256(bytes_of("acme,1").view_of())) && whole.files[2].contentType.is_none()
+            // A store without addresses gives the bytes. Only what the run listed can be had.
+            let file = export_file(pool, administrator("acme"), "orders", "page-2.csv")?
+            assert file.status == 200 && "${file.headers}".contains("page-2.csv")
+            for (hook, name) in [("orders", "manifest.json"), ("orders", "../../../acmeco/x"), ("bills", "page-1.csv")] { assert (try export_file(pool, administrator("acme"), hook, name)) is .Err(_) }
+
+            // Another one does not take the place of the one that the offboarding has.
+            let _ = start_export(pool, administrator("acme"), "acme")?
+            export_steps(pool, "acme", 1, 4)?
+            assert text_of(pool, EXPORTS)? == "OFFBOARDING exported before t"
+
+            assert text_of(pool, JOBS)? == "null"
+            let job = "{\"kind\":\"cleanup\"}"
+            assert do_job(pool, someone("acme"), job)? == 0
+            assert kept("clients/acme/")? != ""
+            Told.put("acme", active_one("clt_1", 3))
+            let _ = reconcile(pool)?
+            assert text_of(pool, EXPORTS)? == "ACTIVE no export f"
+            assert text_of(pool, JOBS)? == "orders:client-lifecycle:cleanup https://orders.example.com/fc/dispatch/client-lifecycle $job"
+            assert do_job(pool, someone("acme"), job)? == 0
+            assert kept("")? == others
+            assert (try latest_export(slow_runs(), pool, administrator("acme"))) is .Err(_)
+            assert do_job(pool, someone("acme"), "{\"kind\":\"later\"}")? == 0
+            assert (try do_job(pool, someone("acme"), "no")) is .Err(_)
+        } }
+    } } } } }
+}
+
+test "an export that is under way ends with its offboarding, and leaves nothing" {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
+        let pool = fresh_with_runs("cl_export_cut")?
+        defer sql.pg.Pool.close(move pool)
+        provide { Registry.Live(with_store(), pool), Papers([], ""), seroni.longrun.Steps(slow_runs()), NoWork } { provide { Transitions } {
+            // Before the last step, and before the one after the first.
+            for (n, done) in [(0i64, 3i64), (1, 1)] {
+                Told.put("acme", active_one("clt_1", 1 + 3 * n))
+                let _ = reconcile(pool)?
+                Told.put("acme", leaving("clt_1", 2 + 3 * n, 90))
+                let _ = reconcile(pool)?
+                export_steps(pool, "acme", 1, done)?
+                assert kept("clients/acme/")? != ""
+                Told.put("acme", active_one("clt_1", 3 + 3 * n))
+                let _ = reconcile(pool)?
+                // Also when the clean-up has not come yet.
+                if n == 1 { assert do_job(pool, someone("acme"), "{\"kind\":\"cleanup\"}")? == 0 }
+                export_steps(pool, "acme", done + 1, done + 1)?
+                assert kept("")? == ""
+                assert text_of(pool, LAST_RUN)?.ends_with(" OFFBOARDING_CANCELLED")
+            }
+        } }
+    } } } } }
+}
+
+test "who may ask for an export, and when" {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
+        let pool = fresh_with_runs("cl_export_who")?
+        defer sql.pg.Pool.close(move pool)
+        let boss = seroni.Context { client: seroni.PLATFORM_CLIENT, correlation: "corr-3", principal: .Some("prn_boss"), kind: "USER", tier: .Some("ANCHOR") }
+        provide { Registry.Live(with_store(), pool), seroni.longrun.Steps(slow_runs()), NoWork } {
+            provide { Papers([], "") } { provide { Transitions } {
+                assert refused(try start_export(pool, administrator("acme"), "acme")) == "CLIENT_NOT_FOUND"
+                Told.put("acme", active_one("clt_1", 1))
+                let _ = reconcile(pool)?
+                assert refused(try start_export(pool, someone("acme"), "acme")) == "PERMISSION_REQUIRED"
+                assert refused(try start_export(pool, administrator("beta"), "acme")) == "OPERATORS_ONLY"
+                assert refused(try start_export(pool, boss, "acme")) == ""
+                Told.put("acme", held("clt_1", 2))
+                let _ = reconcile(pool)?
+                assert refused(try start_export(pool, administrator("acme"), "acme")) == ""
+                // Only an export has files.
+                let held_run = text_of(pool, "SELECT run_id FROM fw_clients WHERE client_id = 'acme'")?
+                run_steps(pool, "acme", held_run, 1, 1)?
+                assert text_of(pool, "SELECT concat_ws(' ', state, error_code) FROM fw_long_runs WHERE id = '$held_run'")? == "FAILED OUTCOME_INVALID"
+                let _ = text_of(pool, "UPDATE fw_clients SET state = 'PURGING' RETURNING client_id")?
+                assert refused(try start_export(pool, boss, "acme")) == "CLIENT_NOT_EXPORTABLE"
+                let _ = text_of(pool, "UPDATE fw_clients SET state = 'ACTIVE', run_id = NULL RETURNING client_id")?
+            } }
+            // A name that could reach another client's files ends the export.
+            for name in ["../x", "manifest.json", ".x", "a/b", ""] {
+                if name.is_empty() { continue }
+                provide { Papers([], name) } { provide { Transitions } {
+                    let _ = start_export(pool, administrator("acme"), "acme")?
+                    export_steps(pool, "acme", 1, 3)?
+                    assert text_of(pool, LAST_RUN)?.ends_with(" EXPORT_FILE_INVALID")
+                } }
+            }
+            provide { Papers(["bills"], "") } { provide { Transitions } {
+                Told.put("acme", leaving("clt_1", 3, 90))
+                let _ = reconcile(pool)?
+                export_steps(pool, "acme", 1, 3)?
+                assert text_of(pool, LAST_RUN)?.ends_with(" NO_PAPER")
+                assert text_of(pool, EXPORTS)? == "OFFBOARDING no export f"
+            } }
+            // The next one counts for the offboarding, since that has none yet.
+            provide { Papers([], "") } { provide { Transitions } {
+                let _ = start_export(pool, administrator("acme"), "acme")?
+                export_steps(pool, "acme", 1, 4)?
+                assert text_of(pool, EXPORTS)? == "OFFBOARDING exported t"
+            } }
+        }
+        // Without anything to export nothing waits for it.
+        provide { Registry.Live(rules(), pool), Hooks.None } {
+            Told.put("beta", active_one("clt_2", 1))
+            let _ = reconcile(pool)?
+            Told.put("beta", leaving("clt_2", 2, 90))
+            let _ = reconcile(pool)?
+            assert text_of(pool, "SELECT concat_ws(' ', state, exported_at IS NOT NULL, latest_export_run_id) FROM fw_clients WHERE client_id = 'beta'")? == "OFFBOARDING t"
+            assert refused(try start_export(pool, administrator("beta"), "beta")) == "OPERATORS_ONLY"
+            assert refused(try start_export(pool, boss, "beta")) == "NOTHING_TO_EXPORT"
+        }
+        // Only the code of a client is ever in a key.
+        for bad in ["", "a/b", "../a", "..", "_platform"] { assert (try exports_of(bad)) is .Err(_) }
+    } } } } }
+}
+priv fn refused(r: Result<str, seroni.Error>) -> str { match r { .Ok(_) => "", .Err(e) => e.code.clone() } }
+
+test "the start says what an export needs" {
+    provide { seroni.objectstore.Stores.None } {
+        let hooks: Vec<Hook> = [hook(.Export, "orders")]
+        assert hook_problems(hooks, rules(), long_runs()).len() == 3
+        assert hook_problems(hooks, with_store(), slow_runs()) == ["the export store of the client lifecycle, 'files', is not among the object stores"]
+    }
+}

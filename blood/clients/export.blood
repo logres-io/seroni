@@ -1,0 +1,290 @@
+/// Everything that this service has of a client, as files for the client (client lifecycle contract section 9.2). The hooks of
+/// `.Export` make the files; one run writes them, and `manifest.json` last. It is a copy of everything, so it is deleted with the
+/// client, and when an offboarding is cancelled.
+namespace seroni.clients
+
+/// The kind of long run that an export is.
+pub const EXPORT: str = "client-export"
+pub fn export_kind() -> seroni.longrun.Kind { seroni.longrun.Kind { name: EXPORT.clone(), max_active: 3, time_limit_ms: 86400000 } }
+
+/// One file of an export.
+@derive(Eq, Show, std.Json, seroni.http.Described)
+pub struct ExportFile {
+    /// The hook that made it.
+    pub hook: str, pub name: str, pub key: str,
+    @std.Json(omit_empty: true) pub contentType: Option<str> = .None,
+    pub bytes: i64, pub sha256: str,
+}
+@derive(Eq, Show, std.Json)
+priv struct Manifest { client: str, run: str, createdAt: str, files: Vec<ExportFile> }
+
+/// The latest export of a client. The files are there when the run has succeeded.
+@derive(std.Json, seroni.http.Described)
+pub struct ExportView { pub run: seroni.longrun.RunView, pub files: Vec<ExportFile> }
+
+@derive(std.Json)
+priv struct ExportAsked { @std.Json(omit_empty: true) offboardingId: Option<str> = .None }
+@derive(std.Json)
+priv struct ExportedTo { hook: i64 = 0, @std.Json(omit_empty: true) inner: Option<std.json.Value> = .None, files: Vec<ExportFile> = [] }
+@derive(std.Json)
+priv struct Exported { manifest: str, files: i64, bytes: i64 }
+
+/// Before all exports of a client. A code with anything odd in it would reach the files of others.
+priv fn exports_of(client: str) -> str fails { seroni.Error } {
+    if !seroni.is_client_id(client) || client == seroni.PLATFORM_CLIENT || client.contains("/") || client.starts_with(".") { fail seroni.internal("CLIENT_PREFIX", "this is no client whose files can be told from those of others") }
+    "clients/$client/exports/"
+}
+priv fn manifest_key(client: str, run: str) -> str fails { seroni.Error } { "${exports_of(client)?}$run/manifest.json" }
+/// `[A-Za-z0-9][A-Za-z0-9._-]{0,99}`
+priv fn is_export_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 100 || name == "manifest.json" { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !plain && (i == 0 || (c != '.' && c != '_' && c != '-')) { return false }
+    }
+    true
+}
+
+/// Puts the start of an export into the row and gives the step for the plan. `leaving` is the offboarding that it is for.
+priv fn start_export_run(mut c: Client, move leaving: Option<str>, run: str) -> seroni.data.ModuleStep {
+    c.latest_export_run = .Some(run.clone())
+    seroni.longrun.start(EXPORT, run, ExportAsked { offboardingId: leaving })
+}
+priv fn exports_something(hooks: Vec<Hook>) -> bool {
+    for h in hooks { if h.at == .Export { return true } }
+    false
+}
+priv fn leaving_id(c: Client) -> Option<str> { match c.leaving { .Some(o) => .Some(o.id.clone()), .None => .None } }
+
+priv fn export_step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step) -> seroni.longrun.Next needs {
+    Hooks, Registry, seroni.objectstore.Stores, seroni.data.Modules, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock
+} fails { seroni.longrun.Failed, seroni.Error } {
+    let store = Registry.rules().export_store ?? fail seroni.longrun.failed("there is no client-lifecycle export store")
+    let c = row_in(mut tx, cx)? ?? return seroni.longrun.stop("CLIENT_NOT_FOUND", "The client is not in the registry.")
+    let asked = s.params<ExportAsked>()?
+    let is_for_nothing = asked.offboardingId.is_some() && asked.offboardingId != leaving_id(c)
+    if is_for_nothing { return abandoned(store, cx.client, s.run)? }
+    let to_do = [h.clone() for h in Hooks.all() if h.at == .Export]
+    let p = s.checkpoint<ExportedTo>()? ?? ExportedTo {}
+    let total = to_do.len().to_i64()
+    if p.hook < total {
+        let h = to_do[p.hook.to_u64()].clone()
+        let inner: Option<str> = if p.inner is .Some(v) { .Some(std.json.encode(v)) } else { .None }
+        let did = Hooks.step(mut tx, cx, HookStep { at: .Export, name: h.name.clone(), client: c, raw_checkpoint: inner, run: s.run.clone(), number: s.number })?
+        for f in did.files {
+            if !is_export_name(f.name) { return seroni.longrun.stop("EXPORT_FILE_INVALID", "The export could not be completed.") }
+            let key = "${exports_of(cx.client)?}${s.run}/${h.name}/${f.name}"
+            let one = ExportFile { hook: h.name.clone(), name: f.name.clone(), key: key.clone(), bytes: f.content.len().to_i64(), sha256: std.enc.hex_32(std.crypto.sha256(f.content.view_of())) }
+            if !f.content_type.is_empty() { one.contentType = .Some(f.content_type.clone()) }
+            seroni.objectstore.Stores.put(store, key, seroni.objectstore.Object { content: f.content.clone(), content_type: f.content_type.clone() }) catch { e => fail seroni.longrun.failed("a file of the export was not stored: $e") }
+            // A step that ran twice wrote the same file again.
+            p.files = [x.clone() for x in p.files if x.key != key]
+            p.files.push(one)
+        }
+        match did.way {
+            .More { checkpoint } => p.inner = .Some(std.json.decode<std.json.Value>(checkpoint) catch { e => fail seroni.longrun.failed("the checkpoint of the hook ${h.name} is no JSON: $e") })
+            .Finished { count: _ } => { p.hook += 1; p.inner = .None }
+            .GaveUp { code, message } => return seroni.longrun.stop(if code.is_empty() || code.len() > 100 { "HOOK_FAILED" } else { code }, message)
+        }
+        return seroni.longrun.go_on(p, p.hook, total)
+    }
+    let key = manifest_key(cx.client, s.run)?
+    let list = Manifest { client: cx.client.clone(), run: s.run.clone(), createdAt: seroni.instant_text(now()), files: p.files.clone() }
+    seroni.objectstore.Stores.put(store, key, seroni.objectstore.Object { content: std.bytes.of_str(std.json.encode(list)).view_of().to_vec(), content_type: "application/json" }) catch { e => fail seroni.longrun.failed("the list of the export was not stored: $e") }
+    if asked.offboardingId is .Some(id) { if !recorded(mut tx, cx, id, s.run)? { return abandoned(store, cx.client, s.run)? } }
+    let bytes: i64 = 0
+    for f in p.files { bytes += f.bytes }
+    seroni.longrun.done(Exported { manifest: key, files: p.files.len().to_i64(), bytes })
+}
+
+/// Writes into the client's row that `run` exported it for the offboarding `id`. `false` when that offboarding is no more, which may
+/// have happened since the step began.
+priv fn recorded(mut tx: pg.Conn, cx: seroni.Context, id: str, run: str) -> bool needs {
+    Registry, seroni.data.Modules, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock
+} fails { seroni.Error } {
+    let cmd = RecordExport { application: Registry.rules().application, leaving: id.clone(), run: run.clone(), now: now() }
+    let _ = provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None } { seroni.data.run_joined<Option<Client>, RecordExport>(mut tx, cx, cmd, seroni.data.ConflictPolicy.fail_fast())? }
+    match row_in(mut tx, cx)? { .Some(c) => leaving_id(c) == .Some(id.clone()), .None => false }
+}
+
+/// The offboarding that the export was for was cancelled meanwhile. The clean-up of that may have run already, so what this run
+/// wrote is deleted here.
+priv fn abandoned(store: str, client: str, run: str) -> seroni.longrun.Next needs { seroni.objectstore.Stores } fails { seroni.longrun.Failed, seroni.Error } {
+    let own = "${exports_of(client)?}$run/"
+    delete_all(store, own) catch { e => fail seroni.longrun.failed("the files of a cancelled offboarding were not deleted: $e") }
+    seroni.longrun.stop("OFFBOARDING_CANCELLED", "The offboarding that this export was for was cancelled.")
+}
+
+priv const A_PAGE: u64 = 1000
+/// Deletes a page of what is under `prefix`, and gives how much that was and where the next page begins.
+priv fn delete_page(store: str, prefix: str, after: str) -> (i64, Option<str>) needs { seroni.objectstore.Stores } fails { seroni.objectstore.StoreError } {
+    let page = seroni.objectstore.Stores.list(store, prefix, after, A_PAGE)?
+    for e in page.entries { seroni.objectstore.Stores.delete(store, e.key)? }
+    (page.entries.len().to_i64(), page.next.clone())
+}
+priv fn delete_all(store: str, prefix: str) needs { seroni.objectstore.Stores } fails { seroni.objectstore.StoreError } {
+    let after = ""
+    while true {
+        let (_, next) = delete_page(store, prefix, after)?
+        after = next ?? return
+    }
+}
+
+/// `record-client-export`, inside the last step of the run.
+priv struct RecordExport { application: str, leaving: str, run: str, now: std.time.Timestamp }
+impl seroni.data.Command for RecordExport {
+    fn name(_c: Self) -> str { "record-client-export" }
+    fn validate(_c: Self) fails { seroni.Error } {}
+    fn authorize(_c: Self, _cx: seroni.Context) fails { seroni.Error } {}
+    fn load(_c: Self, cx: seroni.Context) -> Vec<seroni.data.Statement> { [one_row(cx.client)] }
+    fn audit_data(_c: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<Option<Client>> for RecordExport {
+    fn loaded(_c: Self, rows: [Vec<seroni.data.Row>]) -> Option<Client> fails { seroni.Error } { first_of(rows[0])? }
+    fn authorize_loaded(_c: Self, _cx: seroni.Context, _row: Option<Client>) fails { seroni.Error } {}
+    fn execute(cmd: Self, _cx: seroni.Context, row: Option<Client>) -> seroni.data.Decision fails { seroni.Error } {
+        let c = row ?? return .NoChange
+        if c.state != .Offboarding || leaving_id(c) != .Some(cmd.leaving.clone()) || c.exported.is_some() { return .NoChange }
+        c.exported = .Some(cmd.now)
+        c.export_run = .Some(cmd.run.clone())
+        c.updated = cmd.now
+        settle(mut c, [EXPORT_NOT_DONE])
+        .Commit(planned(told(cmd.application, c, .Some(c.state), "exported", cmd.now), c, .None))
+    }
+}
+
+/// `start-client-export`, for somebody of the client who may, or for an operator.
+priv struct StartExport { l: Lifecycle, client: str, hooks: Vec<Hook>, run: str, now: std.time.Timestamp }
+impl seroni.data.Command for StartExport {
+    fn name(_c: Self) -> str { "start-client-export" }
+    fn validate(_c: Self) fails { seroni.Error } {}
+    fn authorize(c: Self, cx: seroni.Context) fails { seroni.Error } {
+        if cx.tier == .Some("ANCHOR") { return }
+        cx.require(c.l.export_permission ?? fail seroni.authorization("OPERATORS_ONLY", "Only an operator starts an export."))?
+    }
+    fn load(c: Self, _cx: seroni.Context) -> Vec<seroni.data.Statement> { [one_row(c.client)] }
+    fn audit_data(_c: Self) -> Option<str> { .None }
+}
+impl seroni.data.UseCase<Option<Client>> for StartExport {
+    fn loaded(_c: Self, rows: [Vec<seroni.data.Row>]) -> Option<Client> fails { seroni.Error } { first_of(rows[0])? }
+    fn authorize_loaded(_c: Self, _cx: seroni.Context, _row: Option<Client>) fails { seroni.Error } {}
+    fn execute(cmd: Self, _cx: seroni.Context, row: Option<Client>) -> seroni.data.Decision fails { seroni.Error } {
+        let c = row ?? fail seroni.not_found("CLIENT_NOT_FOUND", "There is no such client.")
+        if c.state != .Active && c.state != .Suspended && c.state != .Offboarding { fail seroni.business_rule("CLIENT_NOT_EXPORTABLE", "The client's data cannot be exported in its state.") }
+        if !exports_something(cmd.hooks) { fail seroni.business_rule("NOTHING_TO_EXPORT", "This application exports nothing.") }
+        // One that the offboarding still waits for counts for it.
+        let step = start_export_run(mut c, if c.state == .Offboarding && c.exported.is_none() { leaving_id(c) } else { .None }, cmd.run)
+        c.updated = cmd.now
+        .Commit(planned(told(cmd.l.application, c, .Some(c.state), "export-started", cmd.now), c, .Some(step)))
+    }
+}
+
+/// Starts an export of `client` and gives its run. `cx` is the caller's: `client-lifecycle`'s export permission for their own client,
+/// or an operator.
+pub fn start_export(pool: sql.pg.Pool, cx: seroni.Context, client: str) -> str needs {
+    Hooks, Registry, seroni.data.Modules, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    if cx.client != client && cx.tier != .Some("ANCHOR") { fail seroni.authorization("OPERATORS_ONLY", "Only an operator starts an export of another client.") }
+    let inner = cx.clone()
+    inner.client = client.clone()
+    let run = seroni.longrun.new_run()
+    let cmd = StartExport { l: Registry.rules(), client: client.clone(), hooks: Hooks.all(), run: run.clone(), now: now() }
+    let lease = seroni.data.take(pool) catch { e => fail seroni.internal("CLIENTS_UNREAD", "$e") }
+    defer seroni.data.give(pool, move lease)
+    let _ = provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None } { seroni.data.run<Option<Client>, StartExport>(mut lease.conn, inner, cmd, seroni.data.ConflictPolicy.retry(3, 20))? }
+    run
+}
+
+priv fn no_export() -> seroni.Error { seroni.not_found("NOT_FOUND", "There is no export.") }
+
+/// The latest export of the client of `cx`. Ask first whether the caller may see it.
+pub fn latest_export(runs: seroni.longrun.LongRuns, pool: sql.pg.Pool, cx: seroni.Context) -> ExportView needs {
+    Registry, seroni.objectstore.Stores, seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let c = find(pool, cx.client)? ?? fail no_export()
+    let id = c.latest_export_run ?? fail no_export()
+    let run = {
+        let lease = seroni.data.take(pool) catch { e => fail seroni.internal("CLIENTS_UNREAD", "$e") }
+        defer seroni.data.give(pool, move lease)
+        seroni.longrun.view_of_any(runs, mut lease.conn, cx, id)?
+    }
+    let files: Vec<ExportFile> = if run.state == "SUCCEEDED" { listed_files(cx.client, id)? } else { [] }
+    ExportView { run, files }
+}
+priv fn listed_files(client: str, run: str) -> Vec<ExportFile> needs { Registry, seroni.objectstore.Stores } fails { seroni.Error } {
+    let store = Registry.rules().export_store ?? fail no_export()
+    let key = manifest_key(client, run)?
+    let found = seroni.objectstore.Stores.get(store, key) catch { e => fail e.error() }
+    let .Some(object) = move found else { fail files_gone() }
+    let m = std.json.decode<Manifest>(std.text.from_utf8_lossy(object.content.view_of())) catch { e => fail seroni.internal("EXPORT", "the list of the export $run cannot be read: $e") }
+    m.files.clone()
+}
+priv fn files_gone() -> seroni.Error { seroni.not_found("NOT_FOUND", "The files of the export are no longer kept.") }
+
+/// The way to one file of the latest export: an address at the store that works for a few minutes, or the bytes when the store has
+/// none. What the caller names only chooses among the files that the run listed.
+priv fn export_file(pool: sql.pg.Pool, cx: seroni.Context, hook: str, name: str) -> http.Response needs {
+    Registry, seroni.objectstore.Stores, seroni.metrics.Metrics, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let l = Registry.rules()
+    let c = find(pool, cx.client)? ?? fail no_export()
+    let (id, store) = (c.latest_export_run ?? fail no_export(), l.export_store ?? fail no_export())
+    let own = "${exports_of(cx.client)?}$id/"
+    for f in listed_files(cx.client, id)? {
+        if f.hook != hook || f.name != name || !f.key.starts_with(own) { continue }
+        // The address is a right to read, so it goes nowhere but here.
+        match (try seroni.objectstore.Stores.read_url(store, f.key, seroni.objectstore.Link { seconds: l.link_ms / 1000, download_as: .Some(f.name.clone()) })) {
+            .Ok(u) => return http.Response.empty(302).with_header("Location", u.url).with_header("Cache-Control", "private, no-store").with_header("Referrer-Policy", "no-referrer")
+            .Err(.Unsupported { .. }) => {}
+            .Err(e) => fail e.error()
+        }
+        let found = seroni.objectstore.Stores.get(store, f.key) catch { e => fail e.error() }
+        let .Some(object) = move found else { fail files_gone() }
+        return http.Response.bytes(200, object.content.clone()).with_content_type(seroni.objectstore.type_or_default(object.content_type)).with_header("Content-Disposition", "attachment; filename=\"${f.name}\"")
+            .with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "private, no-store").with_header("Referrer-Policy", "no-referrer")
+    }
+    fail seroni.not_found("NOT_FOUND", "The export has no such file.")
+}
+
+/// The routes of an export, for the OpenAPI document as well. They still serve a client that is suspended or leaving.
+pub fn export_routes(permission: str, base: str = "/api") -> Vec<seroni.http.Route> {
+    let all = seroni.http.group("$base/client-export", .Permission(permission.clone())).tag("client-export")
+    [
+        all.post("startClientExport", "", .Permission(permission.clone())).describe("Export everything that the application has of the caller's client").answers(202, seroni.http.model<seroni.longrun.RunView>())
+            .error(409, "CLIENT_NOT_EXPORTABLE", "the client's data cannot be exported in its state").error(409, seroni.longrun.LIMIT, "too many exports are in progress already").open_to_held(),
+        all.get("getClientExport", "").describe("Read the latest export of the caller's client: its state and its files").answers(200, seroni.http.model<ExportView>()).error(404, "NOT_FOUND", "the client has no export").open_to_held(),
+    ]
+}
+
+/// Adds the routes to the service's own, when the lifecycle has a store and a permission for exports.
+pub layer WithExports(runs: seroni.longrun.LongRuns, pool: sql.pg.Pool): seroni.http.Api needs {
+    seroni.http.Api, Hooks, Registry, seroni.objectstore.Stores, seroni.data.Modules, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = around_routes()
+        let l = Registry.rules()
+        if l.export_store.is_none() { return all }
+        if l.export_permission is .Some(p) {
+            for r in export_routes(p, runs.base) { all.push(r.clone()) }
+            all.push(seroni.http.get("getClientExportFile", "${runs.base}/client-export/files/{hook}/{name}", .Permission(p)).open_to_held())
+        }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        match call.route {
+            "startClientExport" => {
+                let cx = call.caller()?
+                let run = start_export(pool, cx, cx.client)?
+                let lease = seroni.data.take(pool) catch { e => fail seroni.internal("DATABASE", "$e") }
+                defer seroni.data.give(pool, move lease)
+                seroni.longrun.accepted(runs, mut lease.conn, cx, run)?
+            }
+            "getClientExport" => http.Response.json(200, latest_export(runs, pool, call.caller()?)?)
+            "getClientExportFile" => export_file(pool, call.caller()?, call.param("hook")?, call.param("name")?)?
+            _ => around_handle(call)?
+        }
+    }
+}
+priv fn around_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+priv fn around_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }

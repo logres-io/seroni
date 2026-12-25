@@ -854,13 +854,13 @@ try:
     check("an archive is accepted, and made later", (asked_for.status, where, run["state"], run["canCancel"]), (202, "/api/long-runs/" + run["id"], "QUEUED", True))
     check("one at a time", (archive().status, json.loads(archive().text)["error"]), (409, "LONG_RUN_LIMIT"))
     check("whoever started it reads it, and nobody else", [raw("GET", where, Authorization=x).status for x in (keeper, colleague, of("prn_keeper", "clt_8:quiet"))], [200, 404, 404])
-    def do_run(id, secret="whsec", what="seq"):
+    def do_run(id, secret="whsec", what="seq", to="long-runs"):
         """Delivers the run's newest job of a kind as the platform does."""
         job, sent = rows(f"SELECT id || '|' || payload FROM outbox_messages WHERE type = 'DISPATCH_JOB' AND payload LIKE '%{id}%' AND payload LIKE '%{what}%' ORDER BY id DESC LIMIT 1").split("|", 1)
         sent = json.loads(sent)
         body = json.dumps({"id": job, "type": sent["code"], "attemptNumber": 1, "clientId": "clt_7", "clientCode": "archive", "data": json.loads(sent["payload"])})
         at = str(int(time.time()))
-        r = raw("POST", "/fc/dispatch/long-runs", body, X_Dispatch_Job_Id=job, X_Event_Type=sent["code"], X_Logres_Client="clt_7:archive", X_Logres_Timestamp=at,
+        r = raw("POST", "/fc/dispatch/" + to, body, X_Dispatch_Job_Id=job, X_Event_Type=sent["code"], X_Logres_Client="clt_7:archive", X_Logres_Timestamp=at,
                 X_Logres_Signature=hmac.new(secret.encode(), (at + body).encode(), "sha256").hexdigest())
         return r.status, json.loads(r.text), sent["targetUrl"]
     def shown(id, bearer=keeper): return raw("GET", f"/desk/orders/archives/{id}", Authorization=bearer).text
@@ -932,6 +932,31 @@ try:
           ("1", (200, {"ack": True}, APP + "/fc/dispatch/long-runs"), "0", "1"))
     clients["archive"].update(status="ACTIVE", revision=3)
     check("and lets it back", (announce(), reads("archive")[0]), ('{"ack":true}', 200))
+    # Its administrator takes everything along, and again when it leaves.
+    taker = "Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": "orders:client:data:export", "clients": ["clt_7:archive"], "sub": "prn_taker"})
+    def exported(): return raw("GET", "/api/client-export", Authorization=taker)
+    check("who may not cannot export a client", (raw("POST", "/api/client-export", "", Authorization=keeper).status, raw("GET", "/api/client-export", Authorization=keeper).status, exported().status), (403, 403, 404))
+    begun = raw("POST", "/api/client-export", "", Authorization=taker)
+    taken = json.loads(begun.text)["id"]
+    check("who may gets it later", (begun.status, begun.headers["Location"], do_run(taken)[0]), (202, "/api/long-runs/" + taken, 200))
+    whole = json.loads(exported().text)
+    one = whole["files"][0]
+    check("one file, with every order", (whole["run"]["state"], len(whole["files"]), one["hook"], one["name"], one["contentType"]), ("SUCCEEDED", 1, "orders", "orders-1.csv", "text/csv; charset=utf-8"))
+    link = raw("GET", "/api/client-export/files/orders/orders-1.csv", Authorization=taker)
+    check("its address works for a while, and only whoever may gets it", (link.status, link.headers["Cache-Control"], link.headers["Referrer-Policy"], raw("GET", "/api/client-export/files/orders/manifest.json", Authorization=taker).status, raw("GET", "/api/client-export/files/orders/orders-1.csv", Authorization=keeper).status),
+          (302, "private, no-store", "no-referrer", 404, 403))
+    got = raw("GET", link.headers["Location"].removeprefix(APP))
+    check("and gives the file", (got.status, len(got.text.split("\r\n")), hashlib.sha256(got.text.encode()).hexdigest() == one["sha256"]), (200, int(rows("SELECT count(*) FROM orders WHERE client_id = 'archive'")) + 2, True))
+    clients["archive"].update(status="INACTIVE", enabled=False, revision=4, offboarding={"id": "cof_e2e", "announcedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "offboardDate": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 90 * 86400))})
+    check("a client that leaves is refused, but not its export", (announce(), reads("archive")[0], exported().status), ('{"ack":true}', 403, 200))
+    last = rows("SELECT latest_export_run_id FROM fw_clients WHERE client_id = 'archive'")
+    check("which is made by itself", (last != taken, do_run(last)[0], rows("SELECT state || ' ' || (export_run_id = latest_export_run_id) FROM fw_clients WHERE client_id = 'archive'"), json.loads(exported().text)["run"]["state"]), (True, 200, "OFFBOARDING true", "SUCCEEDED"))
+    kept_file = json.loads(exported().text)["files"][0]["key"]
+    link = raw("GET", "/api/client-export/files/orders/orders-1.csv", Authorization=taker).headers["Location"].removeprefix(APP)
+    del clients["archive"]["offboarding"]
+    clients["archive"].update(status="ACTIVE", enabled=True, revision=5)
+    check("it stays after all", (announce(), reads("archive")[0], raw("GET", link).status), ('{"ack":true}', 200, 200))
+    check("so its files are deleted", (do_run("cleanup", what="client-lifecycle:cleanup", to="client-lifecycle"), raw("GET", link).status, exported().status, kept_file.startswith("clients/archive/exports/" + last)), ((200, {"ack": True}, APP + "/fc/dispatch/client-lifecycle"), 404, 404, True))
     before = [metrics()[name] for name in (DONE, "orders_pieces_total", RECORDED)]
     # Several connections, so several of the service's workers: they share one budget.
     began = time.monotonic()

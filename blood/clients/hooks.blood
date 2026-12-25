@@ -13,8 +13,10 @@ pub enum Moment {
     Suspension,
     /// It is served again already. The hooks run after that.
     Return,
+    /// Everything that the service has of the client is wanted as files: `finished(n).with_file(..)`.
+    Export,
 }
-priv fn Moment.transition(m: Moment) -> str { match m { .Arrival => "onboard", .Suspension => "suspend", .Return => "resume" } }
+priv fn Moment.transition(m: Moment) -> str { match m { .Arrival => "onboard", .Suspension => "suspend", .Return => "resume", .Export => "export" } }
 priv fn Moment.point(m: Moment) -> str { "on-${m.transition()}" }
 priv fn moment_named(transition: str) -> Option<Moment> {
     for m in [Moment.Arrival, .Suspension, .Return] { if m.transition() == transition { return .Some(m) } }
@@ -50,7 +52,15 @@ pub fn HookStep.checkpoint<C: std.Json>(s: HookStep) -> Option<C> fails { seroni
 
 /// What a step of a hook decided.
 @derive(Eq, Show)
-pub struct Did { priv way: Way }
+pub struct Did { priv way: Way, priv files: Vec<NewFile> = [] }
+@derive(Eq, Show)
+priv struct NewFile { name: str, content_type: str, content: Vec<u8> }
+/// Adds a file to the export, for a hook of `.Export` only. It is kept under `clients/{client}/exports/{run}/{hook}/{name}`; a step that
+/// runs twice writes the same file again. The name has letters, digits and `._-`. What is protected goes in only when the hook reveals it.
+pub fn Did.with_file(move d: Did, name: str, content_type: str, move content: Vec<u8>) -> Did {
+    d.files.push(NewFile { name: name.clone(), content_type: content_type.clone(), content })
+    d
+}
 @derive(Eq, Show)
 priv enum Way { More { checkpoint: str }, Finished { count: i64 }, GaveUp { code: str, message: str } }
 /// There is more to do, from `checkpoint` on.
@@ -75,7 +85,7 @@ pub layer Hooks.None: Hooks {
 }
 
 /// Everything wrong with the hooks, for the start of the service.
-pub fn hook_problems(hooks: Vec<Hook>, runs: seroni.longrun.LongRuns) -> Vec<str> {
+pub fn hook_problems(hooks: Vec<Hook>, l: Lifecycle, runs: seroni.longrun.LongRuns) -> Vec<str> needs { seroni.objectstore.Stores } {
     let (out, seen): (Vec<str>, Vec<str>) = ([], [])
     for h in hooks {
         let whole = "${h.at.point()} ${h.name}"
@@ -83,7 +93,16 @@ pub fn hook_problems(hooks: Vec<Hook>, runs: seroni.longrun.LongRuns) -> Vec<str
         if seen.contains(whole) { out.push("client lifecycle hook \"$whole\": declared twice") }
         seen.push(whole)
     }
-    if !hooks.is_empty() && ![k.name.clone() for k in runs.kinds].contains(TRANSITION) { out.push("the hooks of the client lifecycle need seroni.clients.kind() among the kinds of long runs") }
+    let kinds = [k.name.clone() for k in runs.kinds]
+    if exports_something(hooks) {
+        if !kinds.contains(EXPORT) { out.push("the export of the client lifecycle needs seroni.clients.export_kind() among the kinds of long runs") }
+        match l.export_store {
+            .None => out.push("the export of the client lifecycle needs an export_store")
+            .Some(s) => if !seroni.objectstore.Stores.names().contains(s) { out.push("the export store of the client lifecycle, '$s', is not among the object stores") }
+        }
+        if l.target_url.is_empty() { out.push("the export of the client lifecycle needs a target_url, where the platform delivers its jobs") }
+    }
+    if !hooks.is_empty() && !kinds.contains(TRANSITION) { out.push("the hooks of the client lifecycle need seroni.clients.kind() among the kinds of long runs") }
     out
 }
 priv fn is_hook_name(s: str) -> bool {
@@ -121,9 +140,10 @@ priv struct Ran { hooks: Vec<HookCount> }
 
 /// Runs the hooks. Provide it over the application's own `seroni.longrun.Work`, wherever that is.
 pub layer Transitions: seroni.longrun.Work needs {
-    seroni.longrun.Work, Hooks, Registry, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock
+    seroni.longrun.Work, Hooks, Registry, seroni.objectstore.Stores, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock
 } {
     fn step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step) -> seroni.longrun.Next fails { seroni.longrun.Failed, seroni.Error } {
+        if s.kind == EXPORT { return export_step(mut tx, cx, s)? }
         if s.kind != TRANSITION { return own_step(mut tx, cx, s)? }
         let c = row_in(mut tx, cx)? ?? return seroni.longrun.done(Ran { hooks: [] })
         // The client moved on without this run: its failure is on record, or it is a new client.
@@ -140,6 +160,7 @@ pub layer Transitions: seroni.longrun.Work needs {
         let h = to_do[p.unit.to_u64()].clone()
         let inner: Option<str> = if p.inner is .Some(v) { .Some(std.json.encode(v)) } else { .None }
         let did = Hooks.step(mut tx, cx, HookStep { at, name: h.name.clone(), client: c, raw_checkpoint: inner, run: s.run.clone(), number: s.number })?
+        if !did.files.is_empty() { return seroni.longrun.stop("OUTCOME_INVALID", "The client's transition could not be completed.") }
         match did.way {
             .More { checkpoint } => {
                 p.inner = .Some(std.json.decode<std.json.Value>(checkpoint) catch { e => fail seroni.longrun.failed("the checkpoint of the hook ${h.name} is no JSON: $e") })
