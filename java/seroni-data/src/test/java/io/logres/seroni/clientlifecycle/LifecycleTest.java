@@ -311,6 +311,26 @@ class LifecycleTest {
   }
 
   @Test
+  void aNearDateWaitsAlsoWhenAnotherRunClearedItsFailure() throws Exception {
+    try (Rig r = rig()) {
+      r.platform().serve(ACME);
+      r.run();
+      r.platform().offboard(ACME, T0.plus(DAY.multipliedBy(10)));
+      r.run();
+      r.wantState(ACME, ClientState.OFFBOARDING);
+      // as the end of a suspension's run does that failed before
+      sql(r, "UPDATE fw_clients SET failure_code = NULL, failure_at = NULL");
+      r.advance(DAY.multipliedBy(31));
+      r.run();
+      assertThat(r.wantState(ACME, ClientState.OFFBOARDING).failureCode()).isEqualTo(ClientRegistry.FAILURE_DATE_TOO_NEAR);
+      sql(r, "UPDATE fw_clients SET failure_code = 'HOOK_FAILED'");
+      assertThat(r.registry.confirmPurgeDate(operator(), ACME)).isInstanceOf(UseCaseResult.Committed.class);
+      r.run();
+      r.wantState(ACME, ClientState.PURGED);
+    }
+  }
+
+  @Test
   void aPurgeWaitsForItsExportUnlessAnOperatorSaysOtherwise() throws Exception {
     try (Rig r = rig()) {
       r.platform().serve(ACME);

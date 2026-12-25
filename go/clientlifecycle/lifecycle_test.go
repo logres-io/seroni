@@ -343,6 +343,32 @@ func TestADateNearerThanTheMinimumWaitWaitsForAnOperator(t *testing.T) {
 	_ = row
 }
 
+func TestANearDateWaitsAlsoWhenAnotherRunClearedItsFailure(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	r.platform.Serve(acme)
+	r.run()
+	r.platform.Offboard(acme, t0.Add(10*day))
+	r.run()
+	r.wantState(acme, clientlifecycle.Offboarding)
+	// as the end of a suspension's run does that failed before
+	if _, err := r.db.Pool().Exec(t.Context(), "UPDATE fw_clients SET failure_code = NULL, failure_at = NULL"); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(31 * day)
+	r.run()
+	if row := r.wantState(acme, clientlifecycle.Offboarding); row.FailureCode != clientlifecycle.FailureDateTooNear {
+		t.Fatalf("failure: %q", row.FailureCode)
+	}
+	if _, err := r.db.Pool().Exec(t.Context(), "UPDATE fw_clients SET failure_code = 'HOOK_FAILED'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.registry.ConfirmPurgeDate(t.Context(), operator(), acme); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	r.wantState(acme, clientlifecycle.Purged)
+}
+
 func TestAPurgeWaitsForItsExportUnlessAnOperatorSaysOtherwise(t *testing.T) {
 	r := newRig(t, rigOptions{})
 	ctx := t.Context()

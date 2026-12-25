@@ -86,6 +86,76 @@ function unitsOf(i: LifecycleInner, transition: string): readonly WorkUnit[] {
   }
 }
 
+const unitKey = (point: string, name: string): string => `${point} ${name}`;
+
+/**
+ * Names a unit in a checkpoint: the point and name of its count, and for a prefix also the prefix,
+ * because a store can have several.
+ */
+function keyOf(unit: WorkUnit, client: ClientId): string {
+  switch (unit.kind) {
+    case "hook":
+      return unitKey(unit.hook.point, unit.hook.name);
+    case "destroy-key":
+      return unitKey("key", "data-key");
+    case "run-objects":
+      return unitKey("framework", "fw_long_runs:objects");
+    case "run-prefix":
+      return unitKey("objects", `long-runs:${unit.store}`);
+    case "table":
+      return unitKey("framework", unit.table.name);
+    case "prefix":
+      return unitKey("objects", `objects:${unit.prefix.store} ${unit.prefix.of(client)}`);
+  }
+}
+
+/** A checkpoint at the unit to work on: `index` is that of the first key that is not done, or how many there are. */
+export interface TakenUp<C> {
+  readonly index: number;
+  readonly done: readonly string[];
+  readonly checkpoint: C;
+}
+
+/** What the checkpoint holds of a unit that is not the one to work on is dropped: that one begins again. */
+export function takeUpTransition(cp: TransitionCheckpoint, keys: readonly string[]): TakenUp<TransitionCheckpoint> {
+  // without keys it was written by a version that kept an index: the counts name the units done
+  const done = cp.done ?? (cp.hooks ?? []).map((h) => unitKey(h.point, h.name));
+  const index = firstNotIn(keys, done);
+  const at = keys[index];
+  const { inner, counted, after, at: _, ...rest } = cp;
+  const same = cp.at === undefined || cp.at === at;
+  return {
+    index,
+    done,
+    checkpoint: {
+      ...rest,
+      done,
+      ...(at !== undefined ? { at } : {}),
+      ...(same && inner !== undefined ? { inner } : {}),
+      ...(same && counted !== undefined ? { counted } : {}),
+      ...(same && after !== undefined ? { after } : {}),
+    },
+  };
+}
+
+export function takeUpExport(cp: ExportCheckpoint, names: readonly string[]): TakenUp<ExportCheckpoint> {
+  const done = cp.done ?? names.slice(0, cp.hook);
+  const index = firstNotIn(names, done);
+  const at = names[index];
+  const { inner, at: _, ...rest } = cp;
+  const same = cp.at === undefined || cp.at === at;
+  return {
+    index,
+    done,
+    checkpoint: { ...rest, done, ...(at !== undefined ? { at } : {}), ...(same && inner !== undefined ? { inner } : {}) },
+  };
+}
+
+function firstNotIn(keys: readonly string[], done: readonly string[]): number {
+  const index = keys.findIndex((k) => !done.includes(k));
+  return index < 0 ? keys.length : index;
+}
+
 function errorCode(code: string): string {
   return ERROR_CODE_RE.test(code) ? code : "HOOK_FAILED";
 }
@@ -210,21 +280,23 @@ export async function transitionStep(
     // the row moved on: a failure was recorded, or the client is new
     return s.done({ hooks: [] });
   }
-  const cp = s.checkpoint;
   const units = unitsOf(i, s.params.transition);
-  const unit = units[cp.unit];
+  const keys = units.map((u) => keyOf(u, ctx.client));
+  const { index, done, checkpoint: cp } = takeUpTransition(s.checkpoint, keys);
+  const unit = units[index];
   if (unit === undefined) return finishRun(i, uc, ctx, s, found.client, found.version);
 
   const again = (more: Partial<TransitionCheckpoint>): TransitionOutcome =>
-    s.continue({ ...cp, ...more }, { done: cp.unit, total: units.length });
+    s.continue({ ...cp, ...more }, { done: Math.min(done.length, units.length), total: units.length });
   const unitDone = (count: HookCount, keyDestroyedAt = cp.keyDestroyedAt): TransitionOutcome =>
     s.continue(
       {
-        unit: cp.unit + 1,
+        done: [...done, keys[index]!],
+        unit: done.length + 1,
         hooks: [...(cp.hooks ?? []), hookCountJson(count)],
         ...(keyDestroyedAt !== undefined ? { keyDestroyedAt } : {}),
       },
-      { done: cp.unit + 1, total: units.length },
+      { done: Math.min(done.length + 1, units.length), total: units.length },
     );
 
   if (unit.kind === "hook") {
@@ -340,10 +412,10 @@ export async function exportStep(
   const cancelled = (row: { readonly client: { readonly offboardingId?: string | undefined } } | undefined): boolean =>
     offboardingId !== undefined && row?.client.offboardingId !== offboardingId;
   if (cancelled(found)) return abandonExport(store, ctx.client, s);
-  const cp = s.checkpoint;
-  const soFar = cp.files ?? [];
   const hooks = i.hooks.at(HookPoints.ON_EXPORT);
-  const hook = hooks[cp.hook];
+  const { index, done, checkpoint: cp } = takeUpExport(s.checkpoint, hooks.map((h) => h.name));
+  const soFar = cp.files ?? [];
+  const hook = hooks[index];
   if (hook !== undefined) {
     const files = new ExportFiles(store, ctx.client, s.run, hook.name);
     const called = await hook.call({
@@ -358,10 +430,15 @@ export async function exportStep(
     const out = hookOutcome(called, "The export could not be completed.");
     if (out.kind === "fail") return s.fail(out.code, out.message);
     const written = merged(soFar, files._takeWritten());
-    const done = out.kind === "done" ? cp.hook + 1 : cp.hook;
+    const now = out.kind === "done" ? [...done, hook.name] : done;
     return s.continue(
-      { hook: done, files: written, ...(out.kind === "continue" ? { inner: out.next } : {}) },
-      { done, total: hooks.length },
+      {
+        done: now,
+        hook: now.length,
+        files: written,
+        ...(out.kind === "continue" ? { at: hook.name, inner: out.next } : {}),
+      },
+      { done: Math.min(now.length, hooks.length), total: hooks.length },
     );
   }
 

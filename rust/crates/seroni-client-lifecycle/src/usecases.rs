@@ -210,6 +210,19 @@ impl ClientRegistry {
         Ok(())
     }
 
+    /// Whether an operator has to confirm the date of an offboarding first. The date itself decides
+    /// as well: the row has room for one failure, and that of another run may have taken the place
+    /// of `DATE_TOO_NEAR`, or cleared it.
+    pub(crate) fn waits_for_confirmation(&self, c: &Client) -> bool {
+        if c.date_confirmed_by.is_some() {
+            return false;
+        }
+        c.failure_code.as_deref() == Some(FAILURE_DATE_TOO_NEAR)
+            || c.offboarding_announced_at
+                .zip(c.offboard_date)
+                .is_some_and(|(announced, date)| self.purge_at_of(announced, date).1)
+    }
+
     pub(crate) fn purge_at_of(
         &self,
         announced: Timestamp,
@@ -1145,9 +1158,7 @@ impl ClientRegistry {
                     "There is no such client.",
                 ));
             };
-            if c.state != ClientState::Offboarding
-                || c.failure_code.as_deref() != Some(FAILURE_DATE_TOO_NEAR)
-            {
+            if c.state != ClientState::Offboarding || !self.waits_for_confirmation(&c) {
                 return Err(UseCaseError::business_rule(
                     ErrorCode::of("NOTHING_TO_CONFIRM"),
                     "No offboarding date waits for a confirmation.",

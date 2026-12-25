@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"seroni.logres.io/go/database"
@@ -38,8 +39,13 @@ type transitionParams struct {
 }
 
 type transitionCheckpoint struct {
-	// Unit is the index of the unit of work under way; Inner its hook's checkpoint.
-	Unit  int            `json:"unit"`
+	// Done are the keys of the units done: a new version with other hooks, whose list has other
+	// indexes, can take over in the middle. Unit is how many they are, for a replica of a version
+	// that kept an index only.
+	Done []string `json:"done,omitzero"`
+	Unit int      `json:"unit"`
+	// At is the key of the unit that Inner, Counted and After belong to; Inner is its hook's checkpoint.
+	At    string         `json:"at,omitzero"`
 	Inner jsontext.Value `json:"inner,omitzero"`
 	// Counted is what the unit under way has deleted so far; After a listing's cursor.
 	Counted int64  `json:"counted,omitzero"`
@@ -47,6 +53,43 @@ type transitionCheckpoint struct {
 	// Hooks are the counts of the units done.
 	Hooks          []HookCount `json:"hooks,omitzero"`
 	KeyDestroyedAt time.Time   `json:"keyDestroyedAt,omitzero"`
+}
+
+// takeUp finds the unit to work on, the first whose key is not among those done, and len(keys) when
+// all are. What the checkpoint holds of a unit that is not this one is dropped: that one begins again.
+func (cp *transitionCheckpoint) takeUp(keys []string) int {
+	if len(cp.Done) == 0 {
+		// written by a version that kept an index: the counts name the units done
+		for _, h := range cp.Hooks {
+			cp.Done = append(cp.Done, unitKey(h.Point, h.Name))
+		}
+	}
+	i := firstNotIn(keys, cp.Done)
+	if i < len(keys) && cp.At != keys[i] {
+		if cp.At != "" {
+			cp.Inner, cp.Counted, cp.After = nil, 0, ""
+		}
+		cp.At = keys[i]
+	}
+	return i
+}
+
+// finished marks the unit under way as done.
+func (cp *transitionCheckpoint) finished(count HookCount) {
+	cp.Hooks = append(cp.Hooks, count)
+	cp.Done = append(cp.Done, cp.At)
+	cp.Unit, cp.At, cp.Inner, cp.Counted, cp.After = len(cp.Done), "", nil, 0, ""
+}
+
+func unitKey(point, name string) string { return point + " " + name }
+
+func firstNotIn(keys, done []string) int {
+	for i, k := range keys {
+		if !slices.Contains(done, k) {
+			return i
+		}
+	}
+	return len(keys)
 }
 
 type transitionResult struct {
@@ -57,7 +100,7 @@ type unitKind int
 
 const (
 	unitHook unitKind = iota + 1
-	unitKey
+	unitDataKey
 	unitRunObjects
 	unitRunPrefix
 	unitTable
@@ -72,6 +115,26 @@ type unit struct {
 	prefix purgePrefix
 	// store is the store of a unitRunPrefix
 	store string
+}
+
+// key names the unit in a checkpoint. It is the point and name of its count, and for a prefix also
+// the prefix, because a store can have several.
+func (u unit) key(client fw.ClientID) string {
+	switch u.kind {
+	case unitHook:
+		return unitKey(u.hook.point.String(), u.hook.name)
+	case unitDataKey:
+		return unitKey("key", "data-key")
+	case unitRunObjects:
+		return unitKey("framework", "fw_long_runs:objects")
+	case unitRunPrefix:
+		return unitKey("objects", "long-runs:"+u.store)
+	case unitTable:
+		return unitKey("framework", u.table.name)
+	case unitPrefix:
+		return unitKey("objects", "objects:"+u.prefix.store+" "+u.prefix.of(client))
+	}
+	return ""
 }
 
 // frameworkTable is a framework table that holds rows per client, deleted by the purge (contract
@@ -121,7 +184,7 @@ func (r *Registry) unitsOf(transition string, client fw.ClientID) []unit {
 	case transitionPurge:
 		hooks(pointBeforeErase)
 		if r.protector != nil {
-			out = append(out, unit{kind: unitKey})
+			out = append(out, unit{kind: unitDataKey})
 		}
 		hooks(pointPurge)
 		out = append(out, unit{kind: unitRunObjects})
@@ -158,14 +221,20 @@ func (r *Registry) transitionStep(ctx context.Context, cx fw.Context, s *longrun
 	}
 	cp := s.Checkpoint
 	units := r.unitsOf(s.Params.Transition, cx.Client())
-	progress := func() longrun.Progress { return longrun.Progress{Done: int64(cp.Unit), Total: int64(len(units))} }
-	if cp.Unit >= len(units) {
+	keys := make([]string, len(units))
+	for i, u := range units {
+		keys[i] = u.key(cx.Client())
+	}
+	at := cp.takeUp(keys)
+	progress := func() longrun.Progress {
+		return longrun.Progress{Done: int64(min(len(cp.Done), len(units))), Total: int64(len(units))}
+	}
+	if at >= len(units) {
 		return r.finishRun(ctx, cx, s, row, version, cp)
 	}
-	u := units[cp.Unit]
+	u := units[at]
 	next := func(count HookCount) longrun.Outcome[transitionCheckpoint, transitionResult] {
-		cp.Hooks = append(cp.Hooks, count)
-		cp.Unit, cp.Inner, cp.Counted, cp.After = cp.Unit+1, nil, 0, ""
+		cp.finished(count)
 		return s.Continue(cp, progress())
 	}
 	switch u.kind {
@@ -189,7 +258,7 @@ func (r *Registry) transitionStep(ctx context.Context, cx fw.Context, s *longrun
 			return s.Fail(usecase.MustErrorCode("PURGE_INCOMPLETE"), "A purge hook left rows it did not account for as kept."), nil
 		}
 		return next(out.count), nil
-	case unitKey:
+	case unitDataKey:
 		d, err := r.protector.Destroy(ctx, cx)
 		if err != nil {
 			return none, err

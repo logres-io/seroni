@@ -1030,8 +1030,23 @@ public final class ClientRegistry {
     if (forcedBy == null && purgeAt != null && purgeAt.isAfter(now)) {
       return PurgeStart.DONE;
     }
-    if (FAILURE_DATE_TOO_NEAR.equals(row.failureCode()) && row.dateConfirmedBy() == null) {
-      return PurgeStart.DONE; // waits for an operator of the application to confirm the date
+    if (cases().waitsForConfirmation(row)) {
+      // an operator of the application confirms the date
+      if (!FAILURE_DATE_TOO_NEAR.equals(row.failureCode())) {
+        Draft c = Draft.of(row);
+        c.failureCode = FAILURE_DATE_TOO_NEAR;
+        c.failureAt = now;
+        c.updatedAt = now;
+        try (Connection conn = p.db().pooledDataSource().getConnection()) {
+          ClientRows.rewrite(conn, c.build());
+        }
+        forget(client);
+        LOG.atError()
+            .addKeyValue("client", client.value())
+            .addKeyValue("failure_code", FAILURE_DATE_TOO_NEAR)
+            .log("client lifecycle: the purge is due and nobody has confirmed its near date; it waits for an operator");
+      }
+      return PurgeStart.DONE;
     }
     if (row.exportedAt() == null && row.purgeForcedBy() == null) {
       if (!FAILURE_EXPORT_NOT_DONE.equals(row.failureCode())) {

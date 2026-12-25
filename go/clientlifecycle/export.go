@@ -29,9 +29,30 @@ type exportParams struct {
 }
 
 type exportCheckpoint struct {
-	Hook  int            `json:"hook"`
+	// Done are the names of the hooks done, so that a new version with other hooks can take over in
+	// the middle. Hook is how many they are, for a replica of a version that kept an index only.
+	Done []string `json:"done,omitzero"`
+	Hook int      `json:"hook"`
+	// At is the hook that Inner belongs to.
+	At    string         `json:"at,omitzero"`
 	Inner jsontext.Value `json:"inner,omitzero"`
 	Files []ExportFile   `json:"files,omitzero"`
+}
+
+// takeUp finds the hook to call, the first that is not done, and len(names) when all are.
+func (cp *exportCheckpoint) takeUp(names []string) int {
+	if len(cp.Done) == 0 {
+		// written by a version that kept an index
+		cp.Done = slices.Clone(names[:min(cp.Hook, len(names))])
+	}
+	i := firstNotIn(names, cp.Done)
+	if i < len(names) && cp.At != names[i] {
+		if cp.At != "" {
+			cp.Inner = nil
+		}
+		cp.At = names[i]
+	}
+	return i
 }
 
 type exportResult struct {
@@ -132,9 +153,14 @@ func (r *Registry) exportStep(ctx context.Context, cx fw.Context, s *longrun.Ste
 	}
 	cp := s.Checkpoint
 	hooks := r.hooksAt(pointExport)
-	progress := longrun.Progress{Done: int64(cp.Hook), Total: int64(len(hooks))}
-	if cp.Hook < len(hooks) {
-		h := hooks[cp.Hook]
+	names := make([]string, len(hooks))
+	for i, h := range hooks {
+		names[i] = h.name
+	}
+	at := cp.takeUp(names)
+	progress := longrun.Progress{Done: int64(min(len(cp.Done), len(hooks))), Total: int64(len(hooks))}
+	if at < len(hooks) {
+		h := hooks[at]
 		files := &exportFiles{store: store, client: cx.Client(), run: s.Run, hook: h.name}
 		out, err := h.call(ctx, cx, hookInput{client: row, tx: s.Tx, checkpoint: cp.Inner, run: s.Run, number: s.Number, files: files})
 		if err != nil {
@@ -150,7 +176,8 @@ func (r *Registry) exportStep(ctx context.Context, cx fw.Context, s *longrun.Ste
 		case outcomeFail:
 			return s.Fail(errorCode(out.code), out.message), nil
 		case outcomeDone:
-			cp.Hook, cp.Inner = cp.Hook+1, nil
+			cp.Done = append(cp.Done, h.name)
+			cp.Hook, cp.At, cp.Inner = len(cp.Done), "", nil
 		}
 		return s.Continue(cp, progress), nil
 	}

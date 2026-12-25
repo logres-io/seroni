@@ -123,8 +123,15 @@ export interface TransitionParams {
 
 /** How far a transition is, as JSON: the same members as Go's. */
 export interface TransitionCheckpoint {
-  /** The index of the unit of work under way, and its hook's own checkpoint. */
+  /**
+   * The keys of the units done, so that a new version with other hooks, whose list has other
+   * indexes, can take over in the middle.
+   */
+  readonly done?: readonly string[];
+  /** How many they are, for a replica of a version that kept an index only. */
   readonly unit: number;
+  /** The key of the unit under way, which the three fields after it belong to, and its hook's own checkpoint. */
+  readonly at?: string;
   readonly inner?: unknown;
   /** What the unit under way has deleted so far, and a listing's cursor. */
   readonly counted?: number;
@@ -143,7 +150,10 @@ export interface ExportParams {
 }
 
 export interface ExportCheckpoint {
+  /** The names of the hooks done, how many they are, and the one that `inner` belongs to. */
+  readonly done?: readonly string[];
   readonly hook: number;
+  readonly at?: string;
   readonly inner?: unknown;
   readonly files?: readonly ExportFile[];
 }

@@ -203,6 +203,21 @@ function clearOffboardingFailure(c: ClientDraft): void {
   }
 }
 
+/**
+ * Whether an operator has to confirm the date of an offboarding first. The date itself decides as
+ * well: the row has room for one failure, and that of another run may have taken the place of
+ * `DATE_TOO_NEAR`, or cleared it.
+ */
+export function waitsForConfirmation(i: Pick<LifecycleInner, "purgeLeadMs" | "minWaitMs">, c: Client): boolean {
+  if (c.dateConfirmedBy !== undefined) return false;
+  if (c.failureCode === FAILURE_DATE_TOO_NEAR) return true;
+  return (
+    c.offboardDate !== undefined &&
+    c.offboardingAnnouncedAt !== undefined &&
+    plusMs(c.offboardDate, -i.purgeLeadMs) < plusMs(c.offboardingAnnouncedAt, i.minWaitMs)
+  );
+}
+
 function servedState(c: Client): ClientState {
   return clientServes(c) ? ClientStates.ACTIVE : ClientStates.SUSPENDED;
 }
@@ -638,7 +653,7 @@ export function defineUseCases(i: LifecycleInner): LifecycleUseCases {
   const confirmPurgeDate = define<ClientCommand>("confirm-client-purge-date", operator, (ctx, _cmd, row, now) => {
     const loadedRow = known(row);
     const c: ClientDraft = { ...loadedRow.value };
-    if (c.state !== ClientStates.OFFBOARDING || c.failureCode !== FAILURE_DATE_TOO_NEAR) {
+    if (c.state !== ClientStates.OFFBOARDING || !waitsForConfirmation(i, c)) {
       throw rule("NOTHING_TO_CONFIRM", "No offboarding date waits for a confirmation.");
     }
     c.dateConfirmedBy = operatorName(ctx);

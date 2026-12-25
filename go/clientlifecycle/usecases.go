@@ -275,6 +275,17 @@ func (r *Registry) purgeAtOf(announced, date time.Time) (time.Time, bool) {
 	return lead, false
 }
 
+// waitsForConfirmation reports whether an operator has to confirm the date of an offboarding first.
+// The date itself decides as well: the row has room for one failure, and that of another run may
+// have taken the place of DATE_TOO_NEAR, or cleared it.
+func (r *Registry) waitsForConfirmation(c Client) bool {
+	if c.DateConfirmedBy != "" {
+		return false
+	}
+	_, near := r.purgeAtOf(c.OffboardingAnnouncedAt, c.OffboardDate)
+	return near || c.FailureCode == FailureDateTooNear
+}
+
 func (r *Registry) executeApply(_ context.Context, cx fw.Context, cmd command, row usecase.Loaded[Client], found bool) (*usecase.Plan[Event], error) {
 	now := r.clock.Now()
 	var facts *rowFacts
@@ -588,7 +599,7 @@ func (r *Registry) executeConfirmDate(_ context.Context, cx fw.Context, cmd comm
 		return nil, usecase.NotFound(usecase.MustErrorCode("CLIENT_NOT_FOUND"), "There is no such client.")
 	}
 	c := row.Get()
-	if c.State != Offboarding || c.FailureCode != FailureDateTooNear {
+	if c.State != Offboarding || !r.waitsForConfirmation(c) {
 		return nil, usecase.BusinessRule(usecase.MustErrorCode("NOTHING_TO_CONFIRM"), "No offboarding date waits for a confirmation.")
 	}
 	now := r.clock.Now()

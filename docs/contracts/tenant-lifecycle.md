@@ -388,7 +388,10 @@ earlier module's, deletes first.
 
 **How a hook runs.** The hooks of one transition run inside **one long run** of the kind
 `client-lifecycle`, one after another. The run's checkpoint holds which hook is under way and that
-hook's own checkpoint. A hook is a step function in the shape of a long run's:
+hook's own checkpoint. It names the units that are done and never counts them only (2026-12-25): a
+deployment that adds, removes or moves a hook while a run is under way leaves no hook out. A hook
+that is new in it runs next when its place is before the one under way, which then begins again from
+its first step. The same holds for `client-export`. A hook is a step function in the shape of a long run's:
 
 - A step is bounded (a second or two). It is given the transaction and writes through it, so its
   work commits with the checkpoint. It answers "more to do" with its next checkpoint, "done" with
@@ -522,7 +525,9 @@ the export.
   `client-lifecycle.min-wait` (default 30 days; owner ruling). An announcement whose date would need an earlier
   purge is recorded with the failure `DATE_TOO_NEAR`, and the purge waits for an operator of the
   application to confirm it in the admin section. One mistaken or stolen account on the platform
-  must not be able to erase a client within the hour.
+  must not be able to erase a client within the hour. The dates of the row decide this, also when
+  another failure has taken the place of `DATE_TOO_NEAR`, or a run that ended has cleared it
+  (2026-12-25).
 - **The timer** is a dispatch job to the module's own endpoint, with
   `usecase.ScheduledFor(purge_at)` and the idempotency key
   `client-lifecycle:purge:{offboarding_id}` (the platform's offboarding id is unique on its own;

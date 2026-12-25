@@ -506,6 +506,27 @@ describe("client-lifecycle on the long runs", () => {
     assert.equal(metric(p, "fw_client_lifecycle_transitions_total", "to", "ONBOARDING"), 1);
   });
 
+  it("a near date waits also when another run cleared its failure", async () => {
+    const iso = await freshDb();
+    const p = await bootApp(iso.db);
+    const reg = await buildRegistry(p.registry(), p.boot);
+    const platform = platformOf(p, reg);
+    platform.serve(acme);
+    platform.offboard(acme, inDays(p.clock, 10));
+    await settle(platform);
+    // as the end of a suspension's run does that failed before
+    must(await iso.db.execute("UPDATE fw_clients SET failure_code = NULL, failure_at = NULL"));
+    await p.advance(31 * DAY_MS);
+    await settle(platform);
+    const row = await stateOf(reg, acme);
+    assert.equal(row.state, ClientStates.OFFBOARDING);
+    assert.equal(row.failureCode, FAILURE_DATE_TOO_NEAR);
+    must(await iso.db.execute("UPDATE fw_clients SET failure_code = 'HOOK_FAILED'"));
+    must(await reg.confirmPurgeDate(operatorContext(acme, [MANAGE]), acme));
+    await settle(platform);
+    assert.equal((await stateOf(reg, acme)).state, ClientStates.PURGED);
+  });
+
   it("an application composes an operation of the registry with a change of its own", async () => {
     const iso = await freshDb();
     const p = await bootApp(iso.db);

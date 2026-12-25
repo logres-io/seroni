@@ -48,33 +48,72 @@ final class TransitionRuns {
   /** The parameters of a transition's run. */
   record TransitionParams(String transition, @Nullable String offboardingId) {}
 
-  /** Where a transition's run is. */
+  /**
+   * Where a transition's run is. {@code done} are the keys of the units done, so that a new version
+   * with other hooks, whose list has other indexes, can take over in the middle; {@code unit} is how
+   * many they are, for a replica of a version that kept an index only. {@code inner}, {@code counted}
+   * and {@code after} belong to the unit with the key {@code at}.
+   */
   record TransitionCheckpoint(
-      int unit, @Nullable JsonNode inner, long counted, @Nullable String after, List<HookCount> hooks, @Nullable Instant keyDestroyedAt) {
+      int unit,
+      List<String> done,
+      @Nullable String at,
+      @Nullable JsonNode inner,
+      long counted,
+      @Nullable String after,
+      List<HookCount> hooks,
+      @Nullable Instant keyDestroyedAt) {
 
-    static final TransitionCheckpoint START = new TransitionCheckpoint(0, null, 0, null, List.of(), null);
+    static final TransitionCheckpoint START = new TransitionCheckpoint(0, List.of(), null, null, 0, null, List.of(), null);
 
     TransitionCheckpoint {
+      done = done == null ? List.of() : List.copyOf(done);
       hooks = hooks == null ? List.of() : List.copyOf(hooks);
     }
 
+    /**
+     * This checkpoint at the first unit whose key is not among those done; {@code at} is null when
+     * all are. What it holds of a unit that is not this one is dropped: that one begins again.
+     */
+    TransitionCheckpoint takeUp(List<String> keys) {
+      List<String> known = done;
+      if (known.isEmpty()) {
+        // written by a version that kept an index: the counts name the units done
+        known = hooks.stream().map(h -> unitKey(h.point(), h.name())).toList();
+      }
+      String next = firstNotIn(keys, known);
+      boolean same = at == null || at.equals(next);
+      return new TransitionCheckpoint(known.size(), known, next, same ? inner : null, same ? counted : 0, same ? after : null, hooks, keyDestroyedAt);
+    }
+
+    /** The unit under way is done. */
     TransitionCheckpoint next(HookCount count) {
       List<HookCount> more = new ArrayList<>(hooks);
       more.add(count);
-      return new TransitionCheckpoint(unit + 1, null, 0, null, more, keyDestroyedAt);
+      List<String> all = new ArrayList<>(done);
+      all.add(Objects.requireNonNull(at));
+      return new TransitionCheckpoint(all.size(), all, null, null, 0, null, more, keyDestroyedAt);
     }
 
     TransitionCheckpoint withInner(@Nullable JsonNode value) {
-      return new TransitionCheckpoint(unit, value, counted, after, hooks, keyDestroyedAt);
+      return new TransitionCheckpoint(unit, done, at, value, counted, after, hooks, keyDestroyedAt);
     }
 
     TransitionCheckpoint counting(long n, @Nullable String afterValue) {
-      return new TransitionCheckpoint(unit, inner, counted + n, afterValue, hooks, keyDestroyedAt);
+      return new TransitionCheckpoint(unit, done, at, inner, counted + n, afterValue, hooks, keyDestroyedAt);
     }
 
     TransitionCheckpoint withKey(Instant value) {
-      return new TransitionCheckpoint(unit, inner, counted, after, hooks, value);
+      return new TransitionCheckpoint(unit, done, at, inner, counted, after, hooks, value);
     }
+  }
+
+  static String unitKey(String point, String name) {
+    return point + " " + name;
+  }
+
+  private static @Nullable String firstNotIn(List<String> keys, List<String> done) {
+    return keys.stream().filter(k -> !done.contains(k)).findFirst().orElse(null);
   }
 
   /** The result of a transition's run. */
@@ -87,12 +126,35 @@ final class TransitionRuns {
   /** The parameters of an export: the offboarding it is for, or null for one asked at another time. */
   record ExportParams(@Nullable String offboardingId) {}
 
-  /** Where an export is. */
-  record ExportCheckpoint(int hook, @Nullable JsonNode inner, List<ExportFile> files) {
-    static final ExportCheckpoint START = new ExportCheckpoint(0, null, List.of());
+  /**
+   * Where an export is. {@code done} are the names of the hooks done and {@code hook} is how many they
+   * are; {@code inner} belongs to the hook {@code at} (see {@link TransitionCheckpoint}).
+   */
+  record ExportCheckpoint(int hook, List<String> done, @Nullable String at, @Nullable JsonNode inner, List<ExportFile> files) {
+    static final ExportCheckpoint START = new ExportCheckpoint(0, List.of(), null, null, List.of());
 
     ExportCheckpoint {
+      done = done == null ? List.of() : List.copyOf(done);
       files = files == null ? List.of() : List.copyOf(files);
+    }
+
+    /** This checkpoint at the first hook that is not done; {@code at} is null when all are. */
+    ExportCheckpoint takeUp(List<String> names) {
+      // without names it was written by a version that kept an index
+      List<String> known = done.isEmpty() ? names.subList(0, Math.min(hook, names.size())) : done;
+      String next = firstNotIn(names, known);
+      return new ExportCheckpoint(known.size(), known, next, at == null || at.equals(next) ? inner : null, files);
+    }
+
+    ExportCheckpoint going(@Nullable JsonNode value, List<ExportFile> written) {
+      return new ExportCheckpoint(hook, done, at, value, written);
+    }
+
+    /** The hook under way is done. */
+    ExportCheckpoint next(List<ExportFile> written) {
+      List<String> all = new ArrayList<>(done);
+      all.add(Objects.requireNonNull(at));
+      return new ExportCheckpoint(all.size(), all, null, null, written);
     }
   }
 
@@ -155,6 +217,21 @@ final class TransitionRuns {
 
   record PrefixUnit(PurgePrefix prefix) implements Unit {}
 
+  /**
+   * Names a unit in a checkpoint: the point and name of its count, and for a prefix also the prefix,
+   * because a store can have several.
+   */
+  private static String keyOf(Unit unit, ClientId client) {
+    return switch (unit) {
+      case HookUnit u -> unitKey(u.hook().point().label, u.hook().name());
+      case KeyUnit u -> unitKey("key", "data-key");
+      case RunObjectsUnit u -> unitKey("framework", "fw_long_runs:objects");
+      case RunPrefixUnit u -> unitKey("objects", "long-runs:" + u.store());
+      case TableUnit u -> unitKey("framework", u.table().name());
+      case PrefixUnit u -> unitKey("objects", "objects:" + u.prefix().store() + " " + u.prefix().of().apply(client));
+    };
+  }
+
   private final ClientRegistry r;
 
   TransitionRuns(ClientRegistry registry) {
@@ -200,14 +277,15 @@ final class TransitionRuns {
       // the row moved on (a failure was recorded, or the client is new): nothing to do
       return s.done(new TransitionResult(List.of()));
     }
-    TransitionCheckpoint cp = s.checkpointOr(TransitionCheckpoint.START);
     List<Unit> units = unitsOf(s.params().transition());
-    if (cp.unit() >= units.size()) {
+    List<String> keys = units.stream().map(u -> keyOf(u, cx.client())).toList();
+    TransitionCheckpoint cp = s.checkpointOr(TransitionCheckpoint.START).takeUp(keys);
+    if (cp.at() == null) {
       return finishRun(cx, s, row, cp);
     }
     Function<TransitionCheckpoint, StepOutcome<TransitionCheckpoint, TransitionResult>> next =
-        c -> s.continueWith(c, Progress.of(c.unit(), units.size()));
-    switch (units.get(cp.unit())) {
+        c -> s.continueWith(c, Progress.of(Math.min(c.unit(), units.size()), units.size()));
+    switch (units.get(keys.indexOf(cp.at()))) {
       case HookUnit u -> {
         Hooks.Output out;
         try {
@@ -429,11 +507,12 @@ final class TransitionRuns {
     if (offboarding != null && !offboarding.equals(row.offboardingId())) {
       return abandonExport(cx, s, store);
     }
-    ExportCheckpoint cp = s.checkpointOr(ExportCheckpoint.START);
     List<Hooks.Entry> hooks = r.hooksAt(Hooks.Point.EXPORT);
-    Progress progress = Progress.of(cp.hook(), hooks.size());
-    if (cp.hook() < hooks.size()) {
-      Hooks.Entry h = hooks.get(cp.hook());
+    List<String> names = hooks.stream().map(Hooks.Entry::name).toList();
+    ExportCheckpoint cp = s.checkpointOr(ExportCheckpoint.START).takeUp(names);
+    Progress progress = Progress.of(Math.min(cp.hook(), hooks.size()), hooks.size());
+    if (cp.at() != null) {
+      Hooks.Entry h = hooks.get(names.indexOf(cp.at()));
       ExportFiles files = new ExportFiles(store, cx.client(), s.run(), h.name());
       Hooks.Output out;
       try {
@@ -443,9 +522,9 @@ final class TransitionRuns {
       }
       List<ExportFile> merged = Exports.merge(cp.files(), files.written());
       return switch (out.kind()) {
-        case CONTINUE -> s.continueWith(new ExportCheckpoint(cp.hook(), out.checkpoint(), merged), progress);
+        case CONTINUE -> s.continueWith(cp.going(out.checkpoint(), merged), progress);
         case FAIL -> s.fail(Hooks.errorCode(out.code()), out.message());
-        case DONE -> s.continueWith(new ExportCheckpoint(cp.hook() + 1, null, merged), progress);
+        case DONE -> s.continueWith(cp.next(merged), progress);
       };
     }
     Manifest manifest = new Manifest(cx.client().value(), s.run(), r.now(), cp.files());

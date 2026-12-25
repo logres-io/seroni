@@ -199,8 +199,18 @@ func (r *Registry) startPurge(ctx context.Context, base fw.Context, client fw.Cl
 	if forcedBy == "" && c.PurgeAt.After(now) {
 		return nil
 	}
-	if c.FailureCode == FailureDateTooNear && c.DateConfirmedBy == "" {
-		return nil // waits for an operator of the application to confirm the date
+	if r.waitsForConfirmation(c) {
+		// an operator of the application confirms the date
+		if c.FailureCode != FailureDateTooNear {
+			c.FailureCode, c.FailureAt, c.UpdatedAt = FailureDateTooNear, now, now
+			if _, err := rewrite(ctx, r.db.Pool(), c, version); err != nil {
+				return err
+			}
+			r.forget(client)
+			r.log.ErrorContext(ctx, "client lifecycle: the purge is due and nobody has confirmed its near date; it waits for an operator",
+				"client", client.String(), "failure_code", FailureDateTooNear)
+		}
+		return nil
 	}
 	if c.ExportedAt.IsZero() && c.PurgeForcedBy == "" {
 		if c.FailureCode != FailureExportNotDone {

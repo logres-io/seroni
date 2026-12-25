@@ -191,6 +191,21 @@ final class LifecycleCases {
     return lead.isBefore(floor) ? new PurgeAt(floor, true) : new PurgeAt(lead, false);
   }
 
+  /**
+   * Whether an operator has to confirm the date of an offboarding first. The date itself decides as
+   * well: the row has room for one failure, and that of another run may have taken the place of
+   * {@code DATE_TOO_NEAR}, or cleared it.
+   */
+  boolean waitsForConfirmation(Client c) {
+    if (c.dateConfirmedBy() != null) {
+      return false;
+    }
+    Instant announced = c.offboardingAnnouncedAt();
+    Instant date = c.offboardDate();
+    return Transitions.FAILURE_DATE_TOO_NEAR.equals(c.failureCode())
+        || (announced != null && date != null && purgeAtOf(announced, date).near());
+  }
+
   private static Instant later(Instant a, Instant b) {
     return b.isAfter(a) ? b : a;
   }
@@ -494,7 +509,7 @@ final class LifecycleCases {
     }
     Draft c = Draft.of(row.get());
     Instant date = c.offboardDate;
-    if (c.state != ClientState.OFFBOARDING || !Transitions.FAILURE_DATE_TOO_NEAR.equals(c.failureCode) || date == null) {
+    if (c.state != ClientState.OFFBOARDING || !waitsForConfirmation(row.get()) || date == null) {
       return Decision.reject(UseCaseError.businessRule("NOTHING_TO_CONFIRM", "No offboarding date waits for a confirmation."));
     }
     Instant now = r.now();

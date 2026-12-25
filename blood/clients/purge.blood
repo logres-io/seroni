@@ -135,7 +135,7 @@ priv fn purge_step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step, 
             match d.way {
                 .More { checkpoint } => {
                     p.inner = .Some(std.json.decode<std.json.Value>(checkpoint) catch { e => fail seroni.longrun.failed("the checkpoint of the hook ${h.name} is no JSON: $e") })
-                    return seroni.longrun.go_on(p, p.done.len().to_i64(), total)
+                    return seroni.longrun.go_on(p, std.num.min(p.done.len().to_i64(), total), total)
                 }
                 .GaveUp { code, message } => return gave_up(code, message)
                 .Finished { count } => {
@@ -163,7 +163,7 @@ priv fn purge_step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step, 
                 let _ = asked_in(mut tx, seroni.data.Statement.new("DELETE FROM fw_long_runs WHERE client_id = $$1 AND id = $$2 RETURNING id").bind(cx.client).bind(id))?
             }
             p.counted += some.len().to_i64()
-            if some.len() == 100 { return seroni.longrun.go_on(p, p.done.len().to_i64(), total) }
+            if some.len() == 100 { return seroni.longrun.go_on(p, std.num.min(p.done.len().to_i64(), total), total) }
             did.count = p.counted
         }
         .RunPrefix { store } => {
@@ -172,7 +172,7 @@ priv fn purge_step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step, 
             match (try delete_page(store, before, p.after)) {
                 .Ok((n, more)) => {
                     p.counted += n
-                    if more is .Some(m) { p.after = m.clone(); return seroni.longrun.go_on(p, p.done.len().to_i64(), total) }
+                    if more is .Some(m) { p.after = m.clone(); return seroni.longrun.go_on(p, std.num.min(p.done.len().to_i64(), total), total) }
                     did.count = p.counted
                 }
                 // Those of a store that has no list were found by their records only.
@@ -185,19 +185,19 @@ priv fn purge_step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step, 
             if !there.is_empty() {
                 let n = asked_in(mut tx, seroni.data.Statement.new("$sql RETURNING 1").bind(cx.client).bind(s.run))?.len().to_i64()
                 p.counted += n
-                if n >= A_BATCH { return seroni.longrun.go_on(p, p.done.len().to_i64(), total) }
+                if n >= A_BATCH { return seroni.longrun.go_on(p, std.num.min(p.done.len().to_i64(), total), total) }
                 did.count = p.counted
             }
         }
         .Objects { store, prefix } => {
             let (n, more) = delete_page(store, std.text.replace(prefix, "{client}", code), p.after) catch { e => fail seroni.longrun.failed("the client's values were not deleted: $e") }
             p.counted += n
-            if more is .Some(m) { p.after = m.clone(); return seroni.longrun.go_on(p, p.done.len().to_i64(), total) }
+            if more is .Some(m) { p.after = m.clone(); return seroni.longrun.go_on(p, std.num.min(p.done.len().to_i64(), total), total) }
             did.count = p.counted
         }
     }
     p.done.push(did)
-    seroni.longrun.go_on(p, p.done.len().to_i64(), total)
+    seroni.longrun.go_on(p, std.num.min(p.done.len().to_i64(), total), total)
 }
 priv fn asked_in(mut tx: pg.Conn, s: seroni.data.Statement) -> Vec<seroni.data.Row> needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } {
     seroni.data.query(mut tx, s) catch { e => fail seroni.internal("CLIENTS_UNREAD", "$e") }

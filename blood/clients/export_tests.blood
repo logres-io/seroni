@@ -205,3 +205,29 @@ test "the start says what an export needs" {
         assert hook_problems(hooks, with_store(), slow_runs()) == ["the export store of the client lifecycle, 'files', is not among the object stores"]
     }
 }
+
+/// Each hook writes one file, in one step.
+priv layer Shelf(names: Vec<str>): Hooks {
+    fn all() -> Vec<Hook> { [hook(.Export, n) for n in names] }
+    fn step(mut _tx: pg.Conn, _cx: seroni.Context, s: HookStep) -> Did { finished(1).with_file("all.txt", "", bytes_of(s.name)) }
+}
+test "a new version that takes over an export leaves no hook out and asks none twice" {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None, seroni.protect.Protection.None, seroni.objectstore.Stores.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } { provide { seroni.objectstore.Objects.Memory(seroni.objectstore.Links.none("files")) } { provide { seroni.objectstore.Stores.With("files") } {
+        let pool = fresh_with_runs("cl_export_version")?
+        defer sql.pg.Pool.close(move pool)
+        provide { Registry.Live(with_store(), pool), seroni.longrun.Steps(slow_runs()), NoWork } {
+            Told.put("acme", active_one("clt_1", 1))
+            provide { Shelf(["orders", "bills"]) } { provide { Transitions } {
+                let _ = reconcile(pool)?
+                Told.put("acme", leaving("clt_1", 2, 90))
+                let _ = reconcile(pool)?
+                export_steps(pool, "acme", 1, 1)?
+            } }
+            provide { Shelf(["notes", "orders", "bills"]) } { provide { Transitions } {
+                export_steps(pool, "acme", 2, 4)?
+                let whole = latest_export(slow_runs(), pool, administrator("acme"))?
+                assert whole.run.state == "SUCCEEDED" && ["${f.hook}" for f in whole.files] == ["orders", "notes", "bills"]
+            } }
+        }
+    } } } } }
+}

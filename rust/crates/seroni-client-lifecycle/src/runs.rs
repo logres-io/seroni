@@ -3,6 +3,7 @@
 //! (`docs/contracts/tenant-lifecycle.md` §§6, 9.2, 9.4).
 
 use std::io::Error as IoError;
+use std::mem::take;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -73,8 +74,16 @@ pub(crate) struct TransitionParams {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TransitionCheckpoint {
+    /// The keys of the units done, so that a new version with other hooks, whose list has other
+    /// indexes, can take over in the middle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) done: Vec<String>,
+    /// How many they are, for a replica of a version that kept an index only.
     #[serde(default)]
     pub(crate) unit: usize,
+    /// The key of the unit that `inner`, `counted` and `after` belong to.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) inner: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero_i64")]
@@ -89,6 +98,45 @@ pub(crate) struct TransitionCheckpoint {
         with = "seroni_core::instant_serde::option"
     )]
     pub(crate) key_destroyed_at: Option<Timestamp>,
+}
+
+impl TransitionCheckpoint {
+    /// Finds the unit to work on: the first whose key is not among those done. What the checkpoint
+    /// holds of a unit that is not this one is dropped: that one begins again.
+    fn take_up(&mut self, keys: &[String]) -> Option<usize> {
+        if self.done.is_empty() {
+            // written by a version that kept an index: the counts name the units done
+            self.done = self
+                .hooks
+                .iter()
+                .map(|h| unit_key(&h.point, &h.name))
+                .collect();
+        }
+        let index = keys.iter().position(|k| !self.done.contains(k))?;
+        if self.at != keys[index] {
+            if !self.at.is_empty() {
+                self.inner = None;
+                self.counted = 0;
+                self.after.clear();
+            }
+            self.at.clone_from(&keys[index]);
+        }
+        Some(index)
+    }
+
+    /// The unit under way is done.
+    fn finished(&mut self, count: HookCount) {
+        self.hooks.push(count);
+        self.done.push(take(&mut self.at));
+        self.unit = self.done.len();
+        self.inner = None;
+        self.counted = 0;
+        self.after.clear();
+    }
+}
+
+fn unit_key(point: &str, name: &str) -> String {
+    format!("{point} {name}")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,12 +155,35 @@ pub(crate) struct ExportParams {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExportCheckpoint {
+    /// The names of the hooks done, how many they are, and the one that `inner` belongs to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) done: Vec<String>,
     #[serde(default)]
     pub(crate) hook: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) inner: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) files: Vec<ExportFile>,
+}
+
+impl ExportCheckpoint {
+    /// Finds the hook to call: the first that is not done.
+    fn take_up(&mut self, names: &[String]) -> Option<usize> {
+        if self.done.is_empty() {
+            // written by a version that kept an index
+            self.done = names.iter().take(self.hook).cloned().collect();
+        }
+        let index = names.iter().position(|n| !self.done.contains(n))?;
+        if self.at != names[index] {
+            if !self.at.is_empty() {
+                self.inner = None;
+            }
+            self.at.clone_from(&names[index]);
+        }
+        Some(index)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,6 +268,24 @@ enum WorkUnit {
     RunPrefix(String),
     Table(FrameworkTable),
     Prefix(PurgePrefix),
+}
+
+impl WorkUnit {
+    /// Names the unit in a checkpoint: the point and name of its count, and for a prefix also the
+    /// prefix, because a store can have several.
+    fn key(&self, client: &ClientId) -> String {
+        match self {
+            Self::Hook(h) => unit_key(h.point.as_str(), &h.name),
+            Self::DestroyKey => unit_key("key", "data-key"),
+            Self::RunObjects => unit_key("framework", "fw_long_runs:objects"),
+            Self::RunPrefix(store) => unit_key("objects", &format!("long-runs:{store}")),
+            Self::Table(t) => unit_key("framework", t.name),
+            Self::Prefix(p) => unit_key(
+                "objects",
+                &format!("objects:{} {}", p.store, (p.of)(client)),
+            ),
+        }
+    }
 }
 
 fn error_code_or_hook_failed(code: &str) -> ErrorCode {
@@ -292,11 +381,13 @@ impl ClientRegistry {
 
         let mut cp = step.checkpoint;
         let units = self.units_of(&step.params.transition);
+        let keys: Vec<String> = units.iter().map(|u| u.key(step.cx.client())).collect();
+        let next = cp.take_up(&keys);
         let total = i64::try_from(units.len()).unwrap_or(i64::MAX);
         let progress =
-            |unit_idx: usize| Progress::new(i64::try_from(unit_idx).unwrap_or(i64::MAX), total);
+            |done: usize| Progress::new(i64::try_from(done).unwrap_or(i64::MAX).min(total), total);
 
-        if cp.unit >= units.len() {
+        let Some(next) = next else {
             return self
                 .finish_run(
                     &step.cx,
@@ -308,19 +399,15 @@ impl ClientRegistry {
                     step.tx,
                 )
                 .await;
-        }
+        };
 
         let advance = |mut cp: TransitionCheckpoint, count: HookCount| {
-            cp.hooks.push(count);
-            cp.unit += 1;
-            cp.inner = None;
-            cp.counted = 0;
-            cp.after.clear();
-            let p = progress(cp.unit);
+            cp.finished(count);
+            let p = progress(cp.done.len());
             StepOutcome::cont(cp, p)
         };
 
-        match &units[cp.unit] {
+        match &units[next] {
             WorkUnit::Hook(hook) => {
                 let res = hook
                     .call(HookInput {
@@ -341,7 +428,7 @@ impl ClientRegistry {
                     Err(HookCallError::Transient(msg)) => Err(step_err(msg)),
                     Ok(ErasedHookOutcome::Continue(next_inner)) => {
                         cp.inner = Some(next_inner);
-                        let p = progress(cp.unit);
+                        let p = progress(cp.done.len());
                         Ok(StepOutcome::cont(cp, p))
                     }
                     Ok(ErasedHookOutcome::Fail { code, message }) => {
@@ -412,7 +499,7 @@ impl ClientRegistry {
                         },
                     ))
                 } else {
-                    let p = progress(cp.unit);
+                    let p = progress(cp.done.len());
                     Ok(StepOutcome::cont(cp, p))
                 }
             }
@@ -439,7 +526,7 @@ impl ClientRegistry {
                             ))
                         } else {
                             cp.after = next_after;
-                            let p = progress(cp.unit);
+                            let p = progress(cp.done.len());
                             Ok(StepOutcome::cont(cp, p))
                         }
                     }
@@ -492,7 +579,7 @@ impl ClientRegistry {
                         },
                     ))
                 } else {
-                    let p = progress(cp.unit);
+                    let p = progress(cp.done.len());
                     Ok(StepOutcome::cont(cp, p))
                 }
             }
@@ -519,7 +606,7 @@ impl ClientRegistry {
                             ))
                         } else {
                             cp.after = next_after;
-                            let p = progress(cp.unit);
+                            let p = progress(cp.done.len());
                             Ok(StepOutcome::cont(cp, p))
                         }
                     }
@@ -740,13 +827,15 @@ impl ClientRegistry {
 
         let mut cp = step.checkpoint;
         let hooks = self.inner.hooks_at(HookPoint::OnExport);
+        let names: Vec<String> = hooks.iter().map(|h| h.name.clone()).collect();
+        let next = cp.take_up(&names);
         let progress = Progress::new(
-            i64::try_from(cp.hook).unwrap_or(i64::MAX),
+            i64::try_from(cp.done.len().min(hooks.len())).unwrap_or(i64::MAX),
             i64::try_from(hooks.len()).unwrap_or(i64::MAX),
         );
 
-        if cp.hook < hooks.len() {
-            let hook = &hooks[cp.hook];
+        if let Some(next) = next {
+            let hook = &hooks[next];
             let files = ExportFiles::new(
                 Arc::clone(&store),
                 step.cx.client().clone(),
@@ -783,7 +872,8 @@ impl ClientRegistry {
                 }
                 Ok(ErasedHookOutcome::Done(_)) => {
                     merge_files(&mut cp.files, written);
-                    cp.hook += 1;
+                    cp.done.push(take(&mut cp.at));
+                    cp.hook = cp.done.len();
                     cp.inner = None;
                     return Ok(StepOutcome::cont(cp, progress));
                 }
@@ -972,5 +1062,100 @@ fn merge_files(into: &mut Vec<ExportFile>, more: Vec<ExportFile>) {
     for file in more {
         into.retain(|existing| existing.key != file.key);
         into.push(file);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| unit_key("on-purge", n)).collect()
+    }
+
+    fn count(name: &str) -> HookCount {
+        HookCount {
+            name: name.to_owned(),
+            point: "on-purge".to_owned(),
+            count: 1,
+            kept: 0,
+            basis: String::new(),
+            until: None,
+            remaining: 0,
+        }
+    }
+
+    // A run that a new version takes over in the middle goes on by name: other hooks before the one
+    // under way, or fewer, leave none out and repeat none.
+    #[test]
+    fn a_transition_takes_up_by_name() {
+        let mut cp = TransitionCheckpoint::default();
+        assert_eq!(cp.take_up(&keys(&["a", "b", "c"])), Some(0));
+        cp.finished(count("a"));
+        assert_eq!(cp.take_up(&keys(&["a", "b", "c"])), Some(1));
+        cp.inner = Some("7".to_owned());
+        cp.counted = 5;
+        "x".clone_into(&mut cp.after);
+
+        let mut same = cp.clone();
+        assert_eq!(same.take_up(&keys(&["a", "b", "c"])), Some(1));
+        assert_eq!(
+            (same.inner.as_deref(), same.counted, same.after.as_str()),
+            (Some("7"), 5, "x")
+        );
+        let mut fewer = cp.clone();
+        assert_eq!(fewer.take_up(&keys(&["b", "c"])), Some(0));
+        assert_eq!(fewer.inner.as_deref(), Some("7"));
+        let mut more = cp.clone();
+        assert_eq!(more.take_up(&keys(&["new", "a", "b", "c"])), Some(0));
+        assert_eq!(
+            (more.inner.as_deref(), more.counted, more.after.as_str()),
+            (None, 0, "")
+        );
+        cp.finished(count("b"));
+        assert_eq!((cp.unit, cp.inner.as_deref()), (2, None));
+        assert_eq!(cp.take_up(&keys(&["b", "a"])), None);
+
+        // of a version that kept an index only
+        let old = TransitionCheckpoint {
+            unit: 1,
+            inner: Some("3".to_owned()),
+            hooks: vec![count("a")],
+            ..Default::default()
+        };
+        let mut again = old.clone();
+        assert_eq!(again.take_up(&keys(&["a", "b"])), Some(1));
+        assert_eq!(again.inner.as_deref(), Some("3"));
+        assert_eq!(old.clone().take_up(&keys(&["new", "a"])), Some(0));
+    }
+
+    #[test]
+    fn an_export_takes_up_by_name() {
+        let names = |n: &[&str]| n.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+        let cp = ExportCheckpoint {
+            done: names(&["a"]),
+            hook: 1,
+            at: "b".to_owned(),
+            inner: Some("7".to_owned()),
+            files: Vec::new(),
+        };
+        let mut same = cp.clone();
+        assert_eq!(same.take_up(&names(&["a", "b"])), Some(1));
+        assert_eq!(same.inner.as_deref(), Some("7"));
+        let mut more = cp;
+        assert_eq!(more.take_up(&names(&["new", "a", "b"])), Some(0));
+        assert_eq!(more.inner, None);
+        let mut old = ExportCheckpoint {
+            hook: 1,
+            inner: Some("3".to_owned()),
+            ..Default::default()
+        };
+        assert_eq!(old.take_up(&names(&["a", "b"])), Some(1));
+        assert_eq!(old.inner.as_deref(), Some("3"));
+        let mut past = ExportCheckpoint {
+            hook: 3,
+            ..Default::default()
+        };
+        assert_eq!(past.take_up(&names(&["a"])), None);
     }
 }

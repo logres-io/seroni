@@ -170,6 +170,7 @@ import {
   type LifecycleDomainEvent,
   type LifecycleOperations,
   type LifecycleUseCases,
+  waitsForConfirmation,
 } from "./usecases.ts";
 import { deleteExports, exportStep, transitionStep } from "./work.ts";
 
@@ -1823,7 +1824,18 @@ export class ClientRegistry implements ClientGateChecker {
     if (c.purgeAt !== undefined && c.purgeAt > now) {
       return ok("done");
     }
-    if (c.failureCode === FAILURE_DATE_TOO_NEAR && c.dateConfirmedBy === undefined) {
+    if (waitsForConfirmation(this.#i, c)) {
+      // an operator of the application confirms the date
+      if (c.failureCode !== FAILURE_DATE_TOO_NEAR) {
+        const waiting: Client = { ...c, failureCode: FAILURE_DATE_TOO_NEAR, failureAt: now, updatedAt: now };
+        const updRes = await updateClientRow(this.#i.db, waiting, version);
+        if (!updRes.ok) return err(LifecycleErrors.database(updRes.error.message));
+        this.forget(client);
+        this.#i.logger.error(
+          "client lifecycle: the purge is due and nobody has confirmed its near date; it waits for an operator",
+          { client, failure_code: FAILURE_DATE_TOO_NEAR }, base,
+        );
+      }
       return ok("done");
     }
     if (c.exportedAt === undefined && c.purgeForcedBy === undefined) {

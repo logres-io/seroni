@@ -363,8 +363,22 @@ impl ClientRegistry {
         if forced_by.is_none() && c.purge_at.is_some_and(|p| p > now) {
             return Ok(StartPurgeOutcome::Done);
         }
-        if c.failure_code.as_deref() == Some(FAILURE_DATE_TOO_NEAR) && c.date_confirmed_by.is_none()
-        {
+        if self.waits_for_confirmation(&c) {
+            // an operator of the application confirms the date
+            if c.failure_code.as_deref() != Some(FAILURE_DATE_TOO_NEAR) {
+                c.failure_code = Some(FAILURE_DATE_TOO_NEAR.to_owned());
+                c.failure_at = Some(now);
+                c.updated_at = now;
+                let _ = update_row(self.inner.db.pool(), &c, version)
+                    .await
+                    .map_err(|e| LifecycleError::Database(e.to_string()))?;
+                self.forget(client);
+                tracing::error!(
+                    client = %client,
+                    failure_code = FAILURE_DATE_TOO_NEAR,
+                    "client lifecycle: the purge is due and nobody has confirmed its near date; it waits for an operator"
+                );
+            }
             return Ok(StartPurgeOutcome::Done);
         }
         if c.exported_at.is_none() && c.purge_forced_by.is_none() {

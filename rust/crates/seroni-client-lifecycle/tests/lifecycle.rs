@@ -2407,3 +2407,35 @@ async fn startup_refuses_protected_fields_without_the_protector() {
     // With the protector it builds.
     assert_eq!(build_with_protection(true, true, false).await, None);
 }
+
+#[tokio::test]
+async fn a_near_date_waits_also_when_another_run_cleared_its_failure() {
+    let mut rig = start_rig(RigOptions::default()).await;
+    let acme = cid("acme");
+    rig.platform.serve(&acme);
+    rig.platform.run().await.unwrap();
+    let near = rig.clock.now() + SignedDuration::from_hours(10 * 24);
+    rig.platform.offboard(&acme, near);
+    rig.platform.run().await.unwrap();
+    // as the end of a suspension's run does that failed before
+    sqlx::query("UPDATE fw_clients SET failure_code = NULL, failure_at = NULL")
+        .execute(rig.db.pool())
+        .await
+        .unwrap();
+    rig.advance_days(31).await;
+    rig.platform.run().await.unwrap();
+    let row = rig.registry.state(&acme).await.unwrap().unwrap();
+    assert_eq!(row.state, ClientState::Offboarding);
+    assert_eq!(row.failure_code.as_deref(), Some(FAILURE_DATE_TOO_NEAR));
+    sqlx::query("UPDATE fw_clients SET failure_code = 'HOOK_FAILED'")
+        .execute(rig.db.pool())
+        .await
+        .unwrap();
+    rig.registry
+        .confirm_purge_date(&op_ctx(), &acme)
+        .await
+        .unwrap();
+    rig.platform.run().await.unwrap();
+    let row = rig.registry.state(&acme).await.unwrap().unwrap();
+    assert_eq!(row.state, ClientState::Purged);
+}

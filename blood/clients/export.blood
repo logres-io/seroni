@@ -25,7 +25,14 @@ pub struct ExportView { pub run: seroni.longrun.RunView, pub files: Vec<ExportFi
 @derive(std.Json)
 priv struct ExportAsked { @std.Json(omit_empty: true) offboardingId: Option<str> = .None }
 @derive(std.Json)
-priv struct ExportedTo { hook: i64 = 0, @std.Json(omit_empty: true) inner: Option<std.json.Value> = .None, files: Vec<ExportFile> = [] }
+priv struct ExportedTo {
+    /// The names of the hooks that are done.
+    done: Vec<str> = [],
+    /// The hook that `inner` belongs to.
+    at: str = "",
+    @std.Json(omit_empty: true) inner: Option<std.json.Value> = .None,
+    files: Vec<ExportFile> = [],
+}
 @derive(std.Json)
 priv struct Exported { manifest: str, files: i64, bytes: i64 }
 
@@ -67,8 +74,10 @@ priv fn export_step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step)
     let to_do = [h.clone() for h in Hooks.all() if h.at == .Export]
     let p = s.checkpoint<ExportedTo>()? ?? ExportedTo {}
     let total = to_do.len().to_i64()
-    if p.hook < total {
-        let h = to_do[p.hook.to_u64()].clone()
+    let next: Option<Hook> = .None
+    for h in to_do { if next.is_none() && !p.done.contains(h.name) { next = .Some(h.clone()) } }
+    if next is .Some(h) {
+        if p.at != h.name { p.at = h.name.clone(); p.inner = .None }
         let inner: Option<str> = if p.inner is .Some(v) { .Some(std.json.encode(v)) } else { .None }
         let did = Hooks.step(mut tx, cx, HookStep { at: .Export, name: h.name.clone(), client: c, raw_checkpoint: inner, run: s.run.clone(), number: s.number })?
         for f in did.files {
@@ -83,10 +92,10 @@ priv fn export_step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.longrun.Step)
         }
         match did.way {
             .More { checkpoint } => p.inner = .Some(std.json.decode<std.json.Value>(checkpoint) catch { e => fail seroni.longrun.failed("the checkpoint of the hook ${h.name} is no JSON: $e") })
-            .Finished { count: _ } => { p.hook += 1; p.inner = .None }
+            .Finished { count: _ } => { p.done.push(h.name.clone()); p.at = ""; p.inner = .None }
             .GaveUp { code, message } => return seroni.longrun.stop(if code.is_empty() || code.len() > 100 { "HOOK_FAILED" } else { code }, message)
         }
-        return seroni.longrun.go_on(p, p.hook, total)
+        return seroni.longrun.go_on(p, std.num.min(p.done.len().to_i64(), total), total)
     }
     let key = manifest_key(cx.client, s.run)?
     let list = Manifest { client: cx.client.clone(), run: s.run.clone(), createdAt: seroni.instant_text(now()), files: p.files.clone() }
