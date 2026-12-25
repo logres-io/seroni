@@ -295,8 +295,10 @@ func keysDoNotCollide(t *testing.T, e Env) {
 func withRefreshes(t *testing.T, e Env) {
 	k := key(t, "with-refresh")
 	var busyDuring atomic.Bool
-	res, err := locks.With(t.Context(), e.Lock, k, 300*time.Millisecond, 0, func(ctx context.Context, lease locks.Lease) (int64, error) {
-		time.Sleep(900 * time.Millisecond) // three lease lengths
+	// Not shorter: a busy machine that stalls for most of the lease loses it, and rightly so.
+	const leaseLength = time.Second
+	res, err := locks.With(t.Context(), e.Lock, k, leaseLength, 0, func(ctx context.Context, lease locks.Lease) (int64, error) {
+		time.Sleep(3 * leaseLength)
 		r, err := e.Lock.TryAcquire(ctx, k, time.Second)
 		if err == nil {
 			_, busy := r.(locks.Busy)
