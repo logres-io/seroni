@@ -10,7 +10,7 @@ writes, because the port is not released.
 | `core` (`seroni`) | ids, errors, the request context |
 | `config` (`seroni.config`) | declared settings, `.env` files, every problem at once |
 | `data` (`seroni.data`) | use cases, the runner, the outbox, migrations; PostgreSQL |
-| `data-settings` (`seroni.data.settings`) | the `database.instances.main.*` settings, as `logres init --framework` writes them, and the pool they ask for |
+| `data-settings` (`seroni.data.settings`) | the `database.instances.main.*` settings, as `logres init --framework` writes them, and the pool they ask for. A password goes out as it is only over TLS, with `sslmode=disable` in the URL, or to the developer's own machine when `APP_ENV` is `local` or `test` |
 | `http` (`seroni.http`) | routes with their access rule, checked parameters and bodies, the error envelope, OpenAPI, rate limits, CORS, idempotency keys, the server |
 | `background` (`seroni.background`) | how the loops beside the server are doing: a health check and metrics |
 | `http-settings` (`seroni.http.settings`) | the `http.cors.*`, `http.metrics.*`, `app.metrics.*` and `app.health.*` settings |

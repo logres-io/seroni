@@ -78,6 +78,11 @@ priv fn connection_of(values: seroni.config.Values) -> pg.Config fails { Wrong }
     if c.database == NOBODY || c.database == c.user { if !rest[host_end..].starts_with("/${c.database}") { fail wrong("$URL names no database") } }
     if !user.is_empty() { c.user = user }
     if !password.reveal().is_empty() { c.password = password.reveal() }
+    // The PostgreSQL that `logres start` runs asks for the password as it is, and has no TLS. Blood sends one so only when TLS is off by
+    // name. On a developer's machine it does not leave the machine; anywhere else the URL has to say it.
+    let here = c.host == "localhost" || c.host == "127.0.0.1"
+    let developing = values.environment == "local" || values.environment == "test"
+    if here && developing && !url.contains("sslmode=") { c.sslmode = .Disable }
     c
 }
 priv const NOT_A_URL: str = "database.instances.main.url must be jdbc:postgresql://host[:port]/db, postgres://host/db or postgresql://host/db"

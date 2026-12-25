@@ -41,3 +41,19 @@ test "the URL without a password is in the committed .env, and the password only
     let wrong = seroni.config.File { path: ".env", text: "${committed.text}DATABASE_INSTANCES_MAIN_PASSWORD=pw\n" }
     assert (try seroni.config.load(seroni.config.Sources { env, files: [wrong] }, seroni.data.settings.database(), seroni.config.Rules {})) is .Err(_)
 }
+
+priv fn tls_of(app_env: str, url: str) -> pg.SslMode fails { seroni.config.Problems, seroni.data.settings.BadDatabase } {
+    let env: Map<str, str> = Map.new()
+    env.insert("APP_ENV", app_env.clone())
+    env.insert("DATABASE_INSTANCES_MAIN_URL", url.clone())
+    let values = seroni.config.load(seroni.config.Sources { env }, seroni.data.settings.database(), seroni.config.Rules {})?
+    seroni.data.settings.pool_of(values, 2)?.pg.sslmode
+}
+
+test "TLS is off without a word only for a database on a developer's own machine" {
+    assert tls_of("local", "postgres://ada:x@localhost/shop")? is .Disable
+    assert tls_of("test", "jdbc:postgresql://ada:x@127.0.0.1:15432/shop")? is .Disable
+    assert tls_of("local", "postgres://ada:x@localhost/shop?sslmode=require")? is .Require
+    assert tls_of("local", "postgres://ada:x@db.example/shop")? is .Prefer
+    assert tls_of("production", "postgres://ada:x@localhost/shop")? is .Prefer
+}
