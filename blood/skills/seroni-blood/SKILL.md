@@ -256,6 +256,8 @@ branches, use a workflow.
 - For a file that a partner signed with SAP or OpenSSL (`.p7s`, `.p7m`) use `seroni.filesign.cms`: `verify_detached` or `verify_attached` with a `Trust` that has the
   partner's certificate in `pinned` or their authority in `roots`. After `verify_attached` use only the file that it returns. Do not set `sha1` or `at_signing` to make a
   refused file pass.
+- For one that was signed with OpenPGP (`.asc`, `.sig`, `.pgp`, `.gpg`) use `seroni.filesign.pgp`: `key_ring` reads the partner's public key, then `verify_detached` or
+  `verify_inline`. Put the fingerprint that the partner confirmed into `fingerprints`. After `verify_inline` use only the file that it returns.
 
 ## Data about people
 

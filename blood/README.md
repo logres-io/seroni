@@ -21,6 +21,7 @@ writes, because the port is not released.
 | `doclinks` (`seroni.doclinks`) | a link in a mail that gives its holder one document, without a sign-in |
 | `filesign` (`seroni.filesign`) | signed exports, as a file with a manifest or as one ZIP, and the check of signed files of others |
 | `filesign-cms` (`seroni.filesign.cms`) | the check of files that a partner signed with CMS (PKCS#7), as SAP and OpenSSL do |
+| `filesign-pgp` (`seroni.filesign.pgp`) | the check of files that a partner signed with OpenPGP, as GnuPG and SAP Integration Suite do |
 | `protect` (`seroni.protect`) | fields about people that only their client's key opens, and erasure by destroying that key |
 | `settings` (`seroni.settings`) | settings that differ from client to client |
 | `flags` (`seroni.flags`), `flags-database` | feature flags: what the code declares, the rules by which an operator changes it, the PostgreSQL tables every language shares, and the API to change them |
@@ -858,18 +859,35 @@ for f in got.files { … }   // each of them was signed and is unchanged, and no
 STRUST exports, or for that of their own authority, and compare its fingerprint by telephone:
 
 ```blood
-let trust = cms.Trust { pinned: cms.certificates(pem)? }        // or roots: the partner's authority
-let who = cms.verify_detached(signature, file, trust)?          // the signature came beside the file, as .p7s or .sig
-let (who, file) = cms.verify_attached(envelope, trust)?         // the file is inside, a .p7m: use nothing but `file`
+let trust = seroni.filesign.cms.Trust { pinned: seroni.filesign.cms.certificates(pem)? }        // or roots: the partner's authority
+let who = seroni.filesign.cms.verify_detached(signature, file, trust)?          // the signature came beside the file, as .p7s or .sig
+let (who, file) = seroni.filesign.cms.verify_attached(envelope, trust)?         // the file is inside, a .p7m: use nothing but `file`
 ```
 
 - Nobody is believed who is not in `Trust`; the certificates of the operating system never are. DER, BER, PEM and base64 are all read.
 - `Refusal.reason` is one of the words that all languages use, and `detail` is for the log. `who.fingerprint` says which certificate it was.
-- For a file that is too large to hold, `push` its pieces into a `cms.Hashing` and give the result to `verify_digests`.
+- For a file that is too large to hold, `push` its pieces into a `seroni.filesign.cms.Hashing` and give the result to `verify_digests`.
 - The certificates must be valid now, or `at` the time you say. With `at_signing` it is the time that the signer claims, which proves nothing.
 - `sha1: true` is for an old SAP ECC that can do nothing else.
 - Keys are RSA from 2048 bits, P-256 or P-384. P-521, and RSA keys with a public exponent below 65537, are refused with `unsupported_alg`:
   Blood's TLS package has neither.
+
+**Files that a partner signed with OpenPGP** (GnuPG, SAP Integration Suite) are checked by `seroni.filesign.pgp`. The partner sends their public
+key, and you compare its fingerprint by telephone:
+
+```blood
+let trust = seroni.filesign.pgp.Trust { keys: seroni.filesign.pgp.key_ring(public_key)?, fingerprints: [partner_fingerprint] }
+let who = seroni.filesign.pgp.verify_detached(signature, file, trust)?   // the signature came beside the file, as .asc or .sig
+let (who, file) = seroni.filesign.pgp.verify_inline(message, trust)?     // the file is inside, readable or not: use nothing but `file`
+```
+
+- Only the keys in `Trust` are believed. There is no web of trust, and no key server is asked, so a partner who revokes a key must send it again.
+- A key counts only for what it says itself: it must be for signing, neither expired nor revoked, and every name and subkey in it must be signed by it.
+  A key to which somebody added something is left out as a whole.
+- `Refusal.reason` has the same words as for CMS. `who.fingerprint` is that of the main key, also when a subkey signed.
+- For a file that is too large to hold, `push` its pieces into `seroni.filesign.pgp.Checking.of(signature, trust)`, and believe nothing before `done`.
+- Of a readable text (`--clearsign`), spaces at the end of a line and the last line end are not signed, and so they are not in `file`.
+- Keys are RSA from 2048 bits, P-256, P-384 and Ed25519, of version 4 or 6. A self-signature with SHA-224 or SHA-3 is passed over: Blood does not have them.
 
 ## Data protection
 
@@ -1192,7 +1210,7 @@ A test provides `seroni.trace.Spans.None`.
 | `document-links/links.json` | every case | |
 | `filesign/fcsig-v1.json`, `zip-v1.json` | all 21 cases, 8 with another result | the policies `hybrid` and `pq` accept nothing without ML-DSA-65, so four genuine and four wrong files are refused with `policy_not_met`. The wrong ones are refused for the right reason under `classical` |
 | `filesign/cms-*.json` | every case | |
-| `filesign/pgp*.json` | not run | OpenPGP is not built |
+| `filesign/pgp*.json` | every case | |
 | `openapi/fixture.json`, `openapi/auth.json` | byte for byte, the fixture also with groups | |
 | `auth/mldsa-token.json` | RS256 as written | ML-DSA-65 tokens are refused with `alg` |
 
@@ -1213,7 +1231,7 @@ A test provides `seroni.trace.Spans.None`.
 - **An error status that the document does not list** is answered without a warning in the log.
 - **No ML-DSA-65.** Blood does not have it. The platform must sign this application's tokens with RS256.
 - **Files are signed with Ed25519 only.** Blood's TLS package can check the signatures of RS256 and not make them. The policies `hybrid` and `pq`
-  accept nothing. Files that others signed with OpenPGP cannot be checked yet, and in CMS no key on the curve P-521.
+  accept nothing. Of the files that others signed, those with a key on the curve P-521 cannot be checked.
 - **Blood's cryptography and TLS are unaudited**, TLS is 1.3 only, and it dials IPv4 only.
 - **A delivery's handler has no time limit.** Blood cannot stop one that runs, so give the database connection a
   `statement_timeout`. The platform gives up after 30 s and sends the job again.

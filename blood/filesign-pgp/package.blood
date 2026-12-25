@@ -1,0 +1,12 @@
+/// Checks files that somebody else signed with OpenPGP, as GnuPG and SAP Integration Suite do.
+Package {
+    name: "seroni.filesign.pgp"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Random]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.filesign.cms", caps: [.Clock, .Fs, .Random] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+}

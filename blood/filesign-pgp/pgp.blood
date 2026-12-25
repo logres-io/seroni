@@ -1,0 +1,193 @@
+/// Checks a file that another company signed with OpenPGP (RFC 4880 and 9580): with `gpg --detach-sign`, `--clearsign` or `--sign`, or with SAP
+/// Integration Suite. The contract is `docs/contracts/file-signing.md`, section 6.
+///
+/// Only the keys in `Trust` are believed. There is no web of trust, and no key server is asked.
+namespace seroni.filesign.pgp
+
+/// The largest signature of a file that comes beside it.
+pub const MAX_DETACHED: u64 = 262144
+
+@derive(Copy, Eq, Show)
+pub enum Reason { TooLarge, Malformed, NoTrustAnchor, UntrustedSigner, UnsupportedAlg, InvalidSignature, PinMismatch }
+/// The same words in every language, for logs and for telling the sender.
+pub fn Reason.code(r: Reason) -> str {
+    match r {
+        .TooLarge => "envelope_too_large", .Malformed => "malformed", .NoTrustAnchor => "no_trust_anchor", .UntrustedSigner => "untrusted_signer"
+        .UnsupportedAlg => "unsupported_alg", .InvalidSignature => "invalid_signature", .PinMismatch => "pin_mismatch"
+    }
+}
+/// Why a file is not accepted. `detail` is for the log.
+@derive(Eq, Show)
+pub struct Refusal { pub reason: Reason, pub detail: str }
+fn refusal(reason: Reason, detail: str) -> Refusal { Refusal { reason, detail: detail.clone() } }
+/// For an answer to whoever sent the file.
+pub fn Refusal.error(r: Refusal) -> seroni.Error { seroni.validation("FILE_SIGNATURE_REFUSED", "The signature of the file is not accepted.").with_detail("reason", r.reason.code()) }
+
+/// Whom to believe.
+pub struct Trust {
+    pub keys: KeyRing,
+    /// When it is not empty, the signer's main key must have one of these fingerprints besides.
+    pub fingerprints: Vec<str> = [],
+    /// The time at which keys and signatures must be valid. Now, when it is not given.
+    pub at: Option<std.time.Timestamp> = .None,
+    /// Accept SHA-1, for an old partner that can do nothing else.
+    pub sha1: bool = false,
+    /// The largest file with its signature around it, also when it is unpacked.
+    pub max_inline: u64 = 67108864,
+}
+/// Who signed. The fingerprint is that of the main key, also when a subkey signed.
+@derive(Eq, Show)
+pub struct Signed { pub fingerprint: str, pub key_id: str, pub names: Vec<str> }
+
+/// Checks a file whose signature came beside it, as `.asc` or `.sig`.
+pub fn verify_detached(signature: [u8], file: [u8], trust: Trust) -> Signed needs { std.sys.Clock } fails { Refusal } {
+    let c = Checking.of(signature, trust)?
+    c.push(file)
+    c.done()?
+}
+
+/// The same for a file that is too large to hold: give it all of it, piece by piece, and believe nothing before `done`.
+pub struct Checking { priv sig: Sig, priv found: Found, priv trust: Trust, priv state: State, priv after_cr: bool }
+/// Only the one that `hash` names is used.
+priv struct State { hash: seroni.filesign.cms.Hash, a: std.crypto.Sha1, b: std.crypto.Sha256, c: std.crypto.Sha384, d: std.crypto.Sha512 }
+priv fn State.of(hash: seroni.filesign.cms.Hash) -> State { State { hash, a: std.crypto.Sha1.new(), b: std.crypto.Sha256.new(), c: std.crypto.Sha384.new(), d: std.crypto.Sha512.new() } }
+priv fn State.push(mut s: State, bytes: [u8]) { match s.hash { .Sha1 => s.a.update(bytes), .Sha256 => s.b.update(bytes), .Sha384 => s.c.update(bytes), .Sha512 => s.d.update(bytes) } }
+priv fn State.done(mut s: State) -> Vec<u8> {
+    match s.hash { .Sha1 => std.slice.to_vec(s.a.finish()), .Sha256 => std.slice.to_vec(s.b.finish()), .Sha384 => std.slice.to_vec(s.c.finish()), .Sha512 => std.slice.to_vec(s.d.finish()) }
+}
+
+pub fn Checking.of(signature: [u8], trust: Trust) -> Checking fails { Refusal } {
+    if signature.len > MAX_DETACHED { fail refusal(.TooLarge, "the signature has ${signature.len} bytes") }
+    let bytes = if begins(trimmed(signature), "-----BEGIN PGP SIGNATURE-----") { only_armor(signature, "PGP SIGNATURE") catch { e => fail refusal(.Malformed, "the signature cannot be read: ${e.why}") } } else { std.slice.to_vec(signature) }
+    begin(chosen(bytes, trust)?, trust)?
+}
+pub fn Checking.push(mut c: Checking, bytes: [u8]) {
+    // Of a text, every line is signed as if it ended with CRLF.
+    if c.sig.kind != 0x01 { c.state.push(bytes); return }
+    let out: Vec<u8> = Vec.with_capacity<u8>(bytes.len)
+    for b in bytes {
+        if b == '\n' && !c.after_cr { out.push('\r') }
+        out.push(b)
+        c.after_cr = b == '\r' && !c.after_cr
+    }
+    c.state.push(out.view_of())
+}
+pub fn Checking.done(mut c: Checking) -> Signed needs { std.sys.Clock } fails { Refusal } {
+    c.state.push(c.sig.trailer().view_of())
+    if !made_by(c.found.key(), c.sig, c.state.done()) { fail refusal(.InvalidSignature, "the signature is not one of this key over this file") }
+    let now = (c.trust.at ?? std.sys.Clock.wall()).ns / 1000000000
+    let .Some(about) = c.found.holder.about else { fail refusal(.UnsupportedAlg, "the key is of a kind that is not accepted") }
+    if c.found.objection(about, c.sig, now) is .Some(why) { fail refusal(.InvalidSignature, why) }
+    allowed_hash(c.sig.hash_id, c.trust)?
+    let k = c.found.holder.key.clone()
+    if !c.trust.fingerprints.is_empty() && ![std.text.ascii_lower_str(f.replace(" ", "")) for f in c.trust.fingerprints].contains(k.fingerprint) { fail refusal(.PinMismatch, "the signer has the fingerprint ${k.fingerprint}") }
+    Signed { fingerprint: k.fingerprint.clone(), key_id: std.text.ascii_upper_str(k.id), names: [n.clone() for n in c.found.holder.names] }
+}
+
+/// Checks a file inside its signature, and gives the file. Use nothing but that. It may be a readable text with the signature below it, or a
+/// message, in base64 or not, compressed or not.
+pub fn verify_inline(message: [u8], trust: Trust) -> (Signed, Vec<u8>) needs { std.sys.Clock } fails { Refusal } {
+    if message.len > trust.max_inline { fail refusal(.TooLarge, "it has ${message.len} bytes") }
+    let start = trimmed(message)
+    if begins(start, "-----BEGIN PGP SIGNED MESSAGE-----") {
+        let c = clear_in(message) catch { e => fail refusal(.Malformed, "it cannot be read: ${e.why}") }
+        return (finish(begin(chosen(c.signature, trust)?, trust)?, c.signed)?, c.text)
+    }
+    let bytes = if begins(start, "-----BEGIN PGP MESSAGE-----") { only_armor(message, "PGP MESSAGE") catch { e => fail refusal(.Malformed, "it cannot be read: ${e.why}") } } else { std.slice.to_vec(message) }
+    let all = unpacked(bytes.view_of(), trust.max_inline)?
+    // Who signs, the file, and the signatures in reverse order. Every one is over the file itself; as in Go the innermost counts.
+    let n: u64 = 0
+    while n < all.len() && all[n].tag == ONE_PASS { n += 1 }
+    if n == 0 || n == all.len() { fail refusal(.Malformed, "it is not signed") }
+    if all[n].tag != LITERAL { fail refusal(.Malformed, "there is no file in it") }
+    if all.len() != 2 * n + 1 { fail refusal(.Malformed, "it has not one signature for each signer") }
+    for i in n + 1..all.len() { if all[i].tag != SIGNATURE { fail refusal(.Malformed, "it has not one signature for each signer") } }
+    let said = one_pass(all[n - 1].body)?
+    for i in 0..n - 1 { if one_pass(all[i].body)?.last { fail refusal(.InvalidSignature, "a signer follows the last one") } }
+    allowed_hash(said.hash_id, trust)?
+    let sig = signature_in(all[n + 1].body) catch { e => fail refusal(.Malformed, "its signature cannot be read: ${e.why}") }
+    allowed_hash(sig.hash_id, trust)?
+    if said.hash_id != sig.hash_id { fail refusal(.InvalidSignature, "its signature is not of the kind that it says") }
+    if trust.keys.signer(sig) is .Some(found) {
+        if found.key().id != said.key_id { fail refusal(.InvalidSignature, "its signature is not by the signer that it names") }
+    } else {
+        for i in n + 2..all.len() {
+            let outer = signature_in(all[i].body) catch { _ => continue }
+            if trust.keys.signer(outer) is .Some(_) { fail refusal(.InvalidSignature, "the innermost signer is not one of the keys") }
+        }
+    }
+    let file = literal(all[n].body) catch { e => fail refusal(.Malformed, "its file cannot be read: ${e.why}") }
+    (finish(begin(sig, trust)?, file)?, file)
+}
+priv fn finish(c: Checking, file: Vec<u8>) -> Signed needs { std.sys.Clock } fails { Refusal } {
+    let c = c.clone()
+    c.push(file.view_of())
+    c.done()?
+}
+priv fn unpacked(bytes: [u8], max: u64) -> Vec<Packet> fails { Refusal } {
+    let all = packets_in(bytes) catch { e => fail refusal(.Malformed, "it cannot be read: ${e.why}") }
+    if all.is_empty() || all[0].tag != COMPRESSED { return all }
+    if all.len() > 1 { fail refusal(.Malformed, "something that is not signed stands after it") }
+    let body = all[0].body.view_of()
+    if body.len == 0 { fail refusal(.Malformed, "it is empty") }
+    let options = std.compress.deflate.Options { max_out: max }
+    let inner = match body[0] {
+        0 => std.slice.to_vec(body[1..])
+        1 => std.compress.deflate.inflate(body[1..], options) catch { e => fail not_unpacked(e) }
+        2 => std.compress.deflate.inflate_zlib(body[1..], options) catch { e => fail not_unpacked(e) }
+        _ => fail refusal(.UnsupportedAlg, "it is compressed in a way that is not known here (${body[0]})")
+    }
+    packets_in(inner.view_of()) catch { e => fail refusal(.Malformed, "it cannot be read: ${e.why}") }
+}
+priv fn not_unpacked(e: std.compress.deflate.Error) -> Refusal { if e == .OutputTooLarge { refusal(.TooLarge, "it is too large when it is unpacked") } else { refusal(.Malformed, "it cannot be unpacked") } }
+
+priv struct OnePass { hash_id: u8, key_id: str, last: bool }
+priv fn one_pass(body: Vec<u8>) -> OnePass fails { Refusal } { one_pass_in(body) catch { e => fail refusal(.Malformed, "a signer cannot be read: ${e.why}") } }
+priv fn one_pass_in(body: Vec<u8>) -> OnePass fails { Broken } {
+    let r = Reader.of(body.view_of())
+    let version = r.byte()?
+    if version != 3 && version != 6 { fail broken("it has the version $version") }
+    let (_, hash_id, _) = (r.byte()?, r.byte()?, r.byte()?)
+    if version == 6 { let _ = r.take(r.number(1)?)? }
+    let key_id = std.enc.hex_str(r.take(8)?.view_of())
+    if version == 6 { let _ = r.take(24)? }
+    let last = r.byte()? != 0
+    if r.left() > 0 { fail broken("it is too long") }
+    OnePass { hash_id, key_id, last }
+}
+priv fn literal(body: Vec<u8>) -> Vec<u8> fails { Broken } {
+    let r = Reader.of(body.view_of())
+    let _ = r.byte()?
+    let _ = r.take(r.number(1)?)?
+    let _ = r.number(4)?
+    r.rest()
+}
+
+/// Of several signatures the first by a key that is known.
+priv fn chosen(bytes: Vec<u8>, trust: Trust) -> Sig fails { Refusal } {
+    if trust.keys.holders.is_empty() { fail refusal(.NoTrustAnchor, "Trust has no keys") }
+    let all = packets_in(bytes.view_of()) catch { e => fail refusal(.Malformed, "the signature cannot be read: ${e.why}") }
+    if all.is_empty() { fail refusal(.Malformed, "there is no signature") }
+    for p in all {
+        if p.tag != SIGNATURE { fail refusal(.Malformed, "there is something else than a signature") }
+        match (try signature_in(p.body)) {
+            .Ok(s) => if trust.keys.signer(s) is .Some(_) { return s }
+            .Err(e) => if !e.skip { fail refusal(.Malformed, "the signature cannot be read: ${e.why}") }
+        }
+    }
+    fail refusal(.UntrustedSigner, "the signature is by none of the keys")
+}
+priv fn allowed_hash(id: u8, trust: Trust) fails { Refusal } {
+    let .Some(h) = hash_of(id) else { fail refusal(.UnsupportedAlg, "a hash is of a kind that is not accepted ($id)") }
+    if h == .Sha1 && !trust.sha1 { fail refusal(.UnsupportedAlg, "SHA-1 is not accepted unless Trust says so") }
+}
+priv fn begin(sig: Sig, trust: Trust) -> Checking fails { Refusal } {
+    let .Some(found) = trust.keys.signer(sig) else { fail refusal(.UntrustedSigner, "the signature is by none of the keys") }
+    if !found.key().usable() || !found.holder.key.usable() { fail refusal(.UnsupportedAlg, "the key is too short, or of a kind that is not accepted") }
+    // The others say something about a key. Taken for one over a file, it would make the bytes of that key pass as a signed file.
+    if sig.kind > 0x01 { fail refusal(.InvalidSignature, "the signature is not for files") }
+    let .Some(h) = sig.hash else { fail refusal(.UnsupportedAlg, "a hash is of a kind that is not accepted (${sig.hash_id})") }
+    let state = State.of(h)
+    state.push(sig.salt.view_of())
+    Checking { sig: sig.clone(), found, trust: trust.clone(), state, after_cr: false }
+}

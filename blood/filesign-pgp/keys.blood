@@ -1,0 +1,180 @@
+/// Public keys, and what they say about themselves (RFC 9580, 10.1).
+namespace seroni.filesign.pgp
+
+/// The public keys that a partner sent.
+pub struct KeyRing { priv holders: Vec<Holder> }
+struct Subkey { key: Key, binding: Sig, revoked: Vec<Sig> }
+struct Holder {
+    key: Key, names: Vec<str>, subkeys: Vec<Subkey>,
+    /// What the main key says about itself. It is `.None` when nothing that this key signed can be checked here.
+    about: Option<Sig>,
+    revoked: Vec<Sig>,
+}
+
+/// Reads keys as `gpg --export` writes them, with or without `--armor`. A key that cannot be read, or that has something in it which its owner
+/// did not sign, is left out: anybody can add to a public key.
+pub fn key_ring(file: [u8]) -> KeyRing fails { Refusal } {
+    let all: Vec<Packet> = []
+    let rest = trimmed(file)
+    if rest.len == 0 { fail refusal(.Malformed, "there is no key") }
+    if begins(rest, "-----BEGIN PGP PUBLIC KEY BLOCK-----") {
+        while rest.len > 0 {
+            let a = armor_in(rest) catch { e => fail refusal(.Malformed, "a key cannot be read: ${e.why}") }
+            if a.kind != "PGP PUBLIC KEY BLOCK" { fail refusal(.Malformed, "a ${a.kind} is no public key") }
+            add(a.body.view_of(), mut all)?
+            rest = trimmed(part(rest, a.rest))
+        }
+    } else { add(file, mut all)? }
+    let out = KeyRing { holders: [] }
+    let why = "there is no key"
+    let from: u64 = 0
+    while from < all.len() {
+        if all[from].tag != PUBLIC_KEY { from += 1; continue }
+        let to = from + 1
+        while to < all.len() && all[to].tag != PUBLIC_KEY { to += 1 }
+        match (try holder_in(all, from, to)) { .Ok(h) => out.holders.push(h), .Err(e) => { why = e.why.clone() } }
+        from = to
+    }
+    if out.holders.is_empty() { fail refusal(.Malformed, "no key can be used: $why") }
+    out
+}
+priv fn add(bytes: [u8], mut all: Vec<Packet>) fails { Refusal } {
+    let some = packets_in(bytes) catch { e => fail refusal(.Malformed, "a key cannot be read: ${e.why}") }
+    for p in some { all.push(Packet { tag: p.tag, body: p.body.clone() }) }
+}
+/// The fingerprints, which are what one compares by telephone.
+pub fn KeyRing.fingerprints(r: KeyRing) -> Vec<str> { [h.key.fingerprint.clone() for h in r.holders] }
+
+/// The signatures that stand from `at` on.
+priv fn signatures_from(all: Vec<Packet>, mut at: u64, to: u64) -> Vec<Sig> fails { Broken } {
+    let out: Vec<Sig> = []
+    while at < to && all[at].tag != USER_ID && all[at].tag != PUBLIC_SUBKEY {
+        if all[at].tag == SIGNATURE {
+            match (try signature_in(all[at].body)) { .Ok(s) => if s.hash is .Some(_) { out.push(s) }, .Err(e) => if !e.skip { fail e } }
+        }
+        at += 1
+    }
+    out
+}
+priv fn is_good(k: Key, s: Sig, parts: Vec<Vec<u8>>) -> bool {
+    let h = s.hash ?? return false
+    let all = s.salt.clone()
+    for p in parts { all.push_bytes(p.view_of()) }
+    all.push_bytes(s.trailer().view_of())
+    made_by(k, s, h.digest(all.view_of()))
+}
+priv fn is_newer(s: Sig, than: Option<Sig>) -> bool { match than { .Some(t) => (s.created ?? 0) > (t.created ?? 0), .None => true } }
+
+priv struct Name { text: str, about: Option<Sig>, revoked: Vec<Sig> }
+priv fn holder_in(all: Vec<Packet>, from: u64, to: u64) -> Holder fails { Broken } {
+    let main = key_in(all[from].body)?
+    if !main.usable() {
+        let names: Vec<str> = []
+        for i in from + 1..to { if all[i].tag == USER_ID { names.push(std.text.from_utf8_lossy(all[i].body.view_of())) } }
+        return Holder { key: main, names, subkeys: [], about: .None, revoked: [] }
+    }
+    let itself = main.hashed()
+    let names: Vec<Name> = []
+    let out = Holder { key: main.clone(), names: [], subkeys: [], about: .None, revoked: [] }
+    let direct: Option<Sig> = .None
+    let at = from + 1
+    for s in signatures_from(all, mut at, to)? {
+        if s.kind == 0x20 {
+            if !is_good(main, s, [itself.clone()]) { fail broken("a revocation is not of its key") }
+            out.revoked.push(s.clone())
+        } else if s.kind == 0x1f && s.is_by(main) && is_newer(s, direct) { direct = .Some(s.clone()) }
+    }
+    while at < to {
+        let packet = Packet { tag: all[at].tag, body: all[at].body.clone() }
+        at += 1
+        if packet.tag == USER_ID {
+            let signed: Vec<u8> = [0xb4]
+            push_number(packet.body.len(), 4, mut signed)
+            signed.push_bytes(packet.body.view_of())
+            let n = Name { text: std.text.from_utf8_lossy(packet.body.view_of()), about: .None, revoked: [] }
+            let known = false
+            for s in signatures_from(all, mut at, to)? {
+                if !(s.kind >= 0x10 && s.kind <= 0x13) && s.kind != 0x30 { fail broken("a name has a signature of the wrong kind") }
+                // What others say about this person.
+                if !s.is_by(main) { continue }
+                if !is_good(main, s, [itself.clone(), signed.clone()]) { fail broken("a name is not signed by its key") }
+                known = true
+                if s.kind == 0x30 { n.revoked.push(s.clone()) } else if is_newer(s, n.about) { n.about = .Some(s.clone()) }
+            }
+            if known { names = [m.clone() for m in names if m.text != n.text]; names.push(n) }
+            continue
+        }
+        let k = match (try key_in(packet.body)) { .Ok(k) => k, .Err(e) => { if !e.skip { fail e }; let _ = signatures_from(all, mut at, to)?; continue } }
+        out.subkeys.push(subkey_in(main, k, signatures_from(all, mut at, to)?)?)
+    }
+    if main.version == 6 {
+        if direct is .Some(s) { if is_good(main, s, [itself.clone()]) { out.about = .Some(s.clone()) } }
+    } else if speaker(names) is .Some(n) {
+        out.about = n.about.clone()
+        for s in n.revoked { out.revoked.push(s.clone()) }
+    }
+    if out.about is .None { fail broken("the key says nothing about itself") }
+    out.names = [n.text.clone() for n in names]
+    out
+}
+priv fn subkey_in(main: Key, key: Key, all: Vec<Sig>) -> Subkey fails { Broken } {
+    let signed: Vec<Vec<u8>> = [main.hashed(), key.hashed()]
+    let (binding, revoked): (Option<Sig>, Vec<Sig>) = (.None, [])
+    for s in all {
+        if s.kind != 0x18 && s.kind != 0x28 { fail broken("a subkey has a signature of the wrong kind") }
+        if !is_good(main, s, signed) { fail broken("a subkey is not signed by its key") }
+        // Else a key could take the subkey of somebody else for its own.
+        if s.may_sign() && key.usable() && (s.cross.is_empty() || !is_good(key, s.cross[0], signed)) { fail broken("a subkey for signatures did not sign its key") }
+        if s.kind == 0x28 { revoked.push(s.clone()) } else if is_newer(s, binding) { binding = .Some(s.clone()) }
+    }
+    Subkey { key: key.clone(), binding: binding ?? fail broken("a subkey is not signed by its key"), revoked }
+}
+/// The name whose signature speaks for the key: not revoked, then marked as the first, then the newest.
+priv fn speaker(names: Vec<Name>) -> Option<Name> {
+    let best: Option<Name> = .None
+    for n in names { if best is .Some(b) { if is_before(n, b) { best = .Some(n.clone()) } } else { best = .Some(n.clone()) } }
+    best
+}
+priv fn is_before(n: Name, b: Name) -> bool {
+    if n.revoked.len() != b.revoked.len() { return n.revoked.len() < b.revoked.len() }
+    let .Some(new) = n.about else { return false }
+    let .Some(old) = b.about else { return true }
+    if new.primary != old.primary { new.primary } else { is_newer(new, b.about) }
+}
+
+/// The key that a signature names, when it may sign files.
+struct Found { holder: Holder, subkey: Option<Subkey> }
+fn Found.key(f: Found) -> Key { match f.subkey { .Some(s) => s.key.clone(), .None => f.holder.key.clone() } }
+fn KeyRing.signer(r: KeyRing, s: Sig) -> Option<Found> {
+    for h in r.holders {
+        if s.is_by(h.key) && (match h.about { .Some(a) => a.may_sign(), .None => true }) { return .Some(Found { holder: h.clone(), subkey: .None }) }
+        for k in h.subkeys { if s.is_by(k.key) && k.binding.may_sign() { return .Some(Found { holder: h.clone(), subkey: .Some(k.clone()) }) } }
+    }
+    .None
+}
+
+priv fn is_over(s: Sig, now: i64) -> bool {
+    let .Some(from) = s.created else { return false }
+    from > now || (match s.lasts { .Some(n) => now > from + n, .None => false })
+}
+priv fn is_key_over(k: Key, about: Sig, now: i64) -> bool { k.created > now || (match about.key_lasts { .Some(n) => now > k.created + n, .None => false }) }
+/// One whose secret became known is revoked for the time before that too.
+priv fn is_revoked(all: Vec<Sig>, now: i64) -> bool { for s in all { if s.reason == .Some(2) || !is_over(s, now) { return true } }; false }
+
+/// Why a right signature does not count at that time.
+fn Found.objection(f: Found, about: Sig, s: Sig, now: i64) -> Option<str> {
+    let all: Vec<Sig> = [s.clone(), about.clone()]
+    if f.subkey is .Some(k) {
+        all.push(k.binding.clone())
+        for c in k.binding.cross { all.push(c.clone()) }
+        if is_revoked(k.revoked, now) { return .Some("the key is revoked") }
+        if is_key_over(k.key, k.binding, now) { return .Some("the key is not valid at that time") }
+    }
+    if is_revoked(f.holder.revoked, now) { return .Some("the key is revoked") }
+    if is_key_over(f.holder.key, about, now) { return .Some("the key is not valid at that time") }
+    for x in all {
+        if x.notation { return .Some("a signature has a critical remark that is not known here") }
+        if is_over(x, now) { return .Some("a signature is not valid at that time") }
+    }
+    .None
+}

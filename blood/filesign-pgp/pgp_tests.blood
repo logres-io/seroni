@@ -1,0 +1,284 @@
+/// The files that every language accepts and refuses.
+namespace seroni.filesign.pgp
+
+@derive(std.Json)
+priv struct Case { name: str, inline: bool = false, publicKeyAsc: str = "", pinFingerprint: str = "", signatureBase64: str = "", messageBase64: str = "", payloadBase64: str = "", signer: str = "", allowLegacySha1: bool = false, expect: str }
+@derive(std.Json)
+priv struct Vector { description: str, now: str, publicKeyAsc: str = "", fingerprint: str = "", payloadBase64: str = "", cases: Vec<Case> }
+priv fn unbase(text: str) -> Vec<u8> { std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? [] }
+priv fn vector(path: str) -> Vector needs { std.sys.Fs } fails { Refusal } {
+    let text = std.sys.Fs.read_text("../conformance/filesign/$path") catch { _ => fail refusal(.Malformed, "no vector") }
+    std.json.decode<Vector>(text) catch { _ => fail refusal(.Malformed, "another vector") }
+}
+priv fn outcome(c: Case, file: Vec<u8>, trust: Trust) -> str needs { std.sys.Clock } {
+    let (sig, message) = (unbase(c.signatureBase64), unbase(c.messageBase64))
+    if !c.inline && message.is_empty() { return match (try verify_detached(sig.view_of(), file.view_of(), trust)) { .Ok(_) => "valid", .Err(e) => e.reason.code() } }
+    match (try verify_inline(if c.inline { sig.view_of() } else { message.view_of() }, trust)) {
+        .Ok((who, got)) => if got != file { "another file" } else if !c.signer.is_empty() && who.fingerprint != c.signer { "another signer" } else { "valid" }
+        .Err(e) => e.reason.code()
+    }
+}
+
+test "pgp.json, pgp-keys.json, pgp-messages.json, pgp-forms.json and pgp-rules.json" {
+    provide { std.sys.Host } {
+        for (path, count) in [("pgp.json", 7u64), ("pgp-keys.json", 12), ("pgp-messages.json", 8), ("pgp-forms.json", 47), ("pgp-rules.json", 24)] {
+            let v = vector(path)?
+            assert v.cases.len() == count
+            for c in v.cases {
+                let file = unbase(if c.payloadBase64.is_empty() { v.payloadBase64 } else { c.payloadBase64 })
+                let got = match (try key_ring(std.bytes.of_str(if c.publicKeyAsc.is_empty() { v.publicKeyAsc } else { c.publicKeyAsc }))) {
+                    .Ok(keys) => {
+                        if !v.fingerprint.is_empty() { assert keys.fingerprints() == [v.fingerprint.clone()] }
+                        let trust = Trust { keys, sha1: c.allowLegacySha1, at: .Some(std.time.parse_rfc3339(v.now)?) }
+                        if !c.pinFingerprint.is_empty() { trust.fingerprints = [c.pinFingerprint.clone()] }
+                        outcome(c, file, trust)
+                    }
+                    .Err(e) => "key ${e.detail}"
+                }
+                assert "${c.name}: $got" == "${c.name}: ${c.expect}"
+            }
+        }
+    }
+}
+
+priv struct Sample { keys: KeyRing, cases: Vec<Case>, at: std.time.Timestamp }
+priv fn forms() -> Sample needs { std.sys.Fs } fails { Refusal } {
+    let v = vector("pgp-forms.json")?
+    let some = [c.clone() for c in v.cases if c.name == "ed25519_detached"]
+    Sample { keys: key_ring(std.bytes.of_str(some[0].publicKeyAsc))?, cases: v.cases, at: std.time.parse_rfc3339(v.now) catch { _ => fail refusal(.Malformed, "no time") } }
+}
+priv fn Sample.case(s: Sample, name: str) -> (Vec<u8>, Vec<u8>) { for c in s.cases { if c.name == name { return (unbase(c.signatureBase64), unbase(c.payloadBase64)) } }; ([], []) }
+priv fn Sample.trust(s: Sample) -> Trust { Trust { keys: s.keys.clone(), at: .Some(s.at) } }
+priv fn detached(sig: Vec<u8>, file: Vec<u8>, trust: Trust) -> str needs { std.sys.Clock } { match (try verify_detached(sig.view_of(), file.view_of(), trust)) { .Ok(_) => "valid", .Err(e) => e.reason.code() } }
+priv fn inline(message: Vec<u8>, trust: Trust) -> str needs { std.sys.Clock } { match (try verify_inline(message.view_of(), trust)) { .Ok(_) => "valid", .Err(e) => e.reason.code() } }
+priv fn bytes_of(text: str) -> Vec<u8> { std.slice.to_vec(std.bytes.of_str(text)) }
+
+test "a large file can come in pieces, also when it is signed as a text" {
+    provide { std.sys.Host } {
+        let s = forms()?
+        for name in ["ed25519_detached", "text_signature", "text_signature_of_a_file_with_windows_lines"] {
+            let (sig, file) = s.case(name)
+            for size in [1u64, 7, 16, 17] {
+                let c = Checking.of(sig.view_of(), s.trust())?
+                let from: u64 = 0
+                while from < file.len() { let to = std.num.min(from + size, file.len()); c.push(file.view_of()[from..to]); from = to }
+                let who = c.done()?
+                assert who.fingerprint == s.keys.fingerprints()[0]
+                assert who.names == ["Acme ed25519 <ed25519@acme.example.test>"]
+                assert who.key_id == std.text.ascii_upper_str(who.fingerprint[24..].clone())
+            }
+        }
+    }
+}
+
+test "limits, pins and an empty Trust" {
+    provide { std.sys.Host } {
+        let s = forms()?
+        let (sig, file) = s.case("ed25519_detached")
+        let print = s.keys.fingerprints()[0].clone()
+        let spaced = "${std.text.ascii_upper_str(print[..20].clone())}  ${print[20..]}"
+        let t = s.trust()
+        t.fingerprints = ["00", spaced]
+        assert detached(sig, file, t) == "valid"
+        t.fingerprints = [print[..39].clone()]
+        assert detached(sig, file, t) == "pin_mismatch"
+        let none = s.trust()
+        none.keys = KeyRing { holders: [] }
+        assert detached(sig, file, none) == "no_trust_anchor"
+        let large: Vec<u8> = Vec.with_capacity<u8>(MAX_DETACHED + 1)
+        for _ in 0..MAX_DETACHED { large.push(0x20) }
+        assert detached(large, file, s.trust()) == "malformed"
+        large.push(0x20)
+        assert detached(large, file, s.trust()) == "envelope_too_large"
+        let (message, long) = s.case("message_of_unknown_length")
+        let small = s.trust()
+        small.max_inline = message.len()
+        assert inline(message, small) == "valid"
+        small.max_inline = message.len() - 1
+        assert inline(message, small) == "envelope_too_large"
+        // Small, but not what is in it: 100 kB of the same byte.
+        let zeros: Vec<u8> = Vec.with_capacity<u8>(100000)
+        for _ in 0..100000u64 { zeros.push(0) }
+        let bomb: Vec<u8> = [0xa3, 1]
+        bomb.push_bytes(std.compress.deflate.deflate(zeros.view_of()).view_of())
+        assert bomb.len() < 1000
+        small.max_inline = 99999
+        assert inline(bomb, small) == "envelope_too_large"
+        small.max_inline = 100000
+        assert inline(bomb, small) == "malformed"
+        let early = s.trust()
+        early.at = .Some(std.time.parse_rfc3339("2026-12-09T09:59:59Z")?)
+        assert detached(sig, file, early) == "invalid_signature"
+        early.at = .Some(std.time.parse_rfc3339("2026-12-09T10:00:00Z")?)
+        assert detached(sig, file, early) == "valid"
+    }
+}
+
+test "nothing that was damaged on the way is accepted, and nothing crashes" {
+    provide { std.sys.Host } {
+        let s = forms()?
+        for name in ["ed25519_detached", "p256_detached", "message_armored", "message_uncompressed", "ed25519_clearsigned"] {
+            let (sig, file) = s.case(name)
+            let whole = name.ends_with("_detached")
+            for i in 0..sig.len() {
+                let bad = sig.clone()
+                bad[i] = bad[i] ^ 0x01
+                let got = if whole { detached(bad, file, s.trust()) } else { match (try verify_inline(bad.view_of(), s.trust())) { .Ok((_, f)) => if f == file { "valid" } else { "another file" }, .Err(e) => e.reason.code() } }
+                assert got != "another file"
+                // Without the last line end it is whole.
+                if trimmed(sig.view_of()).len <= i { continue }
+                let short = std.slice.to_vec(sig.view_of()[..i])
+                assert (if whole { detached(short, file, s.trust()) } else { inline(short, s.trust()) }) != "valid"
+            }
+        }
+    }
+}
+
+test "text around base64 must be whole" {
+    let good = "-----BEGIN PGP SIGNATURE-----\nComment: a: b\n\nAQID\n=Z2GT\n-----END PGP SIGNATURE-----\n"
+    assert only_armor(std.bytes.of_str(good), "PGP SIGNATURE")? == [1, 2, 3]
+    assert only_armor(std.bytes.of_str(good.replace("\n", "\r\n")), "PGP SIGNATURE")? == [1, 2, 3]
+    let named: Vec<(str, str, str)> = [
+        ("SIGNATURE", "MESSAGE", "it is a PGP MESSAGE")
+        ("Comment: a: b", "Comment", "a line of its headers is malformed")
+        ("Comment: a: b", ": b", "a line of its headers is malformed")
+        ("AQID", "AQIE", "its checksum does not fit")
+        ("AQID", "AQ*D", "it is not base64")
+        ("AQID\n=", "=", "there is nothing in it")
+        ("-----END PGP SIGNATURE-----", "", "its end is missing")
+        ("-----END PGP SIGNATURE-----", "AQID\n-----END PGP SIGNATURE-----", "something stands between its checksum and its end")
+        ("-----END PGP SIGNATURE-----", "-----END PGP SIGNATURE-----\napproved", "something that is not signed stands after it")
+        ("-----BEGIN PGP", "approved\n-----BEGIN PGP", "it does not begin as PGP text does")
+    ]
+    for (from, to, why) in named {
+        let got = match (try only_armor(std.bytes.of_str(good.replace(from, to)), "PGP SIGNATURE")) { .Ok(_) => "read", .Err(e) => e.why }
+        assert "$from $to: $got" == "$from $to: $why"
+    }
+}
+
+priv fn packets_text(b: Vec<u8>) -> str {
+    match (try packets_in(b.view_of())) {
+        .Ok(all) => { let t = ""; for p in all { t = "$t${p.tag}:${std.enc.hex_str(p.body.view_of())} " }; t }
+        .Err(e) => e.why
+    }
+}
+test "packets of the old and the new form" {
+    assert packets_text([0x88, 1, 7, 0xc2, 2, 8, 9]) == "2:07 2:0809 "
+    assert packets_text([0x89, 0, 1, 7, 0x8a, 0, 0, 0, 1, 8, 0x8b, 9, 9]) == "2:07 2:08 2:0909 "
+    // In parts: 1, 2, and then 1 that ends it.
+    assert packets_text([0xcb, 0xe0, 1, 0xe1, 2, 3, 1, 4]) == "11:01020304 "
+    assert packets_text([0xcb, 0xff, 0, 0, 0, 1, 5]) == "11:05 "
+    assert packets_text([0x07]) == "it is not made of OpenPGP packets"
+    assert packets_text([0xc0, 0]) == "a packet has the kind 0"
+    assert packets_text([0xc2, 5, 1]) == "it ends too early"
+    assert packets_text([0xcb, 0xfe, 1]) == "it ends too early"
+}
+
+/// A signature of version 4 with these signed fields and those that are not signed.
+priv fn sig_body(kind: u8, signed: Vec<u8>, free: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = [4, kind, 22, 8, 0, signed.len().to_u8()]
+    out.push_bytes(signed.view_of())
+    out.push(0)
+    out.push(free.len().to_u8())
+    out.push_bytes(free.view_of())
+    out.push(1)
+    out.push(2)
+    out
+}
+priv fn field(kind: u8, data: Vec<u8>) -> Vec<u8> { let out: Vec<u8> = [data.len().to_u8() + 1, kind]; out.push_bytes(data.view_of()); out }
+priv fn sig_text(body: Vec<u8>) -> str { match (try signature_in(body)) { .Ok(_) => "read", .Err(e) => if e.skip { "passed over" } else { e.why } } }
+
+test "what a signature says about itself" {
+    let none: Vec<u8> = []
+    assert sig_text(sig_body(0, none, none)) == "read"
+    assert sig_text(sig_body(0, field(99, [1]), none)) == "read"
+    assert sig_text(sig_body(0, field(99 | 0x80, [1]), none)) == "passed over"
+    // Nobody signed that it is critical.
+    assert sig_text(sig_body(0, none, field(99 | 0x80, [1]))) == "read"
+    assert sig_text(sig_body(0, field(27 | 0x80, [1]), none)) == "read"
+    assert sig_text(sig_body(0, field(4, [0]), none)) == "passed over"
+    assert sig_text(sig_body(0, field(4, [1]), none)) == "read"
+    assert sig_text([3, 5, 0]) == "passed over"
+    assert sig_text(sig_body(0, [0], none)) == "a part of a signature is empty"
+    let inner = field(32, sig_body(CROSS, none, none))
+    assert signature_in(sig_body(0x18, inner, none))?.cross.len() == 1
+    assert signature_in(sig_body(0x18, none, inner))?.cross.len() == 1
+    let two = inner.clone()
+    two.push_bytes(inner.view_of())
+    assert sig_text(sig_body(0x18, two, none)) == "a signature has another one in it"
+    assert sig_text(sig_body(CROSS, inner, none)) == "a signature has another one in it"
+    assert sig_text(sig_body(0x18, field(32, sig_body(0x18, none, none)), none)) == "a signature has one of the wrong kind in it"
+    // What is signed counts, and not what stands beside it.
+    let (a, b): (Vec<u8>, Vec<u8>) = ([1, 1, 1, 1, 1, 1, 1, 1], [2, 2, 2, 2, 2, 2, 2, 2])
+    assert signature_in(sig_body(0, field(16, a), field(16, b)))?.issuer_id == .Some("0101010101010101")
+    assert signature_in(sig_body(0, none, field(16, b)))?.issuer_id == .Some("0202020202020202")
+    let print = fingerprint_of(1)
+    assert signature_in(sig_body(0, field(33, print), field(33, fingerprint_of(2))))?.issuer == .Some(std.enc.hex_str(print.view_of()[1..]))
+}
+priv fn fingerprint_of(b: u8) -> Vec<u8> { let out: Vec<u8> = [4]; for _ in 0..20u64 { out.push(b) }; out }
+
+test "a message holds one file and its signatures, and nothing else" {
+    provide { std.sys.Host } {
+        let s = forms()?
+        let (message, file) = s.case("message_uncompressed")
+        assert inline(message, s.trust()) == "valid"
+        let all = packets_in(message.view_of())?
+        assert all.len() == 3 && all[0].tag == ONE_PASS && all[1].tag == LITERAL && all[2].tag == SIGNATURE
+        let packed = joined(all, [0, 1, 2])
+        assert inline(packed, s.trust()) == "valid"
+        let orders: Vec<Vec<u64>> = [[0, 1], [1, 2], [0, 2], [0, 1, 1], [0, 1, 2, 1], [0, 1, 2, 2], [1, 0, 2], [0, 0, 1, 2], [2]]
+        for order in orders {
+            assert "$order: ${inline(joined(all, order), s.trust())}" == "$order: malformed"
+        }
+        // Compressed, with something that is not signed behind it.
+        let outer: Vec<u8> = [0xc8, 0xff]
+        push_number(packed.len() + 1, 4, mut outer)
+        outer.push(0)
+        outer.push_bytes(packed.view_of())
+        assert inline(outer, s.trust()) == "valid"
+        outer.push_bytes(joined(all, [1]).view_of())
+        assert inline(outer, s.trust()) == "malformed"
+        // The signer that it names first: version, kind, hash, algorithm, key, last.
+        let said = [Packet { tag: p.tag, body: p.body.clone() } for p in all]
+        let hash = said[0].body[2]
+        said[0].body[2] = if hash == 10 { 8 } else { 10 }
+        assert inline(joined(said, [0, 1, 2]), s.trust()) == "invalid_signature"
+        said[0].body[2] = 2
+        assert inline(joined(said, [0, 1, 2]), s.trust()) == "unsupported_alg"
+        said[0].body[2] = hash
+        said[0].body[5] = said[0].body[5] ^ 1
+        assert inline(joined(said, [0, 1, 2]), s.trust()) == "invalid_signature"
+        // A signature that comes beside its file may not bring another one.
+        assert detached(joined(all, [2]), file, s.trust()) == "valid"
+        assert detached(joined(all, [1, 2]), file, s.trust()) == "malformed"
+    }
+}
+priv fn joined(all: Vec<Packet>, order: Vec<u64>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in order {
+        out.push(0xc0 | all[i].tag)
+        out.push(0xff)
+        push_number(all[i].body.len(), 4, mut out)
+        out.push_bytes(all[i].body.view_of())
+    }
+    out
+}
+
+test "a name that the key did not sign is not told" {
+    provide { std.sys.Host } {
+        let s = forms()?
+        let (sig, file) = s.case("ed25519_detached")
+        let armored = [c.publicKeyAsc.clone() for c in s.cases if c.name == "ed25519_detached"]
+        let key = only_armor(std.bytes.of_str(armored[0]), "PGP PUBLIC KEY BLOCK")?
+        let name = std.bytes.of_str("Boss <boss@acme.example.test>")
+        key.push(0xcd)
+        key.push(name.len().to_u8())
+        key.push_bytes(name)
+        let t = s.trust()
+        t.keys = key_ring(key.view_of())?
+        assert verify_detached(sig.view_of(), file.view_of(), t)?.names == ["Acme ed25519 <ed25519@acme.example.test>"]
+        // Without its own name it says nothing about itself.
+        let bare = joined(packets_in(key.view_of())?, [0])
+        assert (match (try key_ring(bare.view_of())) { .Ok(_) => "read", .Err(e) => e.detail }) == "no key can be used: the key says nothing about itself"
+    }
+}

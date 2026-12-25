@@ -1,0 +1,276 @@
+/// The packets that everything in OpenPGP is made of (RFC 9580, 4 and 5).
+namespace seroni.filesign.pgp
+
+const SIGNATURE: u8 = 2
+const ONE_PASS: u8 = 4
+const PUBLIC_KEY: u8 = 6
+const COMPRESSED: u8 = 8
+const LITERAL: u8 = 11
+const USER_ID: u8 = 13
+const PUBLIC_SUBKEY: u8 = 14
+
+/// Reads from the front, and fails at the end.
+struct Reader { src: Vec<u8>, pos: u64 = 0 }
+fn Reader.of(bytes: [u8]) -> Reader { Reader { src: std.slice.to_vec(bytes) } }
+fn Reader.left(r: Reader) -> u64 { r.src.len() - r.pos }
+fn Reader.take(mut r: Reader, n: u64) -> Vec<u8> fails { Broken } {
+    if n > r.left() { fail broken("it ends too early") }
+    let from = r.pos
+    r.pos += n
+    std.slice.to_vec(r.src.view_of()[from..from + n])
+}
+fn Reader.number(mut r: Reader, bytes: u64) -> u64 fails { Broken } {
+    if bytes > r.left() { fail broken("it ends too early") }
+    let n: u64 = 0
+    for _ in 0..bytes { n = (n << 8) | r.src[r.pos].to_u64(); r.pos += 1 }
+    n
+}
+fn Reader.byte(mut r: Reader) -> u8 fails { Broken } { r.number(1)?.to_u8() }
+fn Reader.rest(mut r: Reader) -> Vec<u8> { let from = r.pos; r.pos = r.src.len(); std.slice.to_vec(r.src.view_of()[from..]) }
+/// A large number, without zeros in front.
+fn Reader.mpi(mut r: Reader) -> Vec<u8> fails { Broken } {
+    let bits = r.number(2)?
+    let bytes = r.take((bits + 7) / 8)?
+    let from: u64 = 0
+    while from < bytes.len() && bytes[from] == 0 { from += 1 }
+    std.slice.to_vec(bytes.view_of()[from..])
+}
+
+struct Packet { tag: u8, body: Vec<u8> }
+fn packets_in(bytes: [u8]) -> Vec<Packet> fails { Broken } {
+    let out: Vec<Packet> = []
+    let r = Reader.of(bytes)
+    while r.left() > 0 {
+        let head = r.byte()?
+        if head & 0x80 == 0 { fail broken("it is not made of OpenPGP packets") }
+        let new = head & 0x40 != 0
+        let tag = if new { head & 0x3f } else { (head >> 2) & 0x0f }
+        if tag == 0 { fail broken("a packet has the kind 0") }
+        if !new {
+            let n = match head & 3 { 0 => r.number(1)?, 1 => r.number(2)?, 2 => r.number(4)?, _ => r.left() }
+            out.push(Packet { tag, body: r.take(n)? })
+            continue
+        }
+        let body: Vec<u8> = []
+        loop {
+            // A length like 2 to the power of n is of one part, and more follow.
+            let (n, more) = length(mut r, true)?
+            if n > r.left() { fail broken("it ends too early") }
+            body.push_bytes(r.src.view_of()[r.pos..r.pos + n])
+            r.pos += n
+            if !more { break }
+        }
+        out.push(Packet { tag, body })
+    }
+    out
+}
+priv fn length(mut r: Reader, parts: bool) -> (u64, bool) fails { Broken } {
+    let first = r.byte()?.to_u64()
+    if first < 192 { return (first, false) }
+    if first == 255 { return (r.number(4)?, false) }
+    if parts && first >= 224 { return (1u64 << (first & 0x1f).to_u32(), true) }
+    (((first - 192) << 8) + r.byte()?.to_u64() + 192, false)
+}
+
+enum Material {
+    Rsa { n: Vec<u8>, e: Vec<u8> }, P256(Vec<u8>), P384(Vec<u8>), Ed25519(Vec<u8>),
+    /// An RSA key that is too short, or that `tls` does not take.
+    Weak,
+    /// Of another kind, or not for signatures.
+    Other,
+}
+struct Key { version: u8, created: i64, algorithm: u8, body: Vec<u8>, fingerprint: str, id: str, material: Material }
+fn Key.usable(k: Key) -> bool { match k.material { .Weak | .Other => false, _ => true } }
+/// What is hashed for this key when it is signed itself.
+fn Key.hashed(k: Key) -> Vec<u8> {
+    let n = k.body.len()
+    let out: Vec<u8> = if k.version == 4 { [0x99] } else { [0x9b] }
+    push_number(n, if k.version == 4 { 2 } else { 4 }, mut out)
+    out.push_bytes(k.body.view_of())
+    out
+}
+fn push_number(n: u64, bytes: u64, mut out: Vec<u8>) { for i in 0..bytes { out.push(((n >> (8 * (bytes - 1 - i)).to_u32()) & 0xff).to_u8()) } }
+
+fn key_in(body: Vec<u8>) -> Key fails { Broken } {
+    let r = Reader.of(body.view_of())
+    let version = r.byte()?
+    if version != 4 && version != 6 { fail Broken { why: "a key has the version $version", skip: true } }
+    if version == 4 && body.len() > 0xffff { fail broken("a key is too long") }
+    let created = r.number(4)?.to_i64()
+    let algorithm = r.byte()?
+    if version == 6 { let _ = r.number(4)? }
+    let material: Material = match algorithm {
+        1 | 3 => {
+            let (n, e) = (r.mpi()?, r.mpi()?)
+            if tls.rsa_key_ok(n.view_of(), e.view_of()) { .Rsa { n, e } } else { .Weak }
+        }
+        19 | 22 => {
+            let size = r.byte()?.to_u64()
+            let curve = std.enc.hex_str(r.take(size)?.view_of())
+            let point = r.mpi()?
+            match curve {
+                "2a8648ce3d030107" => if algorithm == 19 { on_curve(.P256, point)? } else { .Other }
+                "2b81040022" => if algorithm == 19 { on_curve(.P384, point)? } else { .Other }
+                "2b06010401da470f01" => {
+                    if algorithm != 22 { .Other }
+                    else if point.len() == 33 && point[0] == 0x40 { .Ed25519(std.slice.to_vec(point.view_of()[1..])) }
+                    else { fail broken("an Ed25519 key has the wrong length") }
+                }
+                _ => .Other
+            }
+        }
+        27 => .Ed25519(r.take(32)?)
+        _ => .Other
+    }
+    let k = Key { version, created, algorithm, body: body.clone(), fingerprint: "", id: "", material }
+    let hashed = k.hashed()
+    k.fingerprint = if version == 4 { std.enc.hex_str(std.crypto.sha1(hashed.view_of())) } else { std.enc.hex_str(std.crypto.sha256(hashed.view_of())) }
+    k.id = if version == 4 { k.fingerprint[24..].clone() } else { k.fingerprint[..16].clone() }
+    k
+}
+priv fn on_curve(curve: tls.Curve, point: Vec<u8>) -> Material fails { Broken } {
+    if !tls.ec_point_valid(curve, point.view_of()) { fail broken("a key is not a point on its curve") }
+    match curve { .P256 => .P256(point.clone()), .P384 => .P384(point.clone()) }
+}
+
+/// What a signature says. All but `issuer_id` and `issuer` is signed.
+struct Sig {
+    version: u8, kind: u8, algorithm: u8, hash: Option<seroni.filesign.cms.Hash>, hash_id: u8,
+    /// Its beginning, which is signed too.
+    head: Vec<u8>, left: Vec<u8>, salt: Vec<u8>, value: Vec<u8>,
+    created: Option<i64> = .None, lasts: Option<i64> = .None, key_lasts: Option<i64> = .None,
+    /// What the key may do. Without it, it may not sign.
+    flags: Option<u8> = .None,
+    primary: bool = false, reason: Option<u8> = .None,
+    /// A remark that must be understood, and nobody here does.
+    notation: bool = false,
+    /// The subkey's own signature over the main key.
+    cross: Vec<Sig> = [],
+    issuer_id: Option<str> = .None, issuer: Option<str> = .None,
+}
+const CROSS: u8 = 0x19
+fn hash_of(id: u8) -> Option<seroni.filesign.cms.Hash> { match id { 2 => .Some(.Sha1), 8 => .Some(.Sha256), 9 => .Some(.Sha384), 10 => .Some(.Sha512), _ => .None } }
+fn Sig.may_sign(s: Sig) -> bool { (s.flags ?? 0) & 0x02 != 0 }
+fn Sig.is_by(s: Sig, k: Key) -> bool { match s.issuer { .Some(f) => f == k.fingerprint, .None => match s.issuer_id { .Some(id) => id == k.id, .None => false } } }
+/// What follows what was signed.
+fn Sig.trailer(s: Sig) -> Vec<u8> {
+    let out = s.head.clone()
+    out.push(s.version)
+    out.push(0xff)
+    push_number(s.head.len(), 4, mut out)
+    out
+}
+
+priv struct Field { kind: u8, critical: bool, data: Vec<u8> }
+priv fn fields_in(bytes: Vec<u8>) -> Vec<Field> fails { Broken } {
+    let out: Vec<Field> = []
+    let r = Reader.of(bytes.view_of())
+    while r.left() > 0 {
+        let (n, _) = length(mut r, false)?
+        if n == 0 { fail broken("a part of a signature is empty") }
+        let kind = r.byte()?
+        out.push(Field { kind: kind & 0x7f, critical: kind & 0x80 != 0, data: r.take(n - 1)? })
+    }
+    out
+}
+priv fn number_in(data: Vec<u8>) -> i64 { let n: i64 = 0; for b in data { n = n * 256 + b.to_i64() }; n }
+
+fn signature_in(body: Vec<u8>) -> Sig fails { Broken } {
+    let r = Reader.of(body.view_of())
+    let version = r.byte()?
+    if version != 4 && version != 6 { fail Broken { why: "a signature has the version $version", skip: true } }
+    let (kind, algorithm, hash_id) = (r.byte()?, r.byte()?, r.byte()?)
+    let size: u64 = if version == 4 { 2 } else { 4 }
+    let signed = fields_in(r.take(r.number(size)?)?)?
+    let head = std.slice.to_vec(body.view_of()[..r.pos])
+    let free = fields_in(r.take(r.number(size)?)?)?
+    let left = r.take(2)?
+    let salt: Vec<u8> = if version == 6 { r.take(r.number(1)?)? } else { [] }
+    let s = Sig { version, kind, algorithm, hash: hash_of(hash_id), hash_id, head, left, salt, value: r.rest() }
+    for f in signed {
+        let n = f.data.len()
+        match f.kind {
+            2 => if n == 4 { s.created = .Some(number_in(f.data)) }
+            3 => if n == 4 { let t = number_in(f.data); s.lasts = if t == 0 { .None } else { .Some(t) } }
+            9 => if n == 4 { let t = number_in(f.data); s.key_lasts = if t == 0 { .None } else { .Some(t) } }
+            27 => { s.flags = .Some(if n > 0 { f.data[0] } else { 0 }) }
+            25 => if n == 1 { s.primary = f.data[0] != 0 }
+            29 => if n > 0 { s.reason = .Some(f.data[0]) }
+            20 => if f.critical { s.notation = true }
+            4 => if n > 0 && f.data[0] == 0 { fail Broken { why: "a signature is not for others", skip: true } }
+            5 | 6 | 11 | 16 | 21 | 22 | 23 | 24 | 26 | 28 | 30 | 32 | 33 | 35 | 39 => {}
+            // It changes what the signature means, in a way that nobody here understands.
+            _ => if f.critical { fail Broken { why: "a signature says something critical that is not known here (${f.kind})", skip: true } }
+        }
+    }
+    for f in signed { named(f, true, mut s) }
+    for f in free { named(f, false, mut s) }
+    for f in signed { embedded(f, mut s)? }
+    for f in free { embedded(f, mut s)? }
+    s
+}
+priv fn named(f: Field, signed: bool, mut s: Sig) {
+    if f.kind == 16 && f.data.len() == 8 && (signed || s.issuer_id is .None) { s.issuer_id = .Some(std.enc.hex_str(f.data.view_of())) }
+    if f.kind == 33 && f.data.len() >= 21 && (signed || s.issuer is .None) { s.issuer = .Some(std.enc.hex_str(f.data.view_of()[1..])) }
+}
+priv fn embedded(f: Field, mut s: Sig) fails { Broken } {
+    if f.kind != 32 { return }
+    // It is always of the kind that may not have another one in it.
+    if !s.cross.is_empty() || s.kind == CROSS { fail broken("a signature has another one in it") }
+    if f.data.len() > 1 && f.data[1] != CROSS { fail broken("a signature has one of the wrong kind in it") }
+    s.cross.push(signature_in(f.data)?)
+}
+
+/// Whether `s` is a signature of `k` over what gave this digest.
+fn made_by(k: Key, s: Sig, digest: Vec<u8>) -> bool { (made(k, s, digest)) catch { _ => false } }
+priv fn made(k: Key, s: Sig, digest: Vec<u8>) -> bool fails { Broken } {
+    if k.algorithm != s.algorithm || (s.version == 6 && digest.view_of()[..2] != s.left.view_of()) { return false }
+    let h = s.hash ?? return false
+    let r = Reader.of(s.value.view_of())
+    match k.material {
+        .Rsa { n, e } => {
+            let sig = r.mpi()?
+            if sig.len() > n.len() { return false }
+            seroni.filesign.cms.pkcs1_good(n.view_of(), e.view_of(), h, digest.view_of(), widened(sig, n.len()).view_of())
+        }
+        .P256(p) => (try tls.ecdsa_verify(.P256, p.view_of(), digest.view_of(), pair(r.mpi()?, r.mpi()?).view_of())) is .Ok(_)
+        .P384(p) => (try tls.ecdsa_verify(.P384, p.view_of(), digest.view_of(), pair(r.mpi()?, r.mpi()?).view_of())) is .Ok(_)
+        .Ed25519(p) => {
+            let sig: Vec<u8> = if k.algorithm == 27 { r.take(64)? } else {
+                let (a, b) = (r.mpi()?, r.mpi()?)
+                if a.len() > 32 || b.len() > 32 { return false }
+                let both = widened(a, 32)
+                both.push_bytes(widened(b, 32).view_of())
+                both
+            }
+            let key: [u8; 32] = [0; 32]
+            for i in 0..32u64 { key[i] = p[i] }
+            r.left() == 0 && std.crypto.ed25519_verify_bytes(key, digest.view_of(), sig.view_of()) is .Valid
+        }
+        _ => false
+    }
+}
+/// With zeros in front.
+priv fn widened(bytes: Vec<u8>, size: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in bytes.len()..size { out.push(0) }
+    out.push_bytes(bytes.view_of())
+    out
+}
+/// Two numbers as ECDSA has them in DER.
+priv fn pair(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
+    let inner: Vec<u8> = []
+    for n in [a.clone(), b.clone()] {
+        if n.is_empty() || n.len() > 66 { return [] }
+        let pad: u64 = if n[0] & 0x80 != 0 { 1 } else { 0 }
+        inner.push(0x02)
+        inner.push((n.len() + pad).to_u8())
+        if pad == 1 { inner.push(0) }
+        inner.push_bytes(n.view_of())
+    }
+    let out: Vec<u8> = [0x30]
+    if inner.len() >= 0x80 { out.push(0x81) }
+    out.push(inner.len().to_u8())
+    out.push_bytes(inner.view_of())
+    out
+}

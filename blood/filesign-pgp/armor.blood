@@ -1,0 +1,136 @@
+/// The text forms: base64 between two lines (RFC 9580, 6.2), and a readable text with its signature below it (section 7).
+namespace seroni.filesign.pgp
+
+/// Why something cannot be read. With `skip` it is of a kind that is not known here, and may be passed over.
+struct Broken { why: str, skip: bool = false }
+fn broken(why: str) -> Broken { Broken { why: why.clone() } }
+
+fn part(src: [u8], s: std.bytes.Span) -> [u8] { src[s.off.to_u64()..s.off.to_u64() + s.len.to_u64()] }
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == 0x0b || b == 0x0c }
+fn trimmed(src: [u8]) -> [u8] {
+    let (from, to): (u64, u64) = (0, src.len)
+    while from < to && is_space(src[from]) { from += 1 }
+    while to > from && is_space(src[to - 1]) { to -= 1 }
+    src[from..to]
+}
+fn begins(src: [u8], text: str) -> bool { let t: [u8] = text; src.len >= t.len && src[0..t.len] == t }
+
+/// The lines without their ends, which are LF or CRLF, and with `single` a CR alone too.
+priv fn lines_of(src: [u8], single: bool) -> Vec<std.bytes.Span> {
+    let out: Vec<std.bytes.Span> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < src.len {
+        let pair = src[i] == '\r' && i + 1 < src.len && src[i + 1] == '\n'
+        if src[i] == '\n' || pair || (single && src[i] == '\r') {
+            out.push(std.bytes.Span { off: from.to_u32(), len: (i - from).to_u32() })
+            if pair { i += 1 }
+            from = i + 1
+        }
+        i += 1
+    }
+    out.push(std.bytes.Span { off: from.to_u32(), len: (src.len - from).to_u32() })
+    out
+}
+
+struct Armor { kind: str, body: Vec<u8>, rest: std.bytes.Span }
+/// The first block in `src`. What comes after it is `rest`.
+fn armor_in(src: [u8]) -> Armor fails { Broken } {
+    let lines = lines_of(src, true)
+    let i: u64 = 0
+    while i < lines.len() && trimmed(part(src, lines[i])).len == 0 { i += 1 }
+    if i == lines.len() { fail broken("it is empty") }
+    let first = trimmed(part(src, lines[i]))
+    if !begins(first, "-----BEGIN ") || first.len < 17 || first[first.len - 5..] != b"-----" { fail broken("it does not begin as PGP text does") }
+    let kind = std.text.from_utf8_lossy(first[11..first.len - 5])
+    let end = "-----END $kind-----"
+    i += 1
+    loop {
+        if i == lines.len() { fail broken("the empty line below its headers is missing") }
+        let line = part(src, lines[i])
+        i += 1
+        if trimmed(line).len == 0 { break }
+        if line[0] == ':' || !has(line, ':') { fail broken("a line of its headers is malformed") }
+    }
+    let packed: Vec<u8> = []
+    let sum: Option<Vec<u8>> = .None
+    loop {
+        if i == lines.len() { fail broken("its end is missing") }
+        let line = trimmed(part(src, lines[i]))
+        i += 1
+        if line == std.bytes.of_str(end) { break }
+        if line.len == 0 { continue }
+        if sum is .Some(_) { fail broken("something stands between its checksum and its end") }
+        if line[0] == '=' {
+            let bytes = std.enc.base64_decode_vec(line[1..], .Standard) catch { _ => fail broken("its checksum cannot be read") }
+            if bytes.len() != 3 { fail broken("its checksum cannot be read") }
+            sum = .Some(bytes)
+        } else { packed.push_bytes(line) }
+    }
+    let body = std.enc.base64_decode_vec(packed.view_of(), .Standard) catch { _ => fail broken("it is not base64") }
+    if body.is_empty() { fail broken("there is nothing in it") }
+    if sum is .Some(want) { if want != crc24(body.view_of()) { fail broken("its checksum does not fit") } }
+    let from = if i < lines.len() { lines[i].off.to_u64() } else { src.len }
+    Armor { kind, body, rest: std.bytes.Span { off: from.to_u32(), len: (src.len - from).to_u32() } }
+}
+priv fn has(line: [u8], c: u8) -> bool { for b in line { if b == c { return true } }; false }
+fn crc24(bytes: [u8]) -> Vec<u8> {
+    let crc: u32 = 0xb704ce
+    for b in bytes {
+        crc = crc ^ (b.to_u32() << 16)
+        for _ in 0..8u32 { crc = crc << 1; if crc & 0x1000000 != 0 { crc = crc ^ 0x1864cfb } }
+    }
+    [((crc >> 16) & 0xff).to_u8(), ((crc >> 8) & 0xff).to_u8(), (crc & 0xff).to_u8()]
+}
+/// One block of this kind and nothing else.
+fn only_armor(src: [u8], kind: str) -> Vec<u8> fails { Broken } {
+    let a = armor_in(src)?
+    if a.kind != kind { fail broken("it is a ${a.kind}") }
+    if trimmed(part(src, a.rest)).len > 0 { fail broken("something that is not signed stands after it") }
+    a.body.clone()
+}
+
+/// The text as it is given back, the text as it was signed, and the signature. Spaces at the end of a line are not signed, so they are in neither.
+struct Clear { text: Vec<u8>, signed: Vec<u8>, signature: Vec<u8> }
+fn clear_in(src: [u8]) -> Clear fails { Broken } {
+    let lines = lines_of(src, false)
+    let i: u64 = 0
+    while i < lines.len() && trimmed(part(src, lines[i])).len == 0 { i += 1 }
+    if i == lines.len() || trimmed(part(src, lines[i])) != b"-----BEGIN PGP SIGNED MESSAGE-----" { fail broken("it does not begin as a signed text does") }
+    i += 1
+    loop {
+        if i == lines.len() { fail broken("the empty line below its headers is missing") }
+        let line = part(src, lines[i])
+        i += 1
+        if trimmed(line).len == 0 { break }
+        // Nobody signed the headers, so nothing but the names of hashes may stand there: a reader could take it for the text.
+        if !is_hash_header(line) { fail broken("a header is there that is not signed") }
+    }
+    let (text, signed): (Vec<u8>, Vec<u8>) = ([], [])
+    let some = false
+    loop {
+        if i == lines.len() { fail broken("its signature is missing") }
+        let line = part(src, lines[i])
+        if line == b"-----BEGIN PGP SIGNATURE-----" { break }
+        i += 1
+        let from: u64 = if begins(line, "- ") { 2 } else { 0 }
+        let to = line.len
+        while to > from && (line[to - 1] == ' ' || line[to - 1] == '\t') { to -= 1 }
+        if some { text.push('\n'); signed.push_bytes(b"\r\n") }
+        some = true
+        text.push_bytes(line[from..to])
+        signed.push_bytes(line[from..to])
+    }
+    Clear { text, signed, signature: only_armor(src[lines[i].off.to_u64()..], "PGP SIGNATURE")? }
+}
+priv fn is_hash_header(line: [u8]) -> bool {
+    for b in line { if b < 0x20 || b > 0x7e { return false } }
+    let text = std.text.from_utf8_lossy(line)
+    let colon = text.find(":") ?? return false
+    if text[..colon].trim() != "Hash" { return false }
+    let names = text[colon + 1..].clone()
+    for n in names.split(",") {
+        match std.text.ascii_upper_str(n.trim()) { "MD5" | "SHA1" | "RIPEMD160" | "SHA224" | "SHA256" | "SHA384" | "SHA512" | "SHA3-256" | "SHA3-512" => {}, _ => return false }
+    }
+    true
+}
