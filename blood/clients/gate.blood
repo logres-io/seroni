@@ -1,0 +1,35 @@
+/// Who is let through for a client that is in the registry (client lifecycle contract section 8).
+namespace seroni.clients
+
+/// What happens to a delivery of the platform for a client.
+@derive(Copy, Eq, Show)
+pub enum Delivery {
+    Run,
+    /// Not now: send it again after this.
+    Later { ms: i64 },
+    /// Say that it arrived, and do not run it: the client's data is gone, or going.
+    Drop,
+}
+
+/// The refusal of a request for a client in `state`, or `.None` when it is served. `operator` is a user of the platform
+/// itself (tier `ANCHOR`), and `open` a route that a client which is held may still use.
+///
+/// The message gives no reason, because the reason may be about the customer.
+pub fn refusal(state: State, operator: bool, open: bool) -> Option<seroni.http.Refused> {
+    match state {
+        .Active => .None
+        .Onboarding => .Some(seroni.http.Refused { status: 503, code: "CLIENT_NOT_READY", message: "This client is being set up. Try again shortly.", headers: [("Retry-After", "5")] })
+        .Suspended | .Offboarding => if operator || open { .None } else { .Some(seroni.http.Refused { status: 403, code: "CLIENT_SUSPENDED", message: "This client is not available." }) }
+        .Purging | .Purged => .Some(seroni.http.Refused { status: 403, code: "CLIENT_CLOSED", message: "This client is closed." })
+    }
+}
+
+/// What to do with a delivery for a client in `state`. `held_ms` is how long one waits for a client that is held.
+pub fn delivery(state: State, held_ms: i64) -> Delivery {
+    match state {
+        .Active => .Run
+        .Onboarding => .Later { ms: 30000 }
+        .Suspended | .Offboarding => .Later { ms: held_ms }
+        .Purging | .Purged => .Drop
+    }
+}

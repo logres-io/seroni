@@ -1,0 +1,166 @@
+/// What the platform's word does to a client (client lifecycle contract section 5). It depends only on the arguments, so
+/// every language and every copy of a service agrees.
+namespace seroni.clients
+
+/// Where a client is in this service.
+@derive(Copy, Eq, Show)
+pub enum State {
+    /// The platform says serve it, and what must exist before its first request is not there yet.
+    Onboarding,
+    Active,
+    /// The platform says hold it. Its data is untouched.
+    Suspended,
+    /// The platform announced the date by which its data must be gone.
+    Offboarding,
+    /// Its data is being deleted, which cannot be taken back.
+    Purging,
+    Purged,
+}
+pub fn State.text(s: State) -> str {
+    match s {
+        .Onboarding => "ONBOARDING", .Active => "ACTIVE", .Suspended => "SUSPENDED"
+        .Offboarding => "OFFBOARDING", .Purging => "PURGING", .Purged => "PURGED"
+    }
+}
+pub fn State.of(text: str) -> Option<State> {
+    for s in [State.Onboarding, .Active, .Suspended, .Offboarding, .Purging, .Purged] { if s.text() == text { return .Some(s) } }
+    .None
+}
+
+/// The platform's announcement that a client leaves.
+@derive(Eq, Show)
+pub struct Leaving {
+    pub id: str,
+    pub announced: std.time.Timestamp,
+    /// When the data and its key must be gone.
+    pub date: std.time.Timestamp,
+}
+
+/// What the platform says of one client.
+@derive(Eq, Show)
+pub struct Answer {
+    /// The platform's id of the client, `clt_..`.
+    pub platform_id: str,
+    /// `ACTIVE`, `SUSPENDED` or `INACTIVE`.
+    pub status: str,
+    /// Whether this application is on for the client.
+    pub enabled: bool,
+    /// When it was put on.
+    pub entitled: Option<std.time.Timestamp> = .None,
+    /// Rises with every change.
+    pub revision: i64,
+    pub leaving: Option<Leaving> = .None,
+}
+
+/// What the registry knows of a client, as far as the decision needs it.
+@derive(Eq, Show)
+pub struct Facts {
+    pub state: State,
+    pub platform_id: str,
+    pub revision: i64,
+    /// What the platform last said: a status, or `GONE`.
+    pub status: str,
+    pub onboarded: bool,
+    pub purged: Option<std.time.Timestamp> = .None,
+    pub leaving: str = "",
+}
+
+/// What starts because of a change.
+@derive(Copy, Eq, Show)
+pub enum Start { Onboard, Suspend, Resume }
+
+/// The change of a client's state.
+@derive(Eq, Show)
+pub struct Change {
+    pub to: State,
+    /// The last part of the event's type.
+    pub event: str,
+    pub start: Option<Start> = .None,
+    /// Make the export, and set the timer of the purge.
+    pub leave: bool = false,
+    /// Delete the export of an offboarding that ended.
+    pub cleanup: bool = false,
+    /// The row becomes a new client: nothing of the old one is kept.
+    pub fresh: bool = false,
+    pub failure: str = "",
+}
+
+@derive(Eq, Show)
+pub enum Decision {
+    /// The answer is not newer than what is known, or there is nothing to know.
+    Stale,
+    /// Only what the platform said is written, and `failure` when it is not empty.
+    Keep { failure: str },
+    /// The answer is not believed, and the row stays as it is.
+    Refuse { failure: str },
+    Change(Change),
+}
+
+/// The platform no longer knows the client, or the application is not for it any more, and nobody announced that it leaves.
+/// A person decides: nothing is deleted.
+pub const GONE_WITHOUT_OFFBOARDING: str = "GONE_WITHOUT_OFFBOARDING"
+/// The platform gives a client's code to another client.
+pub const IDENTIFIER_REUSED: str = "IDENTIFIER_REUSED"
+priv const GONE: str = "GONE"
+
+priv enum Says { Serve, Hold, Leave(str) }
+
+/// What an answer of the platform does. `row` is `.None` for a client that is not in the registry, `answer` is `.None`
+/// when the platform does not know the client (any more). `adopt` says that the registry was never filled and its clients
+/// are served at once.
+///
+/// Only an announced offboarding leads to a purge. A client that is disabled or deleted is held.
+pub fn decide(row: Option<Facts>, answer: Option<Answer>, adopt: bool) -> Decision {
+    let says: Says = if answer is .Some(a) {
+        if a.leaving is .Some(l) { .Leave(l.id.clone()) } else if a.enabled && a.status == "ACTIVE" { .Serve } else { .Hold }
+    } else { .Hold }
+    let leaves = Change { to: .Offboarding, event: "offboarding-started", leave: true }
+    let arrives = Change { to: .Onboarding, event: "onboarding-started", start: .Some(.Onboard) }
+    let known = row ?? return match says {
+        .Serve => { if adopt { arrives.to = .Active }; .Change(arrives) }
+        .Leave(_) => .Change(leaves)
+        .Hold => .Stale
+    }
+    if answer is .Some(a) {
+        // The same code for another client is only right when the first one's data is gone.
+        let returns = known.state == .Purged && says is .Serve && after(a.entitled, known.purged)
+        if returns && (a.platform_id != known.platform_id || a.revision > known.revision) { arrives.fresh = true; return .Change(arrives) }
+        if a.platform_id != known.platform_id { return .Refuse { failure: IDENTIFIER_REUSED } }
+        if a.revision <= known.revision { return .Stale }
+    } else if known.status == GONE { return .Stale }
+    let gone = answer.is_none()
+    let lost = if gone { GONE_WITHOUT_OFFBOARDING } else { "" }
+    match known.state {
+        .Onboarding => match says { .Leave(_) => .Change(leaves), _ => .Keep { failure: lost } }
+        .Active => match says {
+            .Leave(_) => .Change(leaves)
+            .Hold => .Change(Change { to: .Suspended, event: "suspended", start: .Some(.Suspend), failure: lost })
+            .Serve => .Keep { failure: "" }
+        }
+        .Suspended => match says {
+            .Leave(_) => .Change(leaves)
+            .Serve => .Change(Change { to: .Active, event: "resumed", start: .Some(.Resume) })
+            .Hold => .Keep { failure: lost }
+        }
+        .Offboarding => {
+            // The platform keeps a client that is leaving. When it does not, its answer to the claim decides.
+            if gone { return .Keep { failure: "" } }
+            let back = Change { to: .Suspended, event: "offboarding-cancelled", cleanup: true }
+            match says {
+                .Leave(id) => {
+                    if id == known.leaving { return .Keep { failure: "" } }
+                    leaves.cleanup = true
+                    return .Change(leaves)
+                }
+                .Serve => { back.to = .Active }
+                .Hold => {}
+            }
+            if !known.onboarded { back.to = .Onboarding; back.start = .Some(.Onboard) }
+            .Change(back)
+        }
+        .Purging | .Purged => .Keep { failure: "" }
+    }
+}
+priv fn after(a: Option<std.time.Timestamp>, b: Option<std.time.Timestamp>) -> bool {
+    if a is .Some(x) && b is .Some(y) { x.ns > y.ns } else { false }
+}

@@ -1,0 +1,11 @@
+/// The clients this service serves: whether each may be served now, and how one arrives, is suspended and leaves.
+Package {
+    name: "seroni.clients"
+    version: "0.1.0"
+    caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs]
+    test_caps: [.Clock, .Random, .Fs, .Env, .Net, .Process, .Stdio, .Tty, .Scheduler]
+    deps: [
+        Dep { name: "seroni", caps: [.Clock, .Random] }
+        Dep { name: "seroni.http", caps: [.Clock, .Net, .Random, .Stdio, .Scheduler, .Process, .Fs] }
+    ]
+}

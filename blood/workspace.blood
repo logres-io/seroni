@@ -1,5 +1,5 @@
 Workspace {
-    members: ["core", "config", "metrics", "background", "trace", "trace-export", "mail", "mail-senders", "data", "partitions", "http", "http-settings", "auth", "auth-database", "idempotency-database", "flags", "flags-database", "settings", "locks", "locks-database", "workflow", "longrun", "process", "metering", "measure", "redis", "i18n", "pages", "kit", "mcp", "aws", "objectstore", "objectstore-s3", "doclinks", "filesign", "secrets", "protect", "logres", "logres-settings", "logres-workflows", "logres-longruns", "logres-secrets", "examples/orders"]
+    members: ["core", "config", "metrics", "background", "trace", "trace-export", "mail", "mail-senders", "data", "partitions", "http", "http-settings", "auth", "auth-database", "idempotency-database", "flags", "flags-database", "settings", "locks", "locks-database", "workflow", "longrun", "process", "metering", "clients", "measure", "redis", "i18n", "pages", "kit", "mcp", "aws", "objectstore", "objectstore-s3", "doclinks", "filesign", "secrets", "protect", "logres", "logres-settings", "logres-workflows", "logres-longruns", "logres-secrets", "examples/orders"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
     ]

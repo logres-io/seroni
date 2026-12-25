@@ -1,0 +1,90 @@
+/// The rules, by the vectors that every language runs (`conformance/client-lifecycle`).
+namespace seroni.clients
+
+priv fn time(c: std.json.Cursor, name: str) -> Option<std.time.Timestamp> fails { std.json.Bad, std.Malformed, NotFound } {
+    let text = c.str_or(name, "")?
+    if text.is_empty() { return .None }
+    .Some(std.time.parse_rfc3339(text)?)
+}
+priv fn answer_of(c: std.json.Cursor) -> Answer fails { std.json.Bad, std.Malformed, NotFound } {
+    let leaving: Option<Leaving> = if c.opt_field("offboarding")? is .Some(o) {
+        .Some(Leaving { id: o.field("id")?.as_str()?, announced: time(o, "announcedAt")?.get()?, date: time(o, "offboardDate")?.get()? })
+    } else { .None }
+    Answer { platform_id: c.field("platformId")?.as_str()?, status: c.field("status")?.as_str()?, enabled: c.field("enabled")?.as_bool()?, entitled: time(c, "entitledAt")?, revision: c.field("revision")?.as_i64()?, leaving }
+}
+priv fn facts_of(c: std.json.Cursor) -> Facts fails { std.json.Bad, std.Malformed, NotFound } {
+    Facts {
+        state: State.of(c.field("state")?.as_str()?).get()?, platform_id: c.field("platformId")?.as_str()?, revision: c.field("revision")?.as_i64()?
+        status: c.field("platformStatus")?.as_str()?, onboarded: c.field("onboarded")?.as_bool()?, purged: time(c, "purgedAt")?, leaving: c.str_or("offboardingId", "")?
+    }
+}
+/// A decision in the words of the vectors.
+priv fn shown(d: Decision) -> str {
+    match d {
+        .Stale => "stale"
+        .Keep { failure } => "keep failure=$failure"
+        .Refuse { failure } => "refused failure=$failure"
+        .Change(c) => {
+            let start = match c.start { .Some(.Onboard) => "onboard", .Some(.Suspend) => "suspend", .Some(.Resume) => "resume", .None => "" }
+            "to=${c.to.text()} event=${c.event} start=$start export=${c.leave} timer=${c.leave} cleanup=${c.cleanup} fresh=${c.fresh} failure=${c.failure}"
+        }
+    }
+}
+priv fn wanted(e: std.json.Cursor) -> str fails { std.json.Bad, std.Malformed, NotFound } {
+    let failure = e.field("failure")?.as_str()?
+    if e.field("stale")?.as_bool()? { return "stale" }
+    if e.field("refused")?.as_bool()? { return "refused failure=$failure" }
+    if !e.field("change")?.as_bool()? { return "keep failure=$failure" }
+    "to=${e.field("to")?.as_str()?} event=${e.field("event")?.as_str()?} start=${e.field("start")?.as_str()?} export=${e.field("export")?.as_bool()?} timer=${e.field("timer")?.as_bool()?} cleanup=${e.field("cleanup")?.as_bool()?} fresh=${e.field("fresh")?.as_bool()?} failure=$failure"
+}
+
+test "what the platform's word does, by the shared vectors" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read_text("../conformance/client-lifecycle/transitions.json")?
+        let cases = std.json.Cursor.new(file).field("cases")?
+        let n: u64 = 0
+        while cases.next_elem()? is .Some(c) {
+            let name = c.field("name")?.as_str()?
+            let row = c.field("row")?
+            let known: Option<Facts> = if row.kind()? == .Null { .None } else { .Some(facts_of(row)?) }
+            let answer: Option<Answer> = if c.field("found")?.as_bool()? { .Some(answer_of(c.field("answer")?)?) } else { .None }
+            assert "$name: ${shown(decide(known, answer, c.field("adopt")?.as_bool()?))}" == "$name: ${wanted(c.field("expect")?)?}"
+            n += 1
+        }
+        assert n == 34
+    }
+}
+
+test "who is let through, by the shared vectors" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read_text("../conformance/client-lifecycle/gate.json")?
+        let cases = std.json.Cursor.new(file).field("cases")?
+        let n: u64 = 0
+        while cases.next_elem()? is .Some(c) {
+            let name = c.field("name")?.as_str()?
+            let state = State.of(c.field("state")?.as_str()?).get()?
+            let http = c.field("expect")?.field("http")?
+            let want = "${http.field("status")?.as_i64()?} ${http.field("code")?.as_str()?} ${http.field("retryAfterSeconds")?.as_i64()?}"
+            let got = match refusal(state, c.field("operator")?.as_bool()?, c.field("openToHeld")?.as_bool()?) {
+                .None => "0  0"
+                .Some(r) => "${r.status} ${r.code} ${if r.headers.is_empty() { "0" } else { r.headers[0].1.clone() }}"
+            }
+            assert "$name: $got" == "$name: $want"
+            let sent = c.field("expect")?.field("dispatch")?
+            let told = match delivery(state, 900000) { .Run => "run 0", .Later { ms } => "defer ${ms / 1000}", .Drop => "ack 0" }
+            assert "$name: $told" == "$name: ${sent.field("outcome")?.as_str()?} ${sent.field("delaySeconds")?.as_i64()?}"
+            n += 1
+        }
+        assert n == 12
+    }
+}
+
+/// Deleting is the one thing that cannot be put right, so this holds for every state and answer, not only for the vectors.
+test "nothing but an announced offboarding leads towards a purge" {
+    let states = [State.Onboarding, .Active, .Suspended, .Offboarding, .Purging, .Purged]
+    for state in states { for status in ["ACTIVE", "SUSPENDED", "INACTIVE", "ODD"] { for enabled in [true, false] { for known in [true, false] {
+        let row = Facts { state, platform_id: "clt_1", revision: 1, status: "ACTIVE", onboarded: true, leaving: "cof_1" }
+        let answer: Option<Answer> = if known { .Some(Answer { platform_id: "clt_1", status: status.clone(), enabled, revision: 2 }) } else { .None }
+        if decide(.Some(row), answer, false) is .Change(c) { assert !c.leave && c.to != .Offboarding && c.to != .Purging && c.to != .Purged }
+    } } } }
+}

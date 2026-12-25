@@ -30,6 +30,7 @@ writes, because the port is not released.
 | `logres-workflows` (`seroni.logres.workflows`) | the routes of the platform's wake-ups and of signed webhook links, the operators' API, and the repair beside the server |
 | `process` (`seroni.process`) | process managers: flows that events of many systems move on; the graph, its diagram and the decisions |
 | `metering` (`seroni.metering`) | what each client uses: records written with the change, and quota checks before the work |
+| `clients` (`seroni.clients`) | the rules of a client's arrival, suspension and leaving, not yet put to work (see Known gaps) |
 | `measure` (`seroni.measure`) | exact decimals, money in a currency, quantities in units, packaging, prices per unit |
 | `longrun` (`seroni.longrun`) | long-running operations: work that a request starts and a person waits for, in steps, with progress, a cancel and a result |
 | `logres-longruns` (`seroni.logres.longruns`) | the route of the platform's jobs for them, and a run on a page |
@@ -1074,8 +1075,11 @@ A test provides `seroni.trace.Spans.None`.
   wake-up again, so a state that always traps does so at every delivery. An external state that goes on after its
   `timeout_ms` is recorded as failed only when it returns, and a delivery's worker waits for it: ask
   `std.tasks.scope_cancelled()`.
-- **Signed questions for process managers do not arrive yet.** Logres signs them unlike its other deliveries, with a dot between the
-  time and the body, so every service refuses them with a 401, in the other languages too. That is for Logres to correct.
+- **Signed questions for process managers need Logres 0.57.3 or later.** Earlier versions sign them unlike their other deliveries,
+  and every service refuses them with a 401.
+- **Of the client lifecycle, only the rules are built** (`seroni.clients`: `decide`, `refusal`, `delivery`). There is no registry, nothing
+  asks the platform, no request is refused, and nothing is exported or purged. Do not promise a client's offboarding date with
+  a Blood service yet.
 - **`fw_usage_recorded_total` counts a joined use case when it ends**, though its caller may still roll back. The rows are right.
 - **A step of a long run must not trap, and must stop by itself**, for the same reasons.
 - **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no
