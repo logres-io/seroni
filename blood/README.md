@@ -121,6 +121,21 @@ uses may do is yours to approve. Read them before you copy them. `python3 blood/
 Blood finds the packages by the `workspace.blood` at the top of this repository. After a change of `blood/workspace.blood`, run
 `python3 blood/tools/outside.py --write`.
 
+## SQL that is checked
+
+Call `seroni.data.check_sql(mut db, ".")?` in a test, with a connection whose tables are those of your migrations. It has PostgreSQL read every
+statement in the project's `.blood` files, tests left out, and runs none of them. `problems` names each table, column and type that is not
+there, and each statement that binds another number of values than it asks for, with file and line:
+
+```blood
+assert seroni.data.check_sql(mut db, ".")?.problems == []
+```
+
+It reads the text in `Statement.new(..)`, in a constant of the same package, and in the package's own
+`fn sql(text: str) -> seroni.data.Statement`. A statement that only a run puts together is in `unread`: test it by running it. What type the
+code reads a column as is not checked: `row.i64(1)?` of a text fails when it runs. `examples/orders/sql_tests.blood` checks all of this port's
+own SQL.
+
 ## Sessions
 
 Pick a store: `seroni.auth.database.Store(pool)`, `seroni.auth.Store.Memory` (one instance, or tests), or

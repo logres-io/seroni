@@ -1,0 +1,239 @@
+/// Has PostgreSQL read the SQL in a project's own files, against the tables that its migrations made, without running any of it.
+namespace seroni.data
+
+/// What `check_sql` found.
+@derive(Eq, Show)
+pub struct SqlReport {
+    /// How many statements PostgreSQL read.
+    pub checked: u64,
+    /// What is wrong, with the file and the line. Assert that it is empty.
+    pub problems: Vec<str>,
+    /// Statements that only a run of the program can put together, or that PostgreSQL does not prepare. Nothing is known of them.
+    pub unread: Vec<str>,
+}
+
+/// Reads every statement in the `.blood` files under `folder`, tests left out. PostgreSQL must know each table, column and type of
+/// it, and as many values must be bound as it asks for. Call it from a test, with a connection whose tables are those of the migrations:
+///
+///     assert seroni.data.check_sql(mut db, ".")?.problems == []
+///
+/// It reads a statement written there as text, or as a constant of the same package, in `Statement.new(..)`
+/// or in the package's own `fn sql(text: str) -> seroni.data.Statement`. It does not see what a column is read as.
+pub fn check_sql(mut db: pg.Conn, folder: str) -> SqlReport needs { std.sys.Fs, std.sys.Net, std.sys.Poll } fails { std.sys.IoError, std.Malformed, pg.Error } {
+    let report = SqlReport { checked: 0, problems: [], unread: [] }
+    check_folder(mut db, folder, mut report)?
+    report
+}
+
+priv fn check_folder(mut db: pg.Conn, folder: str, mut report: SqlReport) needs { std.sys.Fs, std.sys.Net, std.sys.Poll } fails { std.sys.IoError, std.Malformed, pg.Error } {
+    let (files, inner): (Vec<str>, Vec<str>) = ([], [])
+    for e in std.sys.Fs.list(folder)? {
+        if e.name.starts_with(".") { continue }
+        if e.kind is .Dir { inner.push("$folder/${e.name}") }
+        else if e.name.ends_with(".blood") && !e.name.ends_with("_tests.blood") && e.name != "package.blood" { files.push("$folder/${e.name}") }
+    }
+    files.sort()
+    inner.sort()
+    // The files of a folder share their names.
+    let names = Names { constants: Map.new(), makers: ["Statement.new("] }
+    // Twice, because a constant may stand in one that is written before it.
+    for _ in 0..2 { for path in files { learn(std.sys.Fs.read_text(path)?, mut names) } }
+    for path in files {
+        for found in statements_of(std.sys.Fs.read_text(path)?, names) {
+            let where = "$path:${found.line}"
+            if found.sql is .Some(sql) && prepares(sql) {
+                report.checked += 1
+                if wrong_with_sql(mut db, sql, found.bound)? is .Some(why) { report.problems.push("$where: $why") }
+            } else { report.unread.push(where) }
+        }
+    }
+    for f in inner { check_folder(mut db, f, mut report)? }
+}
+
+/// PostgreSQL prepares these and no others.
+priv fn prepares(sql: str) -> bool {
+    let word = std.text.ascii_lower_str(sql.trim())
+    for w in ["select", "insert", "update", "delete", "merge", "values", "with"] { if word.starts_with(w) { return true } }
+    false
+}
+
+priv fn wrong_with_sql(mut db: pg.Conn, sql: str, bound: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll } fails { pg.Error } {
+    let _ = db.simple_query("BEGIN READ ONLY")?
+    let prepared = try db.simple_query("PREPARE seroni_check_sql AS $sql")
+    let why: Option<str> = .None
+    match prepared {
+        .Err(.Server(e)) => { why = .Some(e.message.clone()) }
+        .Err(e) => fail e.clone()
+        .Ok(_) => {
+            let rows = query(mut db, Statement.new("SELECT cardinality(parameter_types) FROM pg_prepared_statements WHERE name = 'seroni_check_sql'"))?
+            let asked = if rows.is_empty() { "0" } else { rows[0].cells[0].clone() ?? "0" }
+            if bound > 0 && asked != "$bound" { why = .Some("it asks for $asked values, and $bound are bound") }
+        }
+    }
+    let _ = db.simple_query("ROLLBACK")?
+    // A prepared statement outlives its transaction.
+    let _ = db.simple_query("DEALLOCATE ALL")?
+    why
+}
+
+@derive(Eq, Show)
+priv struct FoundSql { line: u64, sql: Option<str>, bound: u64 }
+
+/// What a folder's files call: the constants, and the functions that make a statement of a text, as `fn sql(text: str) -> Statement`.
+priv struct Names { constants: Map<str, str>, makers: Vec<str> }
+
+priv fn learn(source: str, mut names: Names) {
+    let b: [u8] = source
+    let at: u64 = 0
+    while at < b.len() {
+        if after_word(b, at, "const ") is .Some(p) {
+            let end = name_end(b, p)
+            let eq = end
+            while eq < b.len() && b[eq] != '=' && b[eq] != '\n' { eq += 1 }
+            let value = after_blanks(b, std.num.min(eq + 1, b.len()))
+            if literal(b, value, names.constants) is .Some((text, _)) { if text is .Some(t) { names.constants.insert(source[p..end].clone(), t.clone()) } }
+            else if value < b.len() && b[value] >= '0' && b[value] <= '9' {
+                names.constants.insert(source[p..end].clone(), source[value..name_end(b, value)].clone().replace("_", "").clone())
+            }
+        }
+        if after_word(b, at, "fn ") is .Some(p) {
+            let end = name_end(b, p)
+            if after_word_text(b, end, "(text: str) -> ") is .Some(q) {
+                let made = after_word_text(b, q, "seroni.data.") ?? q
+                if after_word_text(b, made, "Statement {") is .Some(_) {
+                    let maker = "${source[p..end].clone()}("
+                    if !names.makers.contains(maker) { names.makers.push(maker) }
+                }
+            }
+        }
+        at = past(b, at)
+    }
+}
+
+/// The statements of one file, in order.
+priv fn statements_of(source: str, names: Names) -> Vec<FoundSql> {
+    let b: [u8] = source
+    let out: Vec<FoundSql> = []
+    let line: u64 = 1
+    let at: u64 = 0
+    while at < b.len() {
+        for m in names.makers {
+            // Where the maker itself is written there is no statement.
+            if m != "Statement.new(" && at >= 3 && after_word_text(b, at - 3, "fn ") is .Some(_) { continue }
+            if after_word(b, at, m) is .Some(start) {
+                let sql: Option<str> = .None
+                let end = start
+                if literal(b, start, names.constants) is .Some((text, q)) { sql = text.clone(); end = q }
+                else {
+                    end = name_end(b, start)
+                    sql = names.constants.lookup(source[start..end])
+                }
+                end = after_blanks(b, end)
+                // Something else, such as a call or an `if`, is not known here.
+                if end >= b.len() || b[end] != ')' { sql = .None }
+                out.push(FoundSql { line, sql: move sql, bound: if end < b.len() { bound_after(b, end + 1) } else { 0 } })
+            }
+        }
+        let next = past(b, at)
+        for i in at..next { if b[i] == '\n' { line += 1 } }
+        at = next
+    }
+    out
+}
+
+/// How many `.bind(..)` and `.bind_opt(..)` follow directly.
+priv fn bound_after(b: [u8], from: u64) -> u64 {
+    let at = after_blanks(b, from)
+    let count: u64 = 0
+    while true {
+        let open = after_word_text(b, at, ".bind(") ?? after_word_text(b, at, ".bind_opt(") ?? 0
+        if open == 0 { return count }
+        count += 1
+        let depth: u64 = 1
+        at = open
+        while at < b.len() && depth > 0 {
+            if b[at] == '(' { depth += 1 }
+            if b[at] == ')' { depth -= 1 }
+            at = past(b, at)
+        }
+        at = after_blanks(b, at)
+    }
+    count
+}
+
+/// The place after what starts at `at`: a comment, a text, a character, or one byte.
+priv fn past(b: [u8], at: u64) -> u64 {
+    if b[at] == '/' && at + 1 < b.len() && b[at + 1] == '/' {
+        let end = at
+        while end < b.len() && b[end] != '\n' { end += 1 }
+        return end
+    }
+    if b[at] == '\'' {
+        if at + 2 < b.len() && b[at + 1] != '\\' && b[at + 2] == '\'' { return at + 3 }
+        if at + 3 < b.len() && b[at + 1] == '\\' && b[at + 3] == '\'' { return at + 4 }
+    }
+    if (at == 0 || !is_name(b[at - 1])) && literal(b, at, Map.new()) is .Some((_, end)) { return end }
+    at + 1
+}
+
+/// The text of the literal that starts at `at`, and the place after it. The text is `.None` when a value goes into it that is not a constant.
+priv fn literal(b: [u8], at: u64, constants: Map<str, str>) -> Option<(Option<str>, u64)> {
+    let (raw, open, close) = if after_word_text(b, at, "r#\"") is .Some(p) { (true, p, "\"#") }
+        else if after_word_text(b, at, "r\"") is .Some(p) { (true, p, "\"") }
+        else if after_word_text(b, at, "\"\"\"") is .Some(p) { (false, p, "\"\"\"") }
+        else if after_word_text(b, at, "\"") is .Some(p) { (false, p, "\"") }
+        else { return .None }
+    let i = open
+    let text: Vec<u8> = []
+    let known = true
+    while i < b.len() && after_word_text(b, i, close) is .None {
+        let next = if i + 1 < b.len() { b[i + 1] } else { ' ' }
+        if raw || (b[i] != '\\' && b[i] != '$') || i + 1 >= b.len() { text.push(b[i]); i += 1 }
+        else if b[i] == '\\' { text.push(if next == 'n' { '\n' } else if next == 't' { '\t' } else { next }); i += 2 }
+        else if next == '$' { text.push('$'); i += 2 }
+        else if next == '{' {
+            known = false
+            // What is inside may have texts of its own.
+            let depth: u64 = 1
+            i += 2
+            while i < b.len() && depth > 0 {
+                if b[i] == '{' { depth += 1 }
+                if b[i] == '}' { depth -= 1 }
+                i = past(b, i)
+            }
+        } else {
+            let end = i + 1
+            while end < b.len() && is_name(b[end]) { end += 1 }
+            let name = std.text.from_utf8_slice(b[i + 1..end]) ?? ""
+            if constants.lookup(name) is .Some(t) { for k in 0..t.len() { text.push(t.byte(k)) } } else { known = false }
+            i = end
+        }
+    }
+    let said: Option<str> = .None
+    if known { if (try std.text.from_utf8_slice(text)) is .Ok(t) { said = .Some(t.clone()) } }
+    .Some((move said, std.num.min(i + close.len(), b.len())))
+}
+
+priv fn is_name(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
+priv fn name_end(b: [u8], from: u64) -> u64 {
+    let at = from
+    while at < b.len() && is_name(b[at]) { at += 1 }
+    at
+}
+priv fn after_blanks(b: [u8], from: u64) -> u64 {
+    let at = from
+    while at < b.len() && (b[at] == ' ' || b[at] == '\n' || b[at] == '\t' || b[at] == '\r') { at += 1 }
+    at
+}
+priv fn after_word_text(b: [u8], at: u64, word: str) -> Option<u64> {
+    let w: [u8] = word
+    if at + w.len() > b.len() { return .None }
+    for i in 0..w.len() { if b[at + i] != w[i] { return .None } }
+    .Some(at + w.len())
+}
+/// The same for a word of its own, and past the blanks behind it.
+priv fn after_word(b: [u8], at: u64, word: str) -> Option<u64> {
+    if at > 0 && is_name(b[at - 1]) { return .None }
+    if after_word_text(b, at, word) is .Some(end) { return .Some(after_blanks(b, end)) }
+    .None
+}

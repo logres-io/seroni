@@ -304,11 +304,8 @@ priv fn cut() -> Vec<seroni.partitions.Table> {
     all
 }
 
-priv fn migrate_all(pool: sql.pg.Pool) needs {
-    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.http.RequestLog, seroni.objectstore.Stores
-} fails { NotStarted } {
-    let lease = pool.acquire() catch { e => fail not_started("the database cannot be reached: $e") }
-    defer sql.pg.Pool.release(pool, move lease)
+/// The framework's tables, and then the example's own.
+fn all_migrations() -> Vec<seroni.data.Migration> {
     let all = seroni.data.outbox_migrations()
     for m in seroni.auth.database.migrations() { all.push(m.clone()) }
     for m in seroni.auth.database.field_replay_migrations() { all.push(m.clone()) }
@@ -323,7 +320,15 @@ priv fn migrate_all(pool: sql.pg.Pool) needs {
     for m in seroni.clients.migrations() { all.push(m.clone()) }
     for m in seroni.workflow.migrations() { all.push(m.clone()) }
     for m in migrations() { all.push(m.clone()) }
-    let count = seroni.data.migrate(mut lease.conn, all) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
+    all
+}
+
+priv fn migrate_all(pool: sql.pg.Pool) needs {
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.http.RequestLog, seroni.objectstore.Stores
+} fails { NotStarted } {
+    let lease = pool.acquire() catch { e => fail not_started("the database cannot be reached: $e") }
+    defer sql.pg.Pool.release(pool, move lease)
+    let count = seroni.data.migrate(mut lease.conn, all_migrations()) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }
     seroni.http.RequestLog.line("migrations applied=$count")
     // Without the partitions of this week no run can start. The loop makes those of later weeks.
     let _ = seroni.partitions.prepare(mut lease.conn, cut()) catch { e => fail not_started(std.text.join(e.problems, "\n  ")) }

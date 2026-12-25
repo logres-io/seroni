@@ -131,3 +131,15 @@ The earlier `.sql`-file generator (`src/main/sql/**/*.sql` with `-- name:`, `-- 
 committed `src/main/java-generated/`) remains in `seroni-sql` and `seroni-sql-maven-plugin` for
 backwards compatibility. New modules and examples should use `@SqlQueries` + `SqlSchemaCheck`
 above.
+
+---
+
+## 3. Blood (experimental)
+
+Statements stay text in the code (`seroni.data.Statement.new(..)`), and nothing is generated. A test calls `seroni.data.check_sql(mut db, folder)`
+on a connection that has the migrated tables. It reads the statements from the `.blood` files, tests left out, and sends each through `PREPARE` in
+a read-only transaction that is rolled back, so nothing runs. The report has all problems at once, with file and line: what PostgreSQL refuses,
+and a statement whose directly following `.bind(..)` calls are more or fewer than its parameters.
+
+A statement whose text is not known before the program runs is listed as `unread`, and is no failure. The types that the code reads columns as are
+not compared.

@@ -1,0 +1,49 @@
+/// Statements in files that the test writes, read by PostgreSQL.
+namespace seroni.data.check_sql_test
+
+priv const PAGE: str = r#"namespace shop
+const COLUMNS: str = "id, title"
+const MOST: i64 = 1_000
+const NEWEST: str = r"SELECT id FROM notes ORDER BY id DESC"
+// Statement.new("SELECT nothing FROM a_comment")
+fn all() { [
+    Statement.new("SELECT $COLUMNS FROM notes WHERE id = $$1 AND title <> ')'").bind(f("(", ')')),
+    Statement.new(NEWEST),
+    Statement.new(r"UPDATE notes SET title = $1 WHERE id = $2").bind(title).bind_opt(id),
+    Statement.new("SELECT titel FROM notes"),
+    Statement.new(r"SELECT 1 FROM nots"),
+    Statement.new(r"DELETE FROM notes WHERE id = $1 AND title = $2")
+        .bind(id),
+    Statement.new("SELECT id FROM $table"),
+    Statement.new("SELECT ${std.text.join(["id"], ", ")} FROM notes"),
+    Statement.new(text),
+    Statement.new("LISTEN changes"),
+    sql("SELECT id FROM notes LIMIT $MOST"),
+    sql("SELECT body FROM notes"),
+] }
+fn sql(text: str) -> seroni.data.Statement { seroni.data.Statement.new(text) }
+"#
+
+test "every statement that PostgreSQL would refuse is named, with its place, and nothing runs" {
+    provide { std.sys.Host } {
+        let db = seroni.data.testdb.fresh("check_sql")?
+        defer db.close()
+        let _ = db.simple_query("CREATE TABLE notes (id bigint, title text); INSERT INTO notes VALUES (1, 'kept')")?
+        let folder = "/tmp/seroni-check-sql-${std.text.ascii_lower_str("${std.sys.Clock.wall().ns}")}"
+        std.sys.Fs.make_dir_all("$folder/inner")?
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        std.sys.Fs.write_atomic("$folder/inner/page.blood", PAGE)?
+        std.sys.Fs.write_atomic("$folder/page_tests.blood", "Statement.new(\"SELECT nothing FROM a_test\")")?
+        let found = seroni.data.check_sql(mut db, folder)?
+        let page = "$folder/inner/page.blood"
+        assert found.checked == 8
+        assert found.problems == [
+            "$page:10: column \"titel\" does not exist",
+            "$page:11: relation \"nots\" does not exist",
+            "$page:12: it asks for 2 values, and 1 are bound",
+            "$page:19: column \"body\" does not exist",
+        ]
+        assert found.unread == ["$page:14", "$page:15", "$page:16", "$page:17", "$page:21"]
+        assert seroni.data.testdb.lines(mut db, "SELECT title FROM notes")? == ["kept"]
+    }
+}
