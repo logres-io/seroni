@@ -89,7 +89,7 @@ priv fn deliver(endpoint: str, kind: str, client: str, data: str) -> str needs {
 }
 
 test "an announcement changes who is served: requests, events and nothing else" {
-    provide { std.sys.Host, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("svc_1"), Pages, People, Parcels, seroni.http.Circuits.Off } {
+    provide { std.sys.Host, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.RequestLog.Quiet, seroni.logres.ServiceAccount.Fixed("svc_1"), Pages, People, Parcels, seroni.http.Circuits.Off, seroni.clients.Hooks.None, seroni.data.Modules.None } {
     provide { seroni.http.StoppedClock(std.time.Timestamp { ns: NOW * 1000000000 }), seroni.http.Limiters.Memory(100), seroni.metrics.Metrics.Memory(seroni.clients.metrics(), 100), http.Client.Stub(http.ClientStubConfig.empty()) } { provide { seroni.Ids.Live } { provide { seroni.trace.Spans.None } {
         let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable"
         let config = pg.Config.from_url(url)?

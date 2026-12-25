@@ -7,7 +7,7 @@ namespace seroni.clients
 ///
 /// A route with `open_to_held()` still serves a client that is suspended or leaving.
 pub layer Gated(pool: sql.pg.Pool): seroni.http.Callers needs {
-    seroni.http.Callers, Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.http.Callers, Registry, Hooks, seroni.data.Modules, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
         let caller = inner_resolve(head)?
@@ -22,7 +22,7 @@ priv fn inner_sign_in() -> Option<str> needs { seroni.http.Callers } { seroni.ht
 priv fn inner_headers(head: seroni.http.Head) -> Vec<(str, str)> needs { seroni.http.Callers } { seroni.http.Callers.headers(head) }
 
 priv fn standing(pool: sql.pg.Pool, cx: seroni.Context) -> Option<seroni.http.Standing> needs {
-    Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    Registry, Hooks, seroni.data.Modules, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     if cx.client.is_empty() || cx.client == seroni.PLATFORM_CLIENT { return .None }
     let state = Registry.state(cx.client) catch { e => {
@@ -45,7 +45,7 @@ priv enum Rechecked { Arrived, NotServed, NotAsked }
 
 /// Asks it, at most once in a while for each client: an announcement may have been lost.
 priv fn recheck(pool: sql.pg.Pool, cx: seroni.Context) -> Rechecked needs {
-    Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    Registry, Hooks, seroni.data.Modules, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     if !Registry.may_ask(cx.client) { return .NotAsked }
     // The change is the platform's and not that of whoever happened to ask first.
@@ -68,7 +68,7 @@ priv fn recheck(pool: sql.pg.Pool, cx: seroni.Context) -> Rechecked needs {
 
 /// What happens to a delivery for the client of `cx`. The deliveries of this package itself do not come here.
 pub fn admitted(pool: sql.pg.Pool, cx: seroni.Context) -> Delivery needs {
-    Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    Registry, Hooks, seroni.data.Modules, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error } {
     if cx.client.is_empty() || cx.client == seroni.PLATFORM_CLIENT { return .Run }
     let state = Registry.state(cx.client)?

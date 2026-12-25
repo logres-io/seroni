@@ -30,11 +30,12 @@ pub struct Changed {
     @std.Json(omit_empty: true) pub transition: Option<str> = .None,
     @std.Json(omit_empty: true) pub run_id: Option<str> = .None,
     @std.Json(omit_empty: true) pub export_run_id: Option<str> = .None,
+    @std.Json(omit_empty: true) pub failure_code: Option<str> = .None,
     pub at: str = "",
 }
 
 /// `apply-client-state`: no route reaches it, and only the platform's own answer is ever in it.
-priv struct ApplyState { l: Lifecycle, client: str, answer: Option<Answer>, adopt: bool, at: std.time.Timestamp }
+priv struct ApplyState { l: Lifecycle, client: str, answer: Option<Answer>, adopt: bool, hooks: Vec<Hook>, run: str, at: std.time.Timestamp }
 
 impl seroni.data.Command for ApplyState {
     fn name(_c: Self) -> str { "apply-client-state" }
@@ -47,28 +48,40 @@ impl seroni.data.Command for ApplyState {
 }
 impl seroni.data.UseCase<Option<Client>> for ApplyState {
     fn loaded(_c: Self, rows: [Vec<seroni.data.Row>]) -> Option<Client> fails { seroni.Error } {
-        let found = clients_of(rows[0])?
-        if found.is_empty() { .None } else { .Some(found[0].clone()) }
+        first_of(rows[0])?
     }
     fn authorize_loaded(_c: Self, _cx: seroni.Context, _row: Option<Client>) fails { seroni.Error } {}
     fn execute(c: Self, _cx: seroni.Context, row: Option<Client>) -> seroni.data.Decision fails { seroni.Error } {
         let .Change(d) = decide(facts(row), c.answer, c.adopt) else { return .NoChange }
-        let (next, happened) = changed(c, d, row)
+        let (next, happened, step) = changed(c, d, row)
         let from: Option<State> = if row is .Some(r) { .Some(r.state) } else { .None }
-        let plan = seroni.data.Plan.new(told(c.l, next, from, happened[0], c.at))
-        for what in happened[1..] { plan = plan.emit(told(c.l, next, from, what, c.at)) }
+        let plan = seroni.data.Plan.new(told(c.l.application, next, from, happened[0], c.at))
+        if step is .Some(s) { plan = plan.step(s.clone()) }
+        for what in happened[1..] { plan = plan.emit(told(c.l.application, next, from, what, c.at)) }
         .Commit(if row.is_none() { plan.insert("Client", next.code, next.code, inserting(next)) } else { plan.update("Client", next.code, next.code, updating(next)) })
     }
 }
 
-priv fn told(l: Lifecycle, c: Client, from: Option<State>, what: str, at: std.time.Timestamp) -> seroni.data.Event {
+priv fn first_of(rows: Vec<seroni.data.Row>) -> Option<Client> fails { seroni.Error } {
+    let found = clients_of(rows)?
+    if found.is_empty() { .None } else { .Some(found[0].clone()) }
+}
+/// The plan of a change to a row that is there.
+priv fn planned(move event: seroni.data.Event, next: Client, step: Option<seroni.data.ModuleStep>) -> seroni.data.Plan {
+    let plan = seroni.data.Plan.new(event)
+    if step is .Some(s) { plan = plan.step(s.clone()) }
+    plan.update("Client", next.code, next.code, updating(next))
+}
+
+priv fn told(application: str, c: Client, from: Option<State>, what: str, at: std.time.Timestamp) -> seroni.data.Event {
     let e = Changed {
         client: c.code.clone(), platform_id: if c.platform_id.is_empty() { .None } else { .Some(c.platform_id.clone()) }, state: c.state.text(),
-        purge_at: time_cell(c.purge_at), transition: c.run_transition.clone(), run_id: c.run.clone(), export_run_id: c.latest_export_run.clone(), at: seroni.instant_text(at),
+        purge_at: time_cell(c.purge_at), transition: c.run_transition.clone(), run_id: c.run.clone(), export_run_id: c.latest_export_run.clone(),
+        failure_code: if what == "transition-failed" { c.failure.clone() } else { .None }, at: seroni.instant_text(at),
     }
     if from is .Some(s) { e.from = .Some(s.text()) }
     if c.leaving is .Some(o) { e.offboarding_id = .Some(o.id.clone()); e.offboard_date = time_cell(.Some(o.date)) }
-    seroni.data.Event.new(event_type(l.application, what), c.code, e)
+    seroni.data.Event.new(event_type(application, what), c.code, e)
 }
 
 priv fn facts(row: Option<Client>) -> Option<Facts> {
@@ -97,8 +110,11 @@ priv fn settle(mut c: Client, codes: Vec<str>) {
 }
 priv fn trouble(mut c: Client, code: str, at: std.time.Timestamp) { c.failure = .Some(code.clone()); c.failed = .Some(at) }
 
-/// The row after a change, and what happened, in the order it did.
-priv fn changed(cmd: ApplyState, d: Change, row: Option<Client>) -> (Client, Vec<str>) {
+/// What a client is once everything is ready for it.
+priv fn arrived_as(c: Client) -> State { if c.entitled && c.status == "ACTIVE" { .Active } else { .Suspended } }
+
+/// The row after a change, what happened, in the order it did, and the run of hooks it starts.
+priv fn changed(cmd: ApplyState, d: Change, row: Option<Client>) -> (Client, Vec<str>, Option<seroni.data.ModuleStep>) {
     let c = Client { code: cmd.client.clone(), state: d.to, checked: cmd.at, first_seen: cmd.at, created: cmd.at, updated: cmd.at }
     let was: Option<State> = .None
     if row is .Some(r) {
@@ -121,13 +137,16 @@ priv fn changed(cmd: ApplyState, d: Change, row: Option<Client>) -> (Client, Vec
         if near { trouble(mut c, DATE_TOO_NEAR, cmd.at) }
     }
     let happened: Vec<str> = [d.event.clone()]
-    if d.start == .Some(.Onboard) {
+    let step: Option<seroni.data.ModuleStep> = if d.start is .Some(s) {
+        start_hooks(mut c, match s { .Onboard => .Arrival, .Suspend => .Suspension, .Resume => .Return }, cmd.hooks, cmd.run)
+    } else { .None }
+    if d.start == .Some(.Onboard) && step.is_none() && c.pending_transition.is_none() {
         // Nothing has to be prepared for a client, so it is there at once.
-        if c.state == .Onboarding { c.state = if c.entitled && c.status == "ACTIVE" { .Active } else { .Suspended } }
+        if c.state == .Onboarding { c.state = arrived_as(c) }
         c.onboarded = .Some(cmd.at)
         happened.push("onboarded")
     }
-    (c, happened)
+    (c, happened, step)
 }
 
 /// When the purge of an offboarding begins, and whether the platform's date is nearer than this service allows by itself.

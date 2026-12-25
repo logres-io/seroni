@@ -925,6 +925,11 @@ try:
     check("one that the platform does not list is not", (reads("stranger")[0], json.loads(reads("stranger")[2])["error"]), (403, "CLIENT_NOT_SERVED"))
     clients["archive"].update(status="SUSPENDED", revision=2)
     check("the platform suspends it", (announce(), reads("archive")[0], json.loads(reads("archive")[2])["error"], reads("archive", tier="ANCHOR")[0]), ('{"ack":true}', 403, "CLIENT_SUSPENDED", 200))
+    # Its mailed links go too, by a run of the service.
+    rows("INSERT INTO fw_document_links (id, client_id, token_hash, store, object_key, reference, created_at, expires_at, correlation_id) SELECT left(max(id), -1) || CASE right(max(id), 1) WHEN '0' THEN '1' ELSE '0' END, 'archive', sha256('x'), 'photos', 'k', 'r', now(), now() + interval '1 day', 'c' FROM fw_document_links")
+    hooks = rows("SELECT run_id FROM fw_clients WHERE client_id = 'archive'")
+    check("its links are closed, although it is suspended", (rows("SELECT count(*) FROM fw_document_links WHERE client_id = 'archive'"), do_run(hooks), rows("SELECT count(*) FROM fw_document_links WHERE client_id = 'archive'"), rows("SELECT count(*) FROM fw_document_links")),
+          ("1", (200, {"ack": True}, APP + "/fc/dispatch/long-runs"), "0", "1"))
     clients["archive"].update(status="ACTIVE", revision=3)
     check("and lets it back", (announce(), reads("archive")[0]), ('{"ack":true}', 200))
     before = [metrics()[name] for name in (DONE, "orders_pieces_total", RECORDED)]

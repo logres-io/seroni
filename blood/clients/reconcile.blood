@@ -10,7 +10,7 @@ priv const LIST_MS: i64 = 30000
 /// Applies one answer of the platform to the row of `client`, and says whether its state changed. The payload of an
 /// announcement is never applied: pass only what the `Source` answered. `cause` is for the log.
 pub fn apply(pool: sql.pg.Pool, cx: seroni.Context, client: str, answer: Option<Answer>, cause: str) -> bool needs {
-    Registry, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    Registry, Hooks, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error } {
     let inner = cx.clone()
     inner.client = client.clone()
@@ -20,7 +20,7 @@ pub fn apply(pool: sql.pg.Pool, cx: seroni.Context, client: str, answer: Option<
 }
 
 priv fn applied(pool: sql.pg.Pool, cx: seroni.Context, client: str, answer: Option<Answer>, cause: str) -> bool needs {
-    Registry, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    Registry, Hooks, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error } {
     let l = Registry.rules()
     let adopt = l.adopt && !Registry.looked().filled
@@ -45,8 +45,8 @@ priv fn applied(pool: sql.pg.Pool, cx: seroni.Context, client: str, answer: Opti
             .Change(_) => {
                 let lease = seroni.data.take(pool) catch { e => fail seroni.internal("CLIENTS_UNREAD", "$e") }
                 defer seroni.data.give(pool, move lease)
-                let cmd = ApplyState { l: l.clone(), client: client.clone(), answer: answer.clone(), adopt, at }
-                let ran = provide { seroni.data.Phases.Unwatched, seroni.data.Modules.None, seroni.mail.Mailer.None } {
+                let cmd = ApplyState { l: l.clone(), client: client.clone(), answer: answer.clone(), adopt, hooks: Hooks.all(), run: seroni.longrun.new_run(), at }
+                let ran = provide { seroni.data.Phases.Unwatched, seroni.mail.Mailer.None } {
                     try seroni.data.run<Option<Client>, ApplyState>(mut lease.conn, cx, cmd, seroni.data.ConflictPolicy.fail_fast())
                 }
                 match ran {
@@ -92,13 +92,15 @@ pub struct Reconciled {
     pub listed: u64 = 0,
     /// How many of its answers changed something here.
     pub differences: u64 = 0,
+    /// How many transitions were found whose hooks failed.
+    pub failures: u64 = 0,
     /// How many could not be applied. The next pass tries them again.
     pub failed: u64 = 0,
 }
 
 /// Compares the registry with the platform's list, and applies every difference. A lost announcement costs one interval.
 pub fn reconcile(pool: sql.pg.Pool, trace: Option<seroni.Trace> = .None) -> Reconciled needs {
-    Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    Registry, Hooks, seroni.data.Modules, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error } {
     let cx = seroni.Context { client: seroni.PLATFORM_CLIENT.clone(), correlation: seroni.Ids.next(), principal: .Some("svc_client_lifecycle"), kind: "SERVICE", trace: trace.clone() }
     // The rows are read before the list: a client that arrives in between is then not taken for one that is gone.
@@ -126,6 +128,7 @@ pub fn reconcile(pool: sql.pg.Pool, trace: Option<seroni.Trace> = .None) -> Reco
             .None => settle_one(mut out, pool, cx, c.code, .None, true)
         }
     }
+    out.failures = repair(pool, cx, every(pool)?)?
     Registry.look(true, true, measure(pool)?)
     seroni.metrics.Metrics.set("fw_client_lifecycle_platform_age", [], 0.0)
     outcome(if out.failed > 0 { "partial" } else { "done" })
@@ -136,7 +139,7 @@ priv fn outcome(how: str) needs { seroni.metrics.Metrics } { seroni.metrics.Metr
 
 /// `counts`: it is a difference even when no state changed, as when the platform lost a client that was held already.
 priv fn settle_one(mut out: Reconciled, pool: sql.pg.Pool, cx: seroni.Context, client: str, answer: Option<Answer>, counts: bool) needs {
-    Registry, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    Registry, Hooks, seroni.data.Modules, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     match (try apply(pool, cx, client, answer, "reconcile")) {
         .Ok(changed) => if changed || counts { out.differences += 1; seroni.metrics.Metrics.count("fw_client_lifecycle_reconcile_differences_total", [], 1) }
@@ -181,7 +184,7 @@ pub fn begin(pool: sql.pg.Pool) needs { Registry, seroni.metrics.Metrics, std.sy
 /// Keeps the registry current until `stop`: every 15 seconds while it was never filled, and then at every
 /// `client-lifecycle.reconcile-interval`. Fork it beside the server. One copy of the service does it at a time.
 pub fn keep_current(pool: sql.pg.Pool, stop: std.sync.WaitFlag) needs {
-    Registry, Source, seroni.locks.Locks, seroni.background.Loops, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    Registry, Hooks, seroni.data.Modules, Source, seroni.locks.Locks, seroni.background.Loops, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     let every_ms = Registry.rules().reconcile_ms
     let pause = if Registry.looked().filled { std.num.min(every_ms, 60000) } else { 0 }
@@ -193,7 +196,7 @@ pub fn keep_current(pool: sql.pg.Pool, stop: std.sync.WaitFlag) needs {
 }
 
 priv fn one_pass(pool: sql.pg.Pool) needs {
-    Registry, Source, seroni.locks.Locks, seroni.background.Loops, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    Registry, Hooks, seroni.data.Modules, Source, seroni.locks.Locks, seroni.background.Loops, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     let began = seroni.background.began()
     let took = seroni.locks.Locks.take(seroni.locks.service_key("client-lifecycle-reconcile"), LEASE_MS) catch { e => {
@@ -226,7 +229,7 @@ priv fn one_pass(pool: sql.pg.Pool) needs {
 /// The platform announced that its answer about a client changed. Its word is a hint: the platform is asked, and that is
 /// applied. It gives after how many milliseconds to deliver the announcement again; 0 is done.
 pub fn announced(pool: sql.pg.Pool, cx: seroni.Context, platform_id: str) -> i64 needs {
-    Registry, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    Registry, Hooks, seroni.data.Modules, Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error } {
     let direct = Source.one(cx, platform_id) catch { e => {
         seroni.http.RequestLog.line("warning the platform could not be asked about an announced client: platform_id=$platform_id why=${e.why}")

@@ -1,0 +1,228 @@
+/// What an application does when a client arrives, is suspended or returns, on a real PostgreSQL. The runs are delivered by hand, as
+/// the platform would.
+namespace seroni.clients
+
+@derive(std.Json)
+priv struct Greeted { times: i64 }
+
+/// Each hook writes a line in its transaction. Those named in `broken` do not work.
+priv layer Chores(hooks: Vec<Hook>, broken: Vec<str>): Hooks needs { std.sys.Net, std.sys.Poll } {
+    fn all() -> Vec<Hook> { hooks.clone() }
+    fn step(mut tx: pg.Conn, cx: seroni.Context, s: HookStep) -> Did fails { seroni.longrun.Failed, seroni.Error } {
+        let at = (s.checkpoint<Greeted>()? ?? Greeted { times: 0 }).times
+        let _ = seroni.data.exec(mut tx, seroni.data.Statement.new("INSERT INTO chores (label) VALUES ($$1)").bind("${s.name} ${cx.client} ${s.client.state.text()} $at")) catch { e => fail seroni.internal("SQL", "$e") }
+        if broken.contains(s.name) { return give_up("NO_ROOM", "There is no room.") }
+        if s.name == "greet" && at < 1 { return not_yet(Greeted { times: at + 1 }) }
+        finished(at + 1)
+    }
+}
+priv layer NoWork: seroni.longrun.Work {
+    fn step(mut _tx: pg.Conn, _cx: seroni.Context, s: seroni.longrun.Step) -> seroni.longrun.Next fails { seroni.longrun.Failed, seroni.Error } { fail seroni.longrun.failed("no work of the kind ${s.kind}") }
+}
+
+priv const DONE: str = "SELECT string_agg(label, '|' ORDER BY n) FROM chores"
+priv const LIFE: str = "SELECT string_agg(concat_ws(' ', split_part(payload::jsonb->>'type', ':', 4), (payload::jsonb->>'data')::jsonb->>'state'), '|' ORDER BY id) FROM outbox_messages WHERE type = 'EVENT' AND payload::jsonb->>'type' LIKE 'orders:lifecycle:%'"
+priv const RUNS: str = "SELECT string_agg(concat_ws(' ', client_id, state, error_code, result), '|' ORDER BY id) FROM fw_long_runs"
+priv const MARKS: str = "SELECT string_agg(concat_ws(' ', client_id, state, run_transition, CASE WHEN run_id IS NULL THEN 'idle' ELSE 'busy' END, pending_transition, failure_code, failures), '|' ORDER BY client_id) FROM fw_clients"
+priv fn hook(at: Moment, name: str) -> Hook { Hook { at, name: name.clone() } }
+priv fn chores() -> Vec<Hook> { [hook(.Arrival, "prepare"), hook(.Suspension, "close"), hook(.Arrival, "greet"), hook(.Return, "open")] }
+priv fn long_runs() -> seroni.longrun.LongRuns { seroni.longrun.LongRuns { application: "orders", target_url: "https://orders.example.com/fc/dispatch/long-runs", kinds: [kind()] } }
+
+priv fn fresh_with_runs(name: str) -> sql.pg.Pool needs { seroni.metrics.Metrics, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let pool = fresh(name)?
+    errdefer { sql.pg.Pool.close(move pool) }
+    {
+        let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+        defer sql.pg.Pool.release(pool, move lease)
+        let all = seroni.data.outbox_migrations()
+        for m in migrations() { all.push(m.clone()) }
+        for m in seroni.longrun.migrations() { all.push(m.clone()) }
+        let _ = seroni.data.migrate(mut lease.conn, all) catch { e => fail seroni.internal("MIGRATE", "$e") }
+        let _ = lease.conn.simple_query("CREATE TABLE chores (n serial, label text NOT NULL)") catch { e => fail seroni.internal("SQL", "$e") }
+        provide { seroni.http.RequestLog.Quiet } { let _ = seroni.partitions.prepare(mut lease.conn, [seroni.longrun.table(.KeepForever)]) catch { e => fail seroni.internal("PARTITIONS", "$e") } }
+    }
+    pool
+}
+
+/// Delivers the job of the run that the client waits for.
+priv fn deliver(pool: sql.pg.Pool, client: str) needs {
+    seroni.longrun.Work, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let run = text_of(pool, "SELECT run_id FROM fw_clients WHERE client_id = '$client'")?
+    let cx = seroni.Context { client: client.clone(), correlation: "corr-9", principal: .Some("svc_orders"), kind: "SERVICE" }
+    provide { seroni.longrun.Journal.Logged } { assert seroni.longrun.deliver(long_runs(), pool, cx, seroni.longrun.Wake { run, seq: 1 })?.retry_ms == 0 }
+}
+
+test "a client is served when the hooks of its arrival are done, and those of a suspension and a return run after it" {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+        let pool = fresh_with_runs("cl_hooks")?
+        defer sql.pg.Pool.close(move pool)
+        provide { Registry.Live(rules(), pool), Chores(chores(), []), seroni.longrun.Steps(long_runs()), NoWork } { provide { Transitions } {
+            Told.put("acme", active_one("clt_1", 1))
+            assert reconcile(pool)? == Reconciled { listed: 1, differences: 1 }
+            assert text_of(pool, MARKS)? == "acme ONBOARDING onboard busy 0"
+            assert asks(pool, someone("acme")) == "ONBOARDING CLIENT_NOT_READY"
+            deliver(pool, "acme")?
+            assert text_of(pool, DONE)? == "prepare acme ONBOARDING 0|greet acme ONBOARDING 0|greet acme ONBOARDING 1"
+            assert text_of(pool, RUNS)? == "acme SUCCEEDED {\"hooks\": [{\"name\": \"prepare\", \"count\": 1, \"point\": \"on-onboard\"}, {\"name\": \"greet\", \"count\": 2, \"point\": \"on-onboard\"}]}"
+            assert text_of(pool, MARKS)? == "acme ACTIVE onboard idle 0"
+            // The change was made here, so nobody waits for the cache.
+            assert asks(pool, someone("acme")) == "ACTIVE -"
+
+            // It is refused at once, whether or not the hooks have run. One that returns meanwhile waits for them.
+            Told.put("acme", held("clt_1", 2))
+            let _ = reconcile(pool)?
+            assert text_of(pool, MARKS)? == "acme SUSPENDED suspend busy 0"
+            Told.put("acme", active_one("clt_1", 3))
+            let _ = reconcile(pool)?
+            assert text_of(pool, MARKS)? == "acme ACTIVE suspend busy resume 0"
+            deliver(pool, "acme")?
+            assert text_of(pool, MARKS)? == "acme ACTIVE resume busy 0"
+            deliver(pool, "acme")?
+            assert text_of(pool, MARKS)? == "acme ACTIVE resume idle 0"
+            assert text_of(pool, DONE)?.ends_with("|close acme ACTIVE 0|open acme ACTIVE 0")
+            assert text_of(pool, LIFE)? == "onboarding-started ONBOARDING|onboarded ACTIVE|suspended SUSPENDED|resumed ACTIVE|transition-started ACTIVE"
+        } }
+    } } }
+}
+
+test "a client that is suspended while its arrival runs is not served afterwards" {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+        let pool = fresh_with_runs("cl_hooks_held")?
+        defer sql.pg.Pool.close(move pool)
+        provide { Registry.Live(rules(), pool), Chores(chores(), []), seroni.longrun.Steps(long_runs()), NoWork } { provide { Transitions } {
+            Told.put("acme", active_one("clt_1", 1))
+            let _ = reconcile(pool)?
+            Told.put("acme", held("clt_1", 2))
+            let _ = reconcile(pool)?
+            assert text_of(pool, MARKS)? == "acme ONBOARDING onboard busy 0"
+            deliver(pool, "acme")?
+            assert text_of(pool, MARKS)? == "acme SUSPENDED onboard idle 0"
+        } }
+    } } }
+}
+
+test "hooks that fail are begun again, then wait for an operator, and a hook that is gone holds nobody up" {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.Memory(metrics(), 100) } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+        let pool = fresh_with_runs("cl_hooks_fail")?
+        defer sql.pg.Pool.close(move pool)
+        let boss = seroni.Context { client: seroni.PLATFORM_CLIENT, correlation: "corr-3", principal: .Some("prn_boss"), kind: "USER", tier: .Some("ANCHOR") }
+        let twice = rules()
+        twice.attempts = 2
+        provide { Registry.Live(twice, pool), seroni.longrun.Steps(long_runs()), NoWork } {
+            provide { Chores(chores(), ["prepare"]) } { provide { Transitions } {
+                Told.put("acme", active_one("clt_1", 1))
+                let _ = reconcile(pool)?
+                deliver(pool, "acme")?
+                assert text_of(pool, MARKS)? == "acme ONBOARDING onboard busy 0"
+                assert reconcile(pool)? == Reconciled { listed: 1, failures: 1 }
+                assert text_of(pool, MARKS)? == "acme ONBOARDING onboard busy NO_ROOM 1"
+                assert reconcile(pool)? == Reconciled { listed: 1 } // It runs again.
+                deliver(pool, "acme")?
+                assert reconcile(pool)? == Reconciled { listed: 1, failures: 1 }
+                assert text_of(pool, MARKS)? == "acme ONBOARDING onboard idle NO_ROOM 2"
+                assert reconcile(pool)? == Reconciled { listed: 1 }
+                assert (seroni.metrics.Metrics.text() ?? "").contains("fw_client_lifecycle_stuck{state=\"ONBOARDING\"} 1")
+                assert Lines.all().contains("error a client's transition failed, and waits for an operator: client=acme transition=onboard failure=NO_ROOM failures=2")
+                assert !Lines.all().contains("There is no room.")
+                // It is an operator's to begin it again.
+                let refused = try restart(pool, someone("acme"), "acme")
+                assert refused is .Err(_)
+                restart(pool, boss, "acme")?
+                assert text_of(pool, MARKS)? == "acme ONBOARDING onboard busy NO_ROOM 0"
+                assert (try restart(pool, boss, "acme")) is .Err(_)
+                deliver(pool, "acme")?
+                let _ = reconcile(pool)?
+                deliver(pool, "acme")?
+                let _ = reconcile(pool)?
+                assert text_of(pool, MARKS)? == "acme ONBOARDING onboard idle NO_ROOM 2"
+            } }
+            // The next version of the program works without that hook.
+            provide { Chores([hook(.Suspension, "close")], []) } { provide { Transitions } {
+                restart(pool, boss, "acme")?
+                assert text_of(pool, MARKS)? == "acme ACTIVE onboard idle 0"
+            } }
+        }
+    } } }
+}
+
+test "a run that is lost or stopped counts as a failure" {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+        let pool = fresh_with_runs("cl_hooks_lost")?
+        defer sql.pg.Pool.close(move pool)
+        provide { Registry.Live(rules(), pool), Chores(chores(), []), seroni.longrun.Steps(long_runs()), NoWork } { provide { Transitions } {
+            Told.put("acme", active_one("clt_1", 1))
+            let _ = reconcile(pool)?
+            let _ = text_of(pool, "UPDATE fw_long_runs SET state = 'CANCELLED' RETURNING id")?
+            let _ = reconcile(pool)?
+            assert text_of(pool, MARKS)? == "acme ONBOARDING onboard busy RUN_CANCELLED 1"
+            let _ = text_of(pool, "DELETE FROM fw_long_runs RETURNING id")?
+            let _ = reconcile(pool)?
+            assert text_of(pool, MARKS)? == "acme ONBOARDING onboard busy RUN_LOST 2"
+            // A run that the client no longer waits for does nothing.
+            let _ = text_of(pool, "UPDATE fw_clients SET run_id = 'run_other' RETURNING client_id")?
+            let old = text_of(pool, "SELECT id FROM fw_long_runs")?
+            let cx = seroni.Context { client: "acme", correlation: "corr-9", principal: .Some("svc_orders"), kind: "SERVICE" }
+            provide { seroni.longrun.Journal.Logged } { let _ = seroni.longrun.deliver(long_runs(), pool, cx, seroni.longrun.Wake { run: old, seq: 1 })? }
+            assert text_of(pool, DONE)? == "null"
+            assert text_of(pool, MARKS)? == "acme ONBOARDING onboard busy RUN_LOST 2"
+            let _ = reconcile(pool)?
+            deliver(pool, "acme")?
+            assert text_of(pool, MARKS)? == "acme ACTIVE onboard idle 0"
+        } }
+    } } }
+}
+
+test "an offboarding that is cancelled while the arrival runs leaves the client waiting for its hooks" {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+        let pool = fresh_with_runs("cl_hooks_back")?
+        defer sql.pg.Pool.close(move pool)
+        // The second hook begins without what the first one left.
+        provide { Registry.Live(rules(), pool), Chores([hook(.Arrival, "greet"), hook(.Arrival, "prepare")], []), seroni.longrun.Steps(long_runs()), NoWork } { provide { Transitions } {
+            Told.put("acme", active_one("clt_1", 1))
+            let _ = reconcile(pool)?
+            Told.put("acme", leaving("clt_1", 2, 90))
+            let _ = reconcile(pool)?
+            Told.put("acme", active_one("clt_1", 3))
+            let _ = reconcile(pool)?
+            assert text_of(pool, MARKS)? == "acme ONBOARDING onboard busy onboard 0"
+            deliver(pool, "acme")?
+            assert text_of(pool, DONE)? == "greet acme ONBOARDING 0|greet acme ONBOARDING 1|prepare acme ONBOARDING 0"
+        } }
+    } } }
+}
+
+test "a client that was here before the registry is served while its hooks run, and a suspension waits for them, also after a failure" {
+    provide { std.sys.Host, Desks, Kept, seroni.data.Modules.None } { provide { seroni.http.StoppedClock(std.time.Timestamp { ns: T0 }), seroni.metrics.Metrics.None } { provide { seroni.Ids.Live, seroni.trace.Spans.None } {
+        let pool = fresh_with_runs("cl_hooks_adopt")?
+        defer sql.pg.Pool.close(move pool)
+        let l = rules()
+        l.adopt = true
+        provide { Registry.Live(l, pool), seroni.longrun.Steps(long_runs()), NoWork } {
+            provide { Chores(chores(), ["prepare"]) } { provide { Transitions } {
+                Told.put("acme", active_one("clt_1", 1))
+                let _ = reconcile(pool)?
+                assert text_of(pool, MARKS)? == "acme ACTIVE onboard busy 0"
+                Told.put("acme", held("clt_1", 2))
+                let _ = reconcile(pool)?
+                deliver(pool, "acme")?
+                let _ = reconcile(pool)?
+                assert text_of(pool, MARKS)? == "acme SUSPENDED onboard busy suspend NO_ROOM 1"
+            } }
+            provide { Chores(chores(), []) } { provide { Transitions } {
+                deliver(pool, "acme")?
+                assert text_of(pool, MARKS)? == "acme SUSPENDED suspend busy 0"
+                deliver(pool, "acme")?
+                assert text_of(pool, "SELECT (onboarded_at IS NOT NULL)::text || ' ' || coalesce(run_id, 'idle') FROM fw_clients")? == "true idle"
+            } }
+        }
+    } } }
+}
+
+test "hooks are checked at the start" {
+    assert hook_problems(chores(), long_runs()).is_empty()
+    assert hook_problems([], seroni.longrun.LongRuns { application: "orders", target_url: "x", kinds: [] }).is_empty()
+    let bad = hook_problems([hook(.Arrival, "Close"), hook(.Return, "open"), hook(.Return, "open"), hook(.Suspension, "open")], seroni.longrun.LongRuns { application: "orders", target_url: "x", kinds: [] })
+    assert bad.len() == 3
+    assert std.text.join(bad, "\n").contains("on-resume open\": declared twice")
+}

@@ -17,6 +17,8 @@ pub struct Lifecycle {
     pub purge_lead_ms: i64 = 259200000,
     /// The shortest time between the announcement and the purge, unless a person confirms the date.
     pub min_wait_ms: i64 = 2592000000,
+    /// How often a transition whose hooks fail is begun before it waits for an operator.
+    pub attempts: i64 = 5,
     /// The clients of a service that ran before it had a registry are served at once when it is first filled.
     pub adopt: bool = false,
 }
@@ -30,6 +32,7 @@ pub fn settings() -> Vec<seroni.config.Declared> {
         seroni.config.duration("client-lifecycle.suspended-defer", "The delay answered to a delivery for a client that is held (1m to 24h).").or(.Duration(900000000000)),
         seroni.config.duration("client-lifecycle.purge-lead", "How long before the platform's date the purge starts (1h to 30 days).").or(.Duration(259200000000000)),
         seroni.config.duration("client-lifecycle.min-wait", "The shortest time between an announcement and a purge without an operator's confirmation (0 to 90 days; 0 only when APP_ENV is local or test).").or(.Duration(2592000000000000)),
+        seroni.config.int("client-lifecycle.transition-attempts", "How often a transition whose hooks fail is started before it waits for an operator (1 to 100).").or(.Int(5)),
     ]
     [seroni.config.Declared { module: "client-lifecycle", setting: s.clone() } for s in all]
 }
@@ -38,7 +41,7 @@ pub fn configured(values: seroni.config.Values, application: str) -> Lifecycle f
     Lifecycle {
         application: application.clone(), reconcile_ms: values.duration("client-lifecycle.reconcile-interval")? / 1000000, cache_ms: values.duration("client-lifecycle.cache-ttl")? / 1000000,
         recheck_ms: values.duration("client-lifecycle.unknown-recheck")? / 1000000, held_ms: values.duration("client-lifecycle.suspended-defer")? / 1000000,
-        purge_lead_ms: values.duration("client-lifecycle.purge-lead")? / 1000000, min_wait_ms: values.duration("client-lifecycle.min-wait")? / 1000000,
+        purge_lead_ms: values.duration("client-lifecycle.purge-lead")? / 1000000, min_wait_ms: values.duration("client-lifecycle.min-wait")? / 1000000, attempts: values.int("client-lifecycle.transition-attempts")?,
     }
 }
 /// Everything wrong with it. `local` is a service on a developer's machine or in a test.
@@ -51,6 +54,7 @@ pub fn Lifecycle.problems(l: Lifecycle, local: bool) -> Vec<str> {
         ("purge-lead", l.purge_lead_ms, 3600000, 2592000000, "1 hour to 30 days"), ("min-wait", l.min_wait_ms, 0, 7776000000, "0 to 90 days"),
     ]
     for (key, value, low, high, range) in limits { if value < low || value > high { out.push("client-lifecycle.$key must be $range") } }
+    if l.attempts < 1 || l.attempts > 100 { out.push("client-lifecycle.transition-attempts must be 1 to 100") }
     if l.min_wait_ms == 0 && !local { out.push("client-lifecycle.min-wait may be 0 only on a developer's machine: one mistaken account on the platform must not be able to erase a client within the hour") }
     out
 }

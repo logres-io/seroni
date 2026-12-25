@@ -902,6 +902,29 @@ provide { seroni.logres.clients.Clients(platform, "orders"), seroni.clients.Regi
 - `only_active(pool, codes)` is for work that goes through clients, like a nightly job.
 - Without Logres, `Source.Named(["acme"])` names the clients. In tests, `Registry.Fixed` gives their states.
 
+### What a service does itself
+
+`seroni.clients.Hooks` is what your service does when a client arrives, is suspended or returns, like making its first records or
+closing its links. `Hooks.None` when there is nothing.
+
+```blood
+pub layer LinksClosed: seroni.clients.Hooks needs { std.sys.Net, std.sys.Poll } {
+    fn all() -> Vec<seroni.clients.Hook> { [seroni.clients.Hook { at: .Suspension, name: "close-links" }] }
+    fn step(mut tx: pg.Conn, cx: seroni.Context, s: seroni.clients.HookStep) -> seroni.clients.Did fails { seroni.longrun.Failed, seroni.Error } {
+        // .. one second of work in `tx`, then:
+        if more { seroni.clients.not_yet(Closed { links }) } else { seroni.clients.finished(links) }
+    }
+}
+```
+
+- A client is not served before the hooks of its `.Arrival` are done. Those of a `.Suspension` and a `.Return` run after the change.
+- They run one after the other in a long run of the kind `client-lifecycle`: put `seroni.clients.kind()` among the kinds, provide
+  `seroni.clients.Transitions` over your own `Work`, and add the lines of `hook_problems` to the start.
+- A step may run twice, and a transition that failed begins again with its first hook. What is done already must be harmless.
+- The comparison with the platform finds a transition that failed, so another attempt can be an hour away. After
+  `client-lifecycle.transition-attempts` (5) it waits for an operator: `fw_client_lifecycle_stuck` counts these, and `restart(pool, cx, client)`
+  begins again.
+
 **Nothing is exported or erased yet** (see Known gaps).
 
 ## Settings of clients
@@ -1110,8 +1133,8 @@ A test provides `seroni.trace.Spans.None`.
 - **Signed questions for process managers need Logres 0.57.3 or later.** Earlier versions sign them unlike their other deliveries,
   and every service refuses them with a 401.
 - **A client that leaves is refused, but its data stays.** Nothing is exported or purged, and an `ERROR` in the log says so when
-  one leaves. Do not promise a client's offboarding date with a Blood service yet. There are no hooks for an arrival, a
-  suspension or a return either, so a new client is served at once, and operators have no page or API for clients.
+  one leaves. Do not promise a client's offboarding date with a Blood service yet. Operators have no page or API for clients:
+  `seroni.clients.restart` is for a route or a command of your own.
 - **`fw_usage_recorded_total` counts a joined use case when it ends**, though its caller may still roll back. The rows are right.
 - **A step of a long run must not trap, and must stop by itself**, for the same reasons.
 - **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no

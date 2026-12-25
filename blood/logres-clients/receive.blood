@@ -20,7 +20,7 @@ pub fn event_types(application: str) -> Vec<seroni.logres.EventTypeDef> {
 
 /// Adds `POST {prefix}/dispatch/client-lifecycle` to the service's own routes. The platform's signature lets a call in.
 pub layer WithAnnouncements(receivers: seroni.logres.Receivers, pool: sql.pg.Pool): seroni.http.Api needs {
-    seroni.http.Api, seroni.clients.Registry, seroni.clients.Source, seroni.logres.ServiceAccount, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids,
+    seroni.http.Api, seroni.clients.Registry, seroni.clients.Hooks, seroni.data.Modules, seroni.clients.Source, seroni.logres.ServiceAccount, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids,
     std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn routes() -> Vec<seroni.http.Route> {
@@ -41,7 +41,7 @@ priv fn own_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.
 priv struct Announced { @std.Json(rename_all: "camelCase") client_id: str }
 
 priv layer Announcements(pool: sql.pg.Pool): seroni.logres.Handlers needs {
-    seroni.clients.Registry, seroni.clients.Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.clients.Registry, seroni.clients.Hooks, seroni.data.Modules, seroni.clients.Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
     fn patterns() -> Vec<str> { [CHANGED] }
     fn receive(cx: seroni.Context, d: seroni.logres.Delivery) -> seroni.logres.Outcome fails { seroni.Error, seroni.logres.Reject } {
@@ -55,9 +55,11 @@ priv layer Announcements(pool: sql.pg.Pool): seroni.logres.Handlers needs {
 /// Holds the deliveries for a client that is not served, on every endpoint: events, long runs and workflows. A client that is held
 /// gets them later; for one that is closed they are acknowledged and not run.
 pub layer Served(pool: sql.pg.Pool): seroni.logres.Admission needs {
-    seroni.clients.Registry, seroni.clients.Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    seroni.clients.Registry, seroni.clients.Hooks, seroni.data.Modules, seroni.clients.Source, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } {
-    fn admit(cx: seroni.Context, _d: seroni.logres.Delivery) -> Option<seroni.logres.Outcome> fails { seroni.Error, seroni.logres.Reject } {
+    fn admit(cx: seroni.Context, d: seroni.logres.Delivery) -> Option<seroni.logres.Outcome> fails { seroni.Error, seroni.logres.Reject } {
+        // The lifecycle's own runs are what makes a client served, so they do not wait for that.
+        if d.event_type == "${seroni.clients.Registry.rules().application}:long-run:${seroni.clients.TRANSITION}" { return .None }
         match seroni.clients.admitted(pool, cx)? {
             .Run => .None
             .Later { ms } => .Some(.Later { ms })
