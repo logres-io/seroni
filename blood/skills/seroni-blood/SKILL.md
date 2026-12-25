@@ -28,6 +28,10 @@ Copy the orders example (`blood/examples/orders`): it has one of each thing belo
 | A feature flag | `main.blood` (`photos_wanted`), `api.blood` (`addPhoto`) |
 | Settings, start-up, metrics, which layers go where | `main.blood` |
 
+
+A project outside the Seroni repository names each package with `source: .Git { url, rev, path: "blood/<folder>" }`: one commit for all, the `caps` of the
+package's own `package.blood`, and the grants that `blood pkg lock` asks for. The README has a whole `package.blood`.
+
 ## Writing data
 
 Every write is a use case: a type with `seroni.data.Command` and `seroni.data.UseCase<Loaded>`.

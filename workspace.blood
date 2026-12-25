@@ -1,0 +1,5 @@
+// Lets a project elsewhere depend on a package in blood/. Written by blood/tools/outside.py --write; work in blood/.
+Workspace {
+    members: ["blood/core", "blood/config", "blood/metrics", "blood/background", "blood/trace", "blood/trace-export", "blood/mail", "blood/mail-senders", "blood/data", "blood/partitions", "blood/http", "blood/http-settings", "blood/httpclient", "blood/auth", "blood/auth-database", "blood/idempotency-database", "blood/flags", "blood/flags-database", "blood/settings", "blood/locks", "blood/locks-database", "blood/workflow", "blood/longrun", "blood/process", "blood/metering", "blood/clients", "blood/measure", "blood/redis", "blood/i18n", "blood/pages", "blood/kit", "blood/mcp", "blood/aws", "blood/objectstore", "blood/objectstore-s3", "blood/doclinks", "blood/filesign", "blood/filesign-cms", "blood/filesign-pgp", "blood/secrets", "blood/protect", "blood/logres", "blood/logres-settings", "blood/logres-tokens", "blood/logres-workflows", "blood/logres-longruns", "blood/logres-clients", "blood/clients-workflows", "blood/logres-secrets", "blood/examples/orders"]
+    toolchain: "0.0.22"
+}

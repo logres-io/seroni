@@ -5,9 +5,9 @@ name: blood
 on:
   push:
     branches: [main, "experiment/blood"]
-    paths: ["blood/**", "conformance/**", "ui-kit/fixtures/**", "go/ui/assets/files/**", ".github/workflows/blood.yml"]
+    paths: ["blood/**", "workspace.blood", "conformance/**", "ui-kit/fixtures/**", "go/ui/assets/files/**", ".github/workflows/blood.yml"]
   pull_request:
-    paths: ["blood/**", "conformance/**", "ui-kit/fixtures/**", "go/ui/assets/files/**", ".github/workflows/blood.yml"]
+    paths: ["blood/**", "workspace.blood", "conformance/**", "ui-kit/fixtures/**", "go/ui/assets/files/**", ".github/workflows/blood.yml"]
 
 permissions:
   contents: read
@@ -71,3 +71,7 @@ jobs:
         run: |
           psql -q "$SERONI_TEST_DATABASE_URL" -c 'CREATE DATABASE e2e'
           python3 examples/orders/e2e.py /tmp/orders-service "postgres://postgres:postgres@postgres:5432/e2e?sslmode=disable"
+      - name: A project outside this repository can use the packages
+        run: |
+          git config --global --add safe.directory '*'
+          python3 tools/outside.py

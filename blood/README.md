@@ -74,6 +74,37 @@ python3 examples/orders/e2e.py ./orders-service "$EMPTY_DATABASE_URL"
 The second runs the service against a stand-in platform that signs real tokens: a whole sign-in, sign-out, and
 the answers that must be refused.
 
+## Use it in a project of your own
+
+There is no release yet, so name a commit of `main`. `path` is the package's folder, and `caps` what it may do:
+
+```blood
+Package {
+    name: "shop"
+    version: "0.1.0"
+    entry: "shop.main"
+    toolchain: "0.0.22"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "seroni.http", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "<commit>", path: "blood/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+    grants: [
+        Grant { via: ["seroni.http", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["seroni.http", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["seroni.http", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["seroni.http", "http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["seroni.http", "seroni"], caps: [.Clock, .Random] }
+        Grant { via: ["seroni.http", "seroni.trace"], caps: [.Clock, .Random] }
+    ]
+}
+```
+
+Use the same commit for every package of Seroni, and give each the `caps` of its own `package.blood`. `blood pkg lock` says which grants are missing, a few at a time: what a package that yours
+uses may do is yours to approve. Read them before you copy them. `python3 blood/tools/outside.py` makes such a project and runs it.
+
+Blood finds the packages by the `workspace.blood` at the top of this repository. After a change of `blood/workspace.blood`, run
+`python3 blood/tools/outside.py --write`.
+
 ## Sessions
 
 Pick a store: `seroni.auth.database.Store(pool)`, `seroni.auth.Store.Memory` (one instance, or tests), or
