@@ -2,8 +2,8 @@
 
 Experimental. Built on Blood 0.0.22, which is a pre-alpha: do not run it in production.
 
-For coding agents: [`skills/seroni-blood`](skills/seroni-blood/SKILL.md). It is not among the skills that `seroni new`
-writes, because the port is not released.
+For coding agents: [`skills/seroni-blood`](skills/seroni-blood/SKILL.md). `seroni new --lang blood`
+writes it into the project, and `seroni skills update` replaces it with the one of a newer `fwcli`.
 
 | Package | What it holds |
 |---|---|
@@ -88,8 +88,11 @@ go run seroni.logres.io/go/fwcli/cmd/seroni@latest new shop --lang blood --app s
 ```
 
 This needs `fwcli` v0.22.0 or later. The template is `go/fwcli/_template/blood-service`, and `make -C go blood-template-check` makes three services from
-it with the packages of the commit that is checked out. When a package that it uses changes, put the new commit in the template's `package.blood`
-and `package.lock`.
+it with the packages of the commit that is checked out. When a package that it uses changes, or the skill names something new, put the new commit in the template's
+`package.blood` and `package.lock` before the next release of `fwcli`: a project gets the skill and that commit together.
+
+On a developer's machine `make relay` (from v0.22.1) runs `logres outbox`, which takes events and jobs from the service's database to the platform.
+Without it no review arrives. In an older project copy the target from a new one's `Makefile`.
 
 To add the packages to a project that you have: there is no release yet, so name a commit of `main`. `path` is the package's folder, and `caps` what it may do:
 

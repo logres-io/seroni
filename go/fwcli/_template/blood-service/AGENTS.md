@@ -15,6 +15,7 @@ pre-alpha and Seroni's port to it an experiment: do not run this in production. 
 - `make check` before every commit: `blood check --all-errors`, `blood test` with PostgreSQL 18 in Docker, and `cmp AGENTS.md CLAUDE.md`.
 - `make openapi` after a change of a route; commit `web/openapi.json`.
 - `make lock` after a change of `package.blood`; commit `package.lock`.
+- `make sync` after a change of `definitions.blood`. `make relay`, in another terminal, takes events and reviews to the platform on your machine.
 - `make run` starts the service with `APP_ENV=local` on port 18091 (never use 8080 or 15432: they belong to `logres`).
 
 ## Rules for every change

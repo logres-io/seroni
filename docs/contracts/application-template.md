@@ -619,7 +619,8 @@ and the command's own output. It is not for production.
 
 It is the service of section 4 with Blood's names, in one package: the aggregate with Open, Close and Flag, the review timer on the endpoint
 `<plural>-review`, the definitions and roles with `sync [--dry-run]`, `web/openapi.json` compared by a test, browser sign-in, the settings as
-`logres init --framework` writes them, rule tests without a database and a test of the API and the review on PostgreSQL.
+`logres init --framework` writes them, rule tests without a database and a test of the API and the review on PostgreSQL. `make relay` runs
+`logres outbox` with the settings of `.env.local` (`fwcli` v0.22.1).
 
 Where it differs from the others:
 

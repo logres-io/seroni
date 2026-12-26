@@ -104,8 +104,10 @@ Owner rulings of 2026-12-17 (from the API and contracts review; the reports and 
   same commit. Time is `jiff`, never `chrono`.
 - **Blood (`blood/`, experimental).** From `blood/`: `blood check`, `blood test`
   (the data tests need `SERONI_TEST_DATABASE_URL`, the Redis ones `SERONI_TEST_REDIS_URL`), `blood build orders.main -o PATH` and `examples/orders/e2e.py`.
-  It runs the shared vectors of `conformance/`; a case it cannot run is listed in the README with the reason. No
-  release, no CI and no page on the docs site: a change updates `blood/README.md` and `blood/skills/seroni-blood`.
+  It runs the shared vectors of `conformance/`; a case it cannot run is listed in the README with the reason. The
+  `blood` workflow runs all of it. No release of its own and no page on the docs site: a change updates `blood/README.md` and
+  `blood/skills/seroni-blood`, and the skill's copy in `go/fwcli/blood-skills`. The starter comes with `fwcli`; before a release of that, its
+  `package.blood` and `package.lock` name a commit that has everything the skill names.
 - **Rust releases are git tags, `rust-vX.Y.Z`, cut by `scripts/release-rust.sh`** (contract section 7;
   owner rulings 2026-12-07). Never run `cargo publish`, never set `publish = true`, never reserve a name
   on crates.io, and do not rename the `seroni-*` crates. One version covers the workspace

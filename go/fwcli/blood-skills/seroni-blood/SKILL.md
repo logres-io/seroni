@@ -33,6 +33,12 @@ copy the orders example, which has one of each thing below. Paths here are those
 A project outside the Seroni repository names each package with `source: .Git { url, rev, path: "blood/<folder>" }`: one commit for all, the `caps` of the
 package's own `package.blood`, and the grants that `blood pkg lock` asks for. The README has a whole `package.blood`.
 
+This skill can be newer than the commit that the project names. When a name in it does not exist, put a newer commit in every line of `package.blood`, then
+`make lock` and `make check`. Show the user each new grant: it says what a package may do.
+
+To run a service on your machine: `logres start`, `logres init --framework ..`, `make run`, `make sync` once, and `make relay` in another terminal. Without the
+relay no event, review or job reaches the platform, so look there first when a delivery does not come.
+
 ## Writing data
 
 - Write a statement as one text in `Statement.new(..)`, so that `seroni.data.check_sql(mut db, ".")?` can have PostgreSQL read it. Every service
@@ -171,25 +177,43 @@ branches, use a workflow.
 - Use `platform` in production; only it loses no mail. An administrator must give the application a sender there first.
 - Set `reference` to find a mail again. Never log an address, and never put a signed URL in a text.
 - For a delivered event, put the mail on the plan of the use case that `run_once` runs. That needs the driver `platform`.
+- To act on a bounce, read `delivery.mail_outcome()` on the endpoint `mail-outcomes`, in a `run_once`. An outcome is `Done`
+  for those that do not matter, `Unknown` too.
+- Without a use case call `seroni.data.send_mail`, and give the message an `idempotency_key` when it may run twice.
+
+## Tools for agents
+
 - To let agents use a route, add `seroni.mcp.tool(route_id, name, description)` to the offer, marked `.writes()` or
   `.destructive()` when it is. Choose few, and only those that a role should give an agent. The description says what it does,
   when to use it and what it returns; no stored text goes into it. Then write the list again: `mcp-tools --out FILE`.
+
+## Files
+
 - With several stores, name each with `Stores.With(name)` and choose one with `provide { Objects.Of(name) } { .. }`.
 - Files go into `seroni.objectstore.Objects`, never into the database. Build a key from what was read (the order's id), never
   from the request, and put the client's id in it when you list by client. Check the caller, then sign a link; say the size and
   the type of an upload, and refuse types that you do not want. Do not log a link or keep it.
 - A value that may be large (an export, a client's file): `Writing` and `Reading`, not `put` and `get`; `finish` it, or
   `give_up`. A client's large file: `start_upload`, `part_url`, `complete`, and `keep_cleaning` beside the server.
+
+## Health and work beside the server
+
 - Do not write a health route: the server has `/health/live` and `/health/ready`. Something that the service cannot work without
   gets a check, a layer over `seroni.Health` as `data/health.blood`; what it can do without is `informational`.
 - A loop beside the server says how each run went with `seroni.background.finished`, and is named in `LoopsCheck([..])`.
 - `fork` nothing before the server runs, unless a `std.sys.Signals` watcher for `.Term` and `.Int` is open first. Otherwise Linux
   kills the service on SIGTERM, although it stops well on macOS.
+
+## Secrets and AWS
+
 - A client's password or key goes into `seroni.secrets`, never into a table or a setting: store the reference, and call
   `seroni.secrets.need(cx.client, at)` at the moment of use. Take the client from the context. Do not keep, log or show the value.
 - Something of AWS is signed with `aws.sign_v4` of blood-aws and the keys of `seroni.aws.Credentials`, provided from `seroni.aws.source()`, which
   finds them as the SDKs of AWS do. Never read or log a key yourself. Give it a query that is not
   encoded yet. The dependency is pinned to a commit: read what changed before you move it.
+
+## Pages
+
 - Make pages with `seroni.kit.Html` and its components (`page_header`, `data_table`, `field`, `button`, ..): see `kit/*.blood` for the
   props, and `logres-workflows/admin_pages.blood` for whole pages. `finish()?` fails when something refused was put in. Add `WithKit`,
   `seroni.kit.STYLE` to `Site.styles`, and a layer of `seroni.pages.Frame` (`around.blood`) that calls `seroni.kit.dress`. Use only classes that are in `kit.css`, and icons that are in the sprite.
@@ -214,9 +238,6 @@ branches, use a workflow.
   `form.all(name)`, and check the locked ones again.
 - Text with formatting from anybody is `h.markdown(source)`, never `raw`. `code_editor` and `diagram` need a `Site` of their own with
   `scripts` and `inline_styles: true`, and a diagram `WithMermaid` too; do not set `inline_styles` for all pages.
-- To act on a bounce, read `delivery.mail_outcome()` on the endpoint `mail-outcomes`, in a `run_once`. An outcome is `Done`
-  for those that do not matter, `Unknown` too.
-- Without a use case call `seroni.data.send_mail`, and give the message an `idempotency_key` when it may run twice.
 
 ### Colours
 
@@ -326,6 +347,10 @@ branches, use a workflow.
 - Never put a name, an address, an amount or an error's message in a span. Ids and codes are fine.
 - `Spans` missing: add `seroni.trace.Spans` to `needs`; in a test provide `seroni.trace.Spans.None`.
 - Never decide anything by a trace: anyone can send one.
+- To send spans to a collector, which a new project does not do yet, follow the README under "Traces" and `examples/orders/main.blood`: the settings of
+  `seroni.trace.export.settings()`, `configured(..)`, `Outbound.Memory`, `Spans.Recorded(tracing.rules)`, and `keep_sending` forked beside the server. The address is
+  `tracing.otlp.endpoint`, else `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT`. `tracing.rules.database = seroni.data.about(config.pg)`
+  says on each statement which database it asked.
 
 ## When the compiler refuses
 
