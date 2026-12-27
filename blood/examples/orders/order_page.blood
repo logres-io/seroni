@@ -1,7 +1,7 @@
 /// The page of one order. It shows a change as soon as the push about it arrives.
 namespace orders
 
-priv fn order_html(site: seroni.pages.Site, o: Order, may_cancel: bool, tab: str, chased: Option<seroni.logres.workflows.AdminRun>) -> http.SafeHtml fails { seroni.Error } {
+priv fn order_html(site: seroni.pages.Site, o: Order, may_cancel: bool, tab: str, chased: Option<seroni.logres.workflows.AdminRun>) -> html.Html fails { seroni.Error } {
     let h = seroni.kit.Html.new()
     h.raw("<div class=\"flex flex-col gap-4\">")
     let actions = seroni.kit.Html.new()

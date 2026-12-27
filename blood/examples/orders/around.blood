@@ -2,7 +2,7 @@
 namespace orders
 
 pub layer Around: seroni.pages.Frame needs { seroni.kit.ClientThemes, seroni.http.RequestLog } {
-    fn dress(call: seroni.http.Call, page: http.SafeHtml) -> seroni.pages.Dressed fails { seroni.Error } {
+    fn dress(call: seroni.http.Call, page: html.Html) -> seroni.pages.Dressed fails { seroni.Error } {
         let nav: Vec<seroni.kit.NavGroup> = [seroni.kit.NavGroup { items: [seroni.kit.NavItem { label: seroni.i18n.word("app.home"), href: "/", icon: "house" }] }]
         let user = seroni.kit.ShellUser {}
         let said = seroni.kit.Html.new()

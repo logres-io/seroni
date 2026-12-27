@@ -87,14 +87,14 @@ test "a page is worded for its reader, and what somebody typed stays what it is"
     b.add("en", r#"{"app.hi": "Hi <{name}>", "app.rows": {"one": "{count} row", "other": "{count} rows"}, "app.it": "It's {what}'s \\ turn"}"#)?
     b.add("af", r#"{"app.hi": "Haai <{name}>", "app.rows": {"one": "{count} ry", "other": "{count} rye"}, "app.it": "Dit is 'n beurt vir {what}"}"#)?
     provide { std.sys.Host, seroni.i18n.Reader.Unknown } { provide { seroni.i18n.Words.Of(b, ["af"]) } {
-        let h = http.HtmlBuf.new()
-        h.raw("<p title=\"")
+        let h = html.Buffer.new()
+        h.raw_trusted("<p title=\"")
         h.text(seroni.i18n.word("app.hi", [("name", "<b> & {name}")]))
-        h.raw("\">")
+        h.raw_trusted("\">")
         h.text(seroni.i18n.word("app.hi", [("name", seroni.i18n.word("app.rows", [("count", "1")]))]))
-        h.raw("</p><i>")
+        h.raw_trusted("</p><i>")
         h.text(seroni.i18n.word("app.none"))
-        h.raw("</i>")
+        h.raw_trusted("</i>")
         let html = h.finish().into_str()
         assert seroni.i18n.Words.put("af", html) == "<p title=\"Haai &lt;&lt;b&gt; &amp; {name}&gt;\">Haai &lt;1 ry&gt;</p><i>app.none</i>"
         assert seroni.i18n.Words.put("en", html) == "<p title=\"Hi &lt;&lt;b&gt; &amp; {name}&gt;\">Hi &lt;1 row&gt;</p><i>app.none</i>"

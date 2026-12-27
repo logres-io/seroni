@@ -89,11 +89,11 @@ priv layer Page: seroni.http.Api needs { seroni.kit.ClientThemes, seroni.http.Re
     fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("page", "/page", .Caller), seroni.http.get("open", "/open", .Public)] }
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
         let site = seroni.pages.Site { styles: [seroni.kit.STYLE] }
-        provide { Shelled } { site.answer(call, "A", http.SafeHtml.raw_trusted("a"))? }
+        provide { Shelled } { site.answer(call, "A", html.Html.raw_trusted("a"))? }
     }
 }
 priv layer Shelled: seroni.pages.Frame needs { seroni.kit.ClientThemes, seroni.http.RequestLog } {
-    fn dress(call: seroni.http.Call, page: http.SafeHtml) -> seroni.pages.Dressed fails { seroni.Error } {
+    fn dress(call: seroni.http.Call, page: html.Html) -> seroni.pages.Dressed fails { seroni.Error } {
         seroni.kit.dress(call, .Some(seroni.kit.Shell { nav: [] }), page, seroni.kit.Html.new(), seroni.kit.client_theme(call))?
     }
 }

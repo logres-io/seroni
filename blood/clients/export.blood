@@ -152,7 +152,7 @@ impl seroni.data.UseCase<Option<Client>> for RecordExport {
     fn loaded(_c: Self, rows: [Vec<seroni.data.Row>]) -> Option<Client> fails { seroni.Error } { first_of(rows[0])? }
     fn authorize_loaded(_c: Self, _cx: seroni.Context, _row: Option<Client>) fails { seroni.Error } {}
     fn execute(cmd: Self, _cx: seroni.Context, row: Option<Client>) -> seroni.data.Decision fails { seroni.Error } {
-        let c = row ?? return .NoChange
+        let c = row.clone() ?? return .NoChange
         if c.state != .Offboarding || leaving_id(c) != .Some(cmd.leaving.clone()) || c.exported.is_some() { return .NoChange }
         c.exported = .Some(cmd.now)
         c.export_run = .Some(cmd.run.clone())
@@ -178,7 +178,7 @@ impl seroni.data.UseCase<Option<Client>> for StartExport {
     fn loaded(_c: Self, rows: [Vec<seroni.data.Row>]) -> Option<Client> fails { seroni.Error } { first_of(rows[0])? }
     fn authorize_loaded(_c: Self, _cx: seroni.Context, _row: Option<Client>) fails { seroni.Error } {}
     fn execute(cmd: Self, _cx: seroni.Context, row: Option<Client>) -> seroni.data.Decision fails { seroni.Error } {
-        let c = row ?? fail seroni.not_found("CLIENT_NOT_FOUND", "There is no such client.")
+        let c = row.clone() ?? fail seroni.not_found("CLIENT_NOT_FOUND", "There is no such client.")
         if c.state != .Active && c.state != .Suspended && c.state != .Offboarding { fail seroni.business_rule("CLIENT_NOT_EXPORTABLE", "The client's data cannot be exported in its state.") }
         if !exports_something(cmd.hooks) { fail seroni.business_rule("NOTHING_TO_EXPORT", "This application exports nothing.") }
         // One that the offboarding still waits for counts for it.

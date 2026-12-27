@@ -129,7 +129,7 @@ priv fn read(b: Bundle, language: str, html: str, at: u64, depth: u64) -> Option
 }
 
 priv fn escaped(s: str) -> str {
-    let b = http.HtmlBuf.new()
+    let b = html.Buffer.new()
     b.text(s)
     b.finish().into_str()
 }

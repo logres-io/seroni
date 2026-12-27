@@ -5,7 +5,7 @@ description: Use when writing or changing a service on the experimental Blood po
 
 # A Seroni service in Blood
 
-The port is an experiment on Blood 0.0.22, a pre-alpha. Do not start a production service on it. What it has, what it
+The port is an experiment on Blood 0.0.25, a pre-alpha. Do not start a production service on it. What it has, what it
 lacks and how it differs from Go, Java, Rust and TypeScript is in `blood/README.md`; read "Known gaps" first.
 
 Start a service with `seroni new <directory> --lang blood --app .. --title .. --aggregate .. --plural ..`. For anything that it does not have,
@@ -223,8 +223,8 @@ branches, use a workflow.
   `say` and `refetch` for a live list (`content` else), or a 303. Every field has an id in its `attrs`. Test both ways. A message after a redirect is chosen by a word in the address, never its text.
 - Use the field of the kind: `number_input`, `date_input`, `time_input`, `radio_group`, `multi_select`, `search_select`, `tag_input`, `file_upload`, `password_input`,
   `autocomplete`. A signal is one name per page. The browser's checks are not the server's: check again.
-- A page of your own is `site.answer(call, title, content)`; without the kit `content` is from `http.HtmlBuf`: `elem` and `text` escape,
-  so never put a value in `raw`. To keep it up to date add `b.safe(site.listener(id, path, topics, ticket_path)?)`; the
+- A page of your own is `site.answer(call, title, content)`; without the kit `content` is from `html.Buffer`, ended with `finish_strict()?`: `element` and `text` escape,
+  so never put a value in `raw_trusted`. To keep it up to date add `b.html(site.listener(id, path, topics, ticket_path)?)`; the
   topics need a rule, or the ticket is refused and the page only asks every 15 seconds.
 - A list page: `toolbar` with `form_attrs: live_list()`, `data_table`, `pager` with `link_attrs: stays_on_list()`, and
   `site.listener(id, "", topics, ..)`. Its address holds the search, the filters and the page (`seroni.pages.address`); the route

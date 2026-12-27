@@ -69,7 +69,7 @@ priv fn first_letter(word: str) -> str {
 /// `client` is what `client_theme(call)` gives. Its logo is shown when the shell has none.
 ///
 /// The messages, and the dialogs that the server sends, are beside the content, so a page that is fetched again keeps them.
-pub fn dress(call: seroni.http.Call, shell: Option<Shell>, main: http.SafeHtml, move said: Html = nothing(), client: ClientTheme = unchanged()) -> seroni.pages.Dressed fails { seroni.Error } {
+pub fn dress(call: seroni.http.Call, shell: Option<Shell>, main: html.Html, move said: Html = nothing(), client: ClientTheme = unchanged()) -> seroni.pages.Dressed fails { seroni.Error } {
     let theme: Theme = match call.head.cookie("fc_theme") ?? "" { "light" => .Light, "dark" => .Dark, _ => .System }
     let dark = theme == .Dark || (theme == .System && call.head.cookie("fc_scheme") == .Some("dark"))
     let collapsed = shell is .Some(_) && call.head.cookie("fc_sidebar") == .Some("collapsed")

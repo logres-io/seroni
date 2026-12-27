@@ -67,7 +67,7 @@ priv fn count(mut tx: pg.Conn, client: str) -> i64 needs { std.sys.Net, std.sys.
 }
 
 /// The page of a run.
-fn archive_html(views: seroni.logres.longruns.Views, v: seroni.longrun.RunView) -> http.SafeHtml fails { seroni.Error } {
+fn archive_html(views: seroni.logres.longruns.Views, v: seroni.longrun.RunView) -> html.Html fails { seroni.Error } {
     let h = seroni.kit.Html.new()
     h.raw("<div class=\"flex flex-col gap-4\">")
     h.breadcrumb([seroni.kit.Crumb { label: seroni.i18n.word("app.orders"), href: DESK }, seroni.kit.Crumb { label: seroni.i18n.word("app.archive") }])

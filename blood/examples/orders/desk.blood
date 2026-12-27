@@ -34,7 +34,7 @@ priv fn Wanted.address(w: Wanted, before: str) -> str {
 }
 
 /// `all` has one more order than fits when there is a next page.
-fn desk_html(site: seroni.pages.Site, cx: seroni.Context, w: Wanted, all: Vec<Order>, move dialog: Option<seroni.kit.Html>) -> http.SafeHtml fails { seroni.Error } {
+fn desk_html(site: seroni.pages.Site, cx: seroni.Context, w: Wanted, all: Vec<Order>, move dialog: Option<seroni.kit.Html>) -> html.Html fails { seroni.Error } {
     let h = seroni.kit.Html.new()
     h.raw("<div class=\"flex flex-col gap-4\">")
     let actions = seroni.kit.Html.new()

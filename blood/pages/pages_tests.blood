@@ -81,10 +81,10 @@ test "what may not be in a listener" {
 priv layer Board(site: seroni.pages.Site): seroni.http.Api needs { seroni.pages.Frame, seroni.i18n.Words } {
     fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("board", "/board", .Public)] }
     fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
-        let b = http.HtmlBuf.new()
-        b.elem("p", [], "2 < 3\nand more")
-        b.elem("i", [], seroni.i18n.word("kit.dialog.close"))
-        b.safe(site.listener("live", "/board", ["orders:board"])?)
+        let b = html.Buffer.new()
+        b.element("p", [], "2 < 3\nand more")
+        b.element("i", [], seroni.i18n.word("kit.dialog.close"))
+        b.html(site.listener("live", "/board", ["orders:board"])?)
         site.answer(call, "Board & more", b.finish())?
     }
 }

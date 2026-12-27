@@ -4,12 +4,12 @@ namespace seroni.kit
 /// A piece of a page. Texts and values are escaped. What the contract refuses (an attribute like `onclick`, an id
 /// that is none) leaves a note, and `finish` fails with the first one: a half page is never sent.
 pub struct Html {
-    priv buf: http.HtmlBuf,
+    priv buf: html.Buffer,
     priv empty: bool = true,
     priv wrong: Option<str>,
 }
 
-pub fn Html.new() -> Html { Html { buf: http.HtmlBuf.new(), wrong: .None } }
+pub fn Html.new() -> Html { Html { buf: html.Buffer.new(), wrong: .None } }
 
 /// A piece that is only this text.
 pub fn text(s: str) -> Html {
@@ -38,18 +38,18 @@ pub fn Html.text(mut h: Html, s: str) {
 /// Markup that the program wrote itself. Never give it what a request brought.
 pub fn Html.raw(mut h: Html, markup: str) {
     if !markup.is_empty() { h.empty = false }
-    h.buf.raw(markup)
+    h.buf.raw_trusted(markup)
 }
 
-pub fn Html.safe(mut h: Html, x: http.SafeHtml) {
+pub fn Html.safe(mut h: Html, x: html.Html) {
     h.empty = false
-    h.buf.safe(x)
+    h.buf.html(x)
 }
 
 pub fn Html.add(mut h: Html, move piece: Html) {
     let Html { buf, empty, wrong } = piece
     if !empty { h.empty = false }
-    h.buf.safe(buf.finish())
+    h.buf.html(buf.finish())
     if wrong is .Some(w) { h.refuse(w) }
 }
 
@@ -59,27 +59,27 @@ pub fn Html.is_empty(h: Html) -> bool { h.empty && h.wrong is .None }
 /// Makes `finish` fail. It keeps the first reason.
 pub fn Html.refuse(mut h: Html, why: str) { if h.wrong is .None { h.wrong = .Some(why.clone()) } }
 
-pub fn Html.finish(move h: Html) -> http.SafeHtml fails { seroni.Error } {
+pub fn Html.finish(move h: Html) -> html.Html fails { seroni.Error } {
     let Html { buf, wrong, .. } = h
     if wrong is .Some(w) { fail seroni.internal("BAD_PAGE", "a page has $w") }
-    buf.finish()
+    buf.finish_strict() catch { e => fail seroni.internal("BAD_PAGE", "a page has $e") }
 }
 
 /// `<tag`, for the attributes that follow, until `body` or `within`.
 pub fn Html.tag(mut h: Html, name: str) { h.raw("<$name") }
 /// The `>` of a tag.
-pub fn Html.body(mut h: Html) { h.buf.raw(">") }
-pub fn Html.end(mut h: Html, name: str) { h.buf.raw("</$name>") }
+pub fn Html.body(mut h: Html) { h.buf.raw_trusted(">") }
+pub fn Html.end(mut h: Html, name: str) { h.buf.raw_trusted("</$name>") }
 
 /// ` name="value"`. The name is the program's own.
 pub fn Html.attr(mut h: Html, name: str, value: str) {
-    h.buf.raw(" $name=\"")
+    h.buf.raw_trusted(" $name=\"")
     h.buf.text(value)
-    h.buf.raw("\"")
+    h.buf.raw_trusted("\"")
 }
 /// The attribute, unless the value is empty.
 pub fn Html.some(mut h: Html, name: str, value: str) { if !value.is_empty() { h.attr(name, value) } }
-pub fn Html.flag(mut h: Html, name: str, on: bool) { if on { h.buf.raw(" $name") } }
+pub fn Html.flag(mut h: Html, name: str, on: bool) { if on { h.buf.raw_trusted(" $name") } }
 /// An address, or `about:invalid#blocked` for one like `javascript:`.
 pub fn Html.link(mut h: Html, name: str, address: str) { h.attr(name, if open_url(address) { address.clone() } else { BLOCKED }) }
 

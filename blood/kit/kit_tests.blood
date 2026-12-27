@@ -279,13 +279,17 @@ priv fn draw(name: str, mut p: Props, mut slots: Props) -> Option<str> fails { s
         "sortable-header" => h.sort_heading(column_of(mut p)?)
         "empty-row" => {
             p.seen.push("empty")
-            h.empty_row(p.count("colspan")?, empty_of(mut props(std.json.Cursor.new(p.src).field("empty")?)?)?)
+            let empty = props(std.json.Cursor.new(p.src).field("empty")?)?
+            h.empty_row(p.count("colspan")?, empty_of(mut empty)?)
         }
         "data-table" => {
             let columns: Vec<seroni.kit.Column> = []
             for c in p.list("columns")? { columns.push(column_of(mut c.clone())?) }
             p.seen.push("empty")
-            let empty: Option<seroni.kit.Empty> = if std.json.Cursor.new(p.src).get_field("empty")? is .Some(e) { .Some(empty_of(mut props(e)?)?) } else { .None }
+            let empty: Option<seroni.kit.Empty> = if std.json.Cursor.new(p.src).get_field("empty")? is .Some(e) {
+                let of = props(e)?
+                .Some(empty_of(mut of)?)
+            } else { .None }
             h.data_table(seroni.kit.DataTable { id: p.str("id")?, rows_id: p.str("bodyId")?, columns, empty }, inner)
         }
         "cursor-pager" => h.pager(seroni.kit.Pager { id: p.str("id")?, summary: p.str("summary")?, newest_href: p.str("newestHref")?, older_href: p.str("olderHref")? })
@@ -485,7 +489,9 @@ test "the shared fixtures" {
                 let src = std.sys.Fs.read_text("$at.json")?
                 let c = std.json.Cursor.new(src)
                 let slots = c.get_field("slots")? ?? std.json.Cursor.new("{}")
-                let drawn: Option<Option<str>> = try draw(d.name, mut props(c.field("props")?)?, mut props(slots)?)
+                let given = props(c.field("props")?)?
+                let filled = props(slots)?
+                let drawn: Option<Option<str>> = try draw(d.name, mut given, mut filled)
                 match drawn {
                     .None => wrong.push("${d.name}/$name does not draw")
                     .Some(.None) => { if !missing.contains(d.name) { missing.push(d.name.clone()) } }
@@ -676,7 +682,7 @@ priv layer Paper: seroni.http.Api needs { seroni.pages.Frame, seroni.i18n.Words 
     }
 }
 priv layer Around: seroni.pages.Frame {
-    fn dress(call: seroni.http.Call, page: http.SafeHtml) -> seroni.pages.Dressed fails { seroni.Error } {
+    fn dress(call: seroni.http.Call, page: html.Html) -> seroni.pages.Dressed fails { seroni.Error } {
         let nav: Vec<seroni.kit.NavGroup> = [
             seroni.kit.NavGroup { items: [seroni.kit.NavItem { label: "Home", href: "/" }, seroni.kit.NavItem { label: "Users", href: "/users" }] },
             seroni.kit.NavGroup { label: "Identity & Access", items: [seroni.kit.NavItem { label: "Roles", href: "/roles" }] },

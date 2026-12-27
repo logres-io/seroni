@@ -1,6 +1,6 @@
 # Seroni on Blood
 
-Experimental. Built on Blood 0.0.22, which is a pre-alpha: do not run it in production.
+Experimental. Built on Blood 0.0.25, which is a pre-alpha: do not run it in production.
 
 For coding agents: [`skills/seroni-blood`](skills/seroni-blood/SKILL.md). `seroni new --lang blood`
 writes it into the project, and `seroni skills update` replaces it with the one of a newer `fwcli`.
@@ -101,7 +101,7 @@ Package {
     name: "shop"
     version: "0.1.0"
     entry: "shop.main"
-    toolchain: "0.0.22"
+    toolchain: "0.0.25"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "seroni.http", source: .Git { url: "https://github.com/logres-io/seroni.git", rev: "<commit>", path: "blood/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
@@ -417,7 +417,7 @@ Variables are read once, when `Variables.under` is called, from the process and 
 
 `seroni.pages` is for pages that the service renders itself. `site.answer(call, title, content)` answers with a whole
 document or, to a request from a page that is open, with only its content; Datastar puts that in place. `content` is made
-with `http.HtmlBuf`, which escapes texts. `site.listener("order-live", path, [topic], "/api/push/ticket")` in it is an
+with `html.Buffer` (Blood's package `html`), which escapes texts. `site.listener("order-live", path, [topic], "/api/push/ticket")` in it is an
 `<fc-push>` element: a push on the topic makes the page ask for `path` again, through the usual checks of that route. It is
 only a signal, and shows nothing of the push. While the gateway cannot be used the page asks every 15 seconds instead.
 

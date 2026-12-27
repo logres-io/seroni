@@ -109,7 +109,7 @@ priv fn select_field(mut h: seroni.kit.Html, id: str, label: str, name: str, val
     h.field(seroni.kit.Field { label: label.clone(), target: id.clone() }, control)
 }
 
-priv fn list_html(w: seroni.workflow.Workflows, page: AdminRuns, f: RunFilter) -> http.SafeHtml fails { seroni.Error } {
+priv fn list_html(w: seroni.workflow.Workflows, page: AdminRuns, f: RunFilter) -> html.Html fails { seroni.Error } {
     let attr = if f.value.is_empty() { f.attribute.clone() } else { "${f.attribute}=${f.value}" }
     let h = seroni.kit.Html.new()
     h.raw("<div class=\"flex flex-col gap-4\">")
@@ -180,7 +180,7 @@ priv fn action(mut h: seroni.kit.Html, id: str, a: Action) {
     h.raw("</form>")
 }
 
-priv fn run_html(w: seroni.workflow.Workflows, cx: seroni.Context, d: AdminRunDetail, shown: Option<AdminPayload>, wrong: Option<seroni.Error>, live: http.SafeHtml) -> http.SafeHtml fails { seroni.Error } {
+priv fn run_html(w: seroni.workflow.Workflows, cx: seroni.Context, d: AdminRunDetail, shown: Option<AdminPayload>, wrong: Option<seroni.Error>, live: html.Html) -> html.Html fails { seroni.Error } {
     let h = seroni.kit.Html.new()
     let r = d.run.clone()
     h.raw("<div class=\"flex flex-col gap-4\">")

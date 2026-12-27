@@ -53,7 +53,7 @@ pub struct Listener {
 }
 
 /// The element. A value that may not be in a page is a mistake of the program: the page is then a 500.
-pub fn Listener.html(l: Listener) -> http.SafeHtml fails { seroni.Error } {
+pub fn Listener.html(l: Listener) -> html.Html fails { seroni.Error } {
     if !is("[A-Za-z][A-Za-z0-9_-]*", l.id) { fail wrong("the id", l.id) }
     if l.topics.is_empty() || l.topics.len() > 100 { fail wrong("the number of topics", "${l.topics.len()}") }
     let seen: Vec<str> = []
@@ -71,7 +71,7 @@ pub fn Listener.html(l: Listener) -> http.SafeHtml fails { seroni.Error } {
         .None => ""
     }
     // Every value matched a pattern without a character that HTML gives a meaning.
-    http.SafeHtml.raw_trusted("<fc-push id=\"${l.id}\" hidden data-gateway=\"${l.gateway.url}\" data-topics=\"${std.text.join(l.topics, " ")}\" data-ticket-url=\"${l.ticket_path}\" data-event=\"${l.event}\"$refresh></fc-push>")
+    html.Html.raw_trusted("<fc-push id=\"${l.id}\" hidden data-gateway=\"${l.gateway.url}\" data-topics=\"${std.text.join(l.topics, " ")}\" data-ticket-url=\"${l.ticket_path}\" data-event=\"${l.event}\"$refresh></fc-push>")
 }
 
 priv fn wrong(what: str, value: str) -> seroni.Error { seroni.internal("PAGE", "$what of a push listener cannot be '$value'") }

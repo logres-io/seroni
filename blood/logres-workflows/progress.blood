@@ -31,7 +31,7 @@ pub fn milestones(r: AdminRun) -> Vec<Milestone> {
 
 /// The run with its milestones and what it waits for, in the kit's components. Let the page listen to `r.topic`, so
 /// that it follows.
-pub fn progress_html(r: AdminRun, title: str) -> http.SafeHtml fails { seroni.Error } {
+pub fn progress_html(r: AdminRun, title: str) -> html.Html fails { seroni.Error } {
     let h = seroni.kit.Html.new()
     h.raw("<section class=\"fc-long-run\"")
     h.attr("aria-label", title)

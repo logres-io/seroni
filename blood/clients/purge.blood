@@ -375,7 +375,7 @@ impl seroni.data.UseCase<Option<Client>> for StartPurge {
     fn loaded(_c: Self, rows: [Vec<seroni.data.Row>]) -> Option<Client> fails { seroni.Error } { first_of(rows[0])? }
     fn authorize_loaded(_c: Self, _cx: seroni.Context, _row: Option<Client>) fails { seroni.Error } {}
     fn execute(cmd: Self, _cx: seroni.Context, row: Option<Client>) -> seroni.data.Decision fails { seroni.Error } {
-        let c = row ?? return .NoChange
+        let c = row.clone() ?? return .NoChange
         if c.state != .Offboarding || leaving_id(c) != .Some(cmd.leaving.clone()) { return .NoChange }
         if c.run.is_some() { fail seroni.conflict("TRANSITION_RUNNING", "A transition of the client is under way.") }
         c.state = .Purging
@@ -408,7 +408,7 @@ impl seroni.data.UseCase<Option<Client>> for Decide {
     fn loaded(_c: Self, rows: [Vec<seroni.data.Row>]) -> Option<Client> fails { seroni.Error } { first_of(rows[0])? }
     fn authorize_loaded(_c: Self, _cx: seroni.Context, _row: Option<Client>) fails { seroni.Error } {}
     fn execute(cmd: Self, _cx: seroni.Context, row: Option<Client>) -> seroni.data.Decision fails { seroni.Error } {
-        let c = row ?? fail seroni.not_found("CLIENT_NOT_FOUND", "There is no such client.")
+        let c = row.clone() ?? fail seroni.not_found("CLIENT_NOT_FOUND", "There is no such client.")
         c.updated = cmd.now
         match cmd.act {
             .ConfirmDate => {
