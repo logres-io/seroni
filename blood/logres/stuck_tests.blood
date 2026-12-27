@@ -39,7 +39,15 @@ priv fn usable(pool: sql.pg.Pool) -> bool needs { std.sys.Net, std.sys.Dns, std.
 
 test "a delivery and a job that hang on the database end in time, and the pool and the lock are free again" {
     provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.RequestLog.Quiet, seroni.logres.Admission.Everyone, seroni.logres.ServiceAccount.Fixed("prn_1"), seroni.logres.JobQueue.Memory(1), seroni.locks.Locks.Memory } {
-        let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable")?)
+        let where = pg.Config.from_url(std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable")?
+        // A database of its own: the server runs the statements to their end, and an index that another test builds would wait for them.
+        {
+            let first = pg.connect(where)?
+            defer pg.Conn.close(move first)
+            for s in ["SET client_min_messages = warning", "DROP DATABASE IF EXISTS logres_stuck WITH (FORCE)", "CREATE DATABASE logres_stuck"] { let _ = first.simple_query(s)? }
+        }
+        where.database = "logres_stuck"
+        let config = sql.pg.PoolConfig.from_pg(where)
         config.max_size = 1
         config.acquire_timeout_ms = 2000
         let pool = sql.pg.Pool.open(config)?
