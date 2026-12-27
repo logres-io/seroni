@@ -78,20 +78,25 @@ test "a run from its signed jobs to its last panel" {
         let listening = Views { site: seroni.pages.Site { gateway: .Some(seroni.pages.gateway_of("https://platform.example.com/api", false)?.gateway ?? { assert false; return }) }, prefix: "/pages", ticket_path: "/t" }
         provide { WithDeliveries(receivers, r, pool), WithViews(asking, r, pool) } {
             let refresh = "/ui/long-runs/$run/refresh"
+            let live = "/ui/long-runs/$run/live"
             let me = "Authorization: prn_1\r\n"
             assert send("GET $refresh", "", "").status == 401 && send("GET $refresh", "Authorization: prn_2\r\n", "").status == 404
             let first = send("GET $refresh", me, "")
             assert first.status == 200 && first.header("content-type") == "text/event-stream"
-            assert first.body.contains("<div id=\"long-run-$run-panel\" data-refresh-url=\"$refresh\" data-on-interval__duration.15s=\"@get(el.dataset.refreshUrl)\">")
+            assert first.body.contains(" id=\"long-run-$run\" ") && first.body.contains(" data-live-url=\"$live\" data-init=\"@get(el.dataset.liveUrl, {retry: 'always', retryMaxCount: Infinity})\"")
             assert first.body.contains("Orders &lt;b&gt;") && first.body.contains("data-state=\"queued\"") && first.body.contains("data-action=\"/ui/long-runs/$run/cancel\"")
-            assert !first.body.contains("data-init") && !first.body.contains("fc-push")
+            assert !first.body.contains("fc-push")
+            // The stream has the same rule for who reads, and the mark that the server takes off.
+            assert send("GET $live", "", "").status == 401 && send("GET $live", "Authorization: prn_2\r\n", "").status == 404
+            let stream = send("GET $live", me, "")
+            assert (stream.status, stream.header("x-seroni-again"), stream.body == first.body) == (200, "15000", true)
             // A gateway tells it, so it does not ask.
             let told = on(listening, r, pool, "GET /pages/long-runs/$run/refresh", me)
-            assert told.contains("data-topics=\"orders:long-run:prn_1:$run\" data-ticket-url=\"/t\"") && told.contains("data-refresh-url=\"/pages/long-runs/$run/refresh\"") && !told.contains("data-on-interval")
+            assert told.contains("data-topics=\"orders:long-run:prn_1:$run\" data-ticket-url=\"/t\"") && told.contains("data-refresh-url=\"/pages/long-runs/$run/refresh\"") && !told.contains("data-init")
             // Who may only read gets no button, and is refused without one too.
             assert !send("GET $refresh", "Authorization: boss\r\n", "").body.contains("data-action")
             let refused = send("POST /ui/long-runs/$run/cancel", "Authorization: boss\r\n", "")
-            assert refused.status == 200 && refused.body.contains("data: selector #flash-stack") && refused.body.contains("fc-flash-error") && !refused.body.contains("long-run-$run-panel")
+            assert refused.status == 200 && refused.body.contains("data: selector #flash-stack") && refused.body.contains("fc-flash-error") && !refused.body.contains("long-run-$run\"")
 
             assert deliver("guess", "{\"run\":\"$run\",\"seq\":1}").status == 401
             assert send("GET $refresh", me, "").body.contains("data-state=\"queued\"")
@@ -105,8 +110,9 @@ test "a run from its signed jobs to its last panel" {
             for last in [send("GET $refresh", me, "").body, on(listening, r, pool, "GET /pages/long-runs/$run/refresh", me)] {
                 assert last.contains("data-state=\"succeeded\"") && last.contains("2 of 2")
                 // Nothing on the page asks any more.
-                assert !last.contains("data-on-interval") && !last.contains("fc-push") && !last.contains("data-action")
+                assert !last.contains("data-init") && !last.contains("fc-push") && !last.contains("data-action")
             }
+            assert send("GET $live", me, "").status == 204
             assert send("POST /ui/long-runs/$run/cancel", me, "").body.contains("data-state=\"succeeded\"")
         }
     } } }

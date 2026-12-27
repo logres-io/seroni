@@ -113,9 +113,9 @@ pub fn Flow.mermaid_of(f: Flow, state: str, current: str, visited: Vec<str>) -> 
     out.push("    classDef failed fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#7f1d1d\n")
     for s in f.states {
         let here = s.name == current
-        if here && state == "FAILED" { out.push("    class ${s.name} failed\n") }
-        else if here && !is_ended(state) { out.push("    class ${s.name} current\n") }
-        else if visited.contains(s.name) || (here && state == "COMPLETED") { out.push("    class ${s.name} visited\n") }
+        if here && state == "FAILED" { out.push("    class ${drawn(s.name)} failed\n") }
+        else if here && !is_ended(state) { out.push("    class ${drawn(s.name)} current\n") }
+        else if visited.contains(s.name) || (here && state == "COMPLETED") { out.push("    class ${drawn(s.name)} visited\n") }
     }
     out
 }

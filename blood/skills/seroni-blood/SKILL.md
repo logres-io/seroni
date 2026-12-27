@@ -107,7 +107,7 @@ Use one for work that waits for people, for other services or for days. For one 
 - A system without an account answers a wait by `Webhooks.url(..)` (`courierLink` in `api.blood`). Never log the address, and never
   use it for a person's approval.
 - Operators use `WithAdmin` (`/api/admin/workflows`) and `WithAdminPages` (`/admin/workflows`). `operators_signal: true` on a `Flow` lets them answer its waits by hand; leave it
-  off where a person's approval counts.
+  off where a person's approval counts. For drawn diagrams give `WithAdminPages` a `Site` with `seroni.kit.DIAGRAM` and `inline_styles`, and add `WithMermaid` (`drawings` in `main.blood`).
 - To show a run's progress on a page: `stages` on the `Flow`, `latest_run`, `progress_html` (`order_page.blood`).
 - `fail seroni.workflow.failed(..)` tries again, `fatal(..)` does not.
 - A run in flight continues with new code after a deploy. Keep the states it may be in, and what their data decodes into.
@@ -160,7 +160,7 @@ branches, use a workflow.
 - A file is `.with_object(seroni.longrun.keep(..)?)`, in a store that all instances share. Its name is part of the address: put
   nothing about people in it.
 - On a page use `Views.panel(seroni.longrun.view(..)?)` (`archive_html`), and put `seroni.logres.longruns.topics(..)` in the topic
-  rules.
+  rules. Without a push gateway the panel holds a stream by itself.
 - Every kind of a run that is still going must stay in the code after a deploy, and its checkpoint must still decode.
 
 ## Push
@@ -248,6 +248,11 @@ branches, use a workflow.
 - Change how pages look only with the tokens in `ui-kit/theme/tokens.json`: `AppTheme` for the application, `ClientThemes` for its
   clients. A colour always gets a dark value too. Do not write a style sheet that overrides classes of the kit.
 - Never put a client's id or colours in an address or a `style` attribute.
+
+### Answers that go on
+
+- Never wait or loop in a handler to keep a page current: it holds a worker. Use a push, or mark the answer with
+  `seroni.http.go_on(answer, every_ms)`; the route is then asked again, with the caller checked anew. End it by an answer without the mark.
 
 ### Compression
 

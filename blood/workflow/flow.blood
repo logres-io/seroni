@@ -134,7 +134,7 @@ priv fn is_name(s: str) -> bool {
 
 /// What a state is called inside a diagram; its label is what a reader sees. A name does not do: Mermaid reads a hyphen as the
 /// start of an arrow, and note, class or default as words of its own.
-priv fn drawn(name: str) -> str { "s_${name.replace("-", "_")}" }
+fn drawn(name: str) -> str { "s_${name.replace("-", "_")}" }
 
 /// The workflow as a Mermaid `stateDiagram-v2`, the same text in every language.
 pub fn Flow.mermaid(f: Flow) -> str {

@@ -9,6 +9,7 @@ import base64, gzip, hashlib, hmac, http.client, http.server, json, os, re, sock
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 BINARY, DATABASE = os.path.abspath(sys.argv[1]), sys.argv[2]
+MERMAID = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../go/ui/assets/files/mermaid.min.js")
 PORT, PLATFORM = 18080, 18099
 ISSUER, APP = f"http://127.0.0.1:{PLATFORM}", f"http://127.0.0.1:{PORT}"
 work = tempfile.TemporaryDirectory()
@@ -210,7 +211,7 @@ env = {**os.environ, "APP_ENV": "local", "HTTP_PORT": str(PORT),
        "COURIER_BASE_URL": ISSUER + "/courier", "COURIER_CLIENT_SECRET": "s3cret-courier",
        "METERING_CHECK_CACHE_TTL": "5m", "METERING_REFUSALS_INTERVAL": "10s",
        "MCP_ENABLED": "true", "AUTH_CLIENT_ID": "app-1", "AUTH_CLIENT_SECRET": "s3cret/+", "AUTH_PUBLIC_BASE_URL": APP, "AUTH_PROXIES": "0", "AUTH_COOKIE_KEYS": "k1:" + b64(os.urandom(32)), "FLOWCATALYST_CLIENT_ID": "svc-1", "LOGRES_CLIENT_SECRET": "own", "LOGRES_RECEIVERS_SIGNING_SECRET": "whsec", "LOGRES_SUBSCRIPTION_TARGET_BASE_URL": APP,
-       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "FILE_SIGNING_KID": "files-1", "FILE_SIGNING_KEY": open(FILES).read(), "MAIL_DRIVER": "platform", "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics",
+       "HTTP_CORS_ALLOWED_ORIGINS": "https://pages.test", "PUSH_TICKET_KEY": "k9:" + b64(os.urandom(32)), "FILE_SIGNING_KID": "files-1", "FILE_SIGNING_KEY": open(FILES).read(), "MAIL_DRIVER": "platform", "PAGES_MERMAID_FILE": MERMAID, "HTTP_METRICS_ENABLED": "true", "HTTP_METRICS_BEARER_TOKEN": "never-kept-metrics",
        "TRACING_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_ENDPOINT": ISSUER, "TRACING_OTLP_HEADERS": "X-Collector-Key=never-kept-key", "TRACING_SAMPLE_RATIO": "0"}
 log = open(os.path.join(work.name, "log"), "w+")
 def ready():
@@ -481,7 +482,7 @@ try:
     check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read", "orders:sales:contact:read", "orders:admin:colours:edit"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")] + ["orders:admin:%s:%s" % (s, a) for s in ("partitions", "clients") for a in ("view", "manage")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
     check("so agents can get tokens", "so no agent gets a token" in said, False)
     check("and the address that agents get tokens for", synced[10][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
-    check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> await-parcel"))
+    check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> s_await_parcel"))
     check("and the process manager's, with the scenario it is the default of", (lambda p, s: (p["code"], p["tags"], s["defaultManagerCode"], s["allowedDispatchCodes"]))(synced[5][1]["processes"][1], synced[9][1]["scenarios"][0]),
           ("orders:sales:delivery", ["process-manager", "scenario:orders:sales:order-to-door"], "orders:sales:delivery", ["warehouse:pick-order", "warehouse:put-back"]))
     check("and says what came of the rules", "PUSH sent=4 created=7" in said, True)
@@ -764,7 +765,7 @@ try:
     check("what is overdue", [r["id"] for r in admin("?overdue=true")[1]["items"]], [run])
     check("the definitions", [(d["name"], d["initialState"], d["allowManualSignal"]) for d in admin("/definitions")[1]["items"]], [("chase-parcel", "await-parcel", True)])
     seen = admin("/" + run)[1]
-    check("a run in detail", (seen["run"]["id"], [(t["stateName"], t["outcome"]) for t in seen["transitions"]], "    class await-parcel current\n" in seen["mermaid"]), (run, [("await-parcel", "WAIT")], True))
+    check("a run in detail", (seen["run"]["id"], [(t["stateName"], t["outcome"]) for t in seen["transitions"]], "    class s_await_parcel current\n" in seen["mermaid"]), (run, [("await-parcel", "WAIT")], True))
     abroad = operator("view", "cancel", clients=["clt_9:busy"])
     check("another client's operator finds nothing", (admin("/" + run, abroad)[0], admin("/" + run + "/cancel", abroad, {"reason": "x"})[0], admin(f"?attr=order_id={stuck}", abroad)[1]), (404, 404, {"items": []}))
     check("the platform's own operator does", admin("/" + run, operator("view", clients=["clt_9:busy"], tier="ANCHOR"))[0], 200)
@@ -796,7 +797,7 @@ try:
     older = [a for a in re.findall('href="/admin/workflows([^"]*)"', newest) if "after=" in a][0].replace("&amp;", "&")
     check("and the older ones by a link with its filters", ("workflow=chase-parcel" in older, "limit=1" in older, runs(stuck, "r.id") in newest, runs(stuck, "r.id") in page(older)[2]), (True, True, False, True))
     viewed = page("/" + run)[2]
-    check("a page shows what its reader may do", ("at await-parcel</span></p>" in viewed, "OPERATOR_RETRY" in viewed, 'action="/admin/workflows/' in viewed, "<fc-push" in viewed), (True, True, False, True))
+    check("a page shows what its reader may do", (">await-parcel</span></p>" in viewed, "OPERATOR_RETRY" in viewed, 'action="/admin/workflows/' in viewed, "<fc-push" in viewed), (True, True, False, True))
     everything = operator("view", "inspect-payload", "retry", "cancel", "signal")
     offered = page("/" + run, everything)[2]
     check("and an operator's has the forms", [f'action="/admin/workflows/{run}/{a}"' in offered for a in ("retry", "wake", "cancel", "payload", "signal")], [False, True, True, True, True])
@@ -806,6 +807,12 @@ try:
     check("a mistake is said on the page", (bad[0], "The answer must be valid JSON." in bad[2], runs(stuck, "state")), (400, True, "WAITING"))
     check("a cancel by a form leads back to the run", page(f"/{run}/cancel", everything, reason="<script>x</script>")[:2], (303, "/admin/workflows/" + run))
     check("what somebody typed is only text", ("&lt;script&gt;x" in page("/" + run)[2], "<script>x" in page("/" + run)[2]), (True, False))
+    beside = page(f"/{run}/drawer", everything)
+    check("the same beside the list, whose forms answer there", (beside[0], "data: selector #workflow-run\n" in beside[2], "?in=drawer" in beside[2], 'id="fw-page"' in beside[2], f'data-refresh-url="/admin/workflows/{run}/drawer"' in beside[2]), (200, True, True, False, True))
+    again = page(f"/{run}/wake?in=drawer", everything, x="1")
+    check("a form beside it leads nowhere", (again[0], again[1], "data: selector #workflow-run\n" in again[2]), (200, None, True))
+    check("and needs the same permissions", [page(f"/{run}/drawer", other)[0], page(f"/{run}/drawer", abroad)[0], page(f"/{run}/cancel?in=drawer", reason="x")[0]], [403, 404, 403])
+    check("only the operators' pages let a script write styles", ["style-src 'self' 'unsafe-inline'" in raw("GET", x, Authorization=who).headers["Content-Security-Policy"] for x, who in (("/admin/workflows", everything), (f"/orders/{stuck}/page", other))], [True, False])
     check("another client's page is not there", page("/" + run, abroad)[0], 404)
     def delivery(order): return raw("GET", f"/orders/{order}/page", Authorization=other).text
     check("an order's page says how far its delivery is", (re.search('<li aria-current="step"><span class="[^"]*">Waiting for the parcel</span></li>', delivery(stuck)) is not None, 'data-state="waiting"' in delivery(stuck), "orders:workflow:" + run in delivery(stuck)), (True, True, True))
@@ -909,10 +916,24 @@ try:
     def shown(id, bearer=keeper): return raw("GET", f"/desk/orders/archives/{id}", Authorization=bearer).text
     before = shown(run["id"])
     check("its page listens to its own topic, and can stop it", (f'data-topics="orders:long-run:prn_keeper:{run["id"]}"' in before, f'data-refresh-url="/ui/long-runs/{run["id"]}/refresh"' in before, "Archive of the orders" in before, f'/ui/long-runs/{run["id"]}/cancel' in before), (True, True, True, True))
+    # An open page without a push holds a stream. More of them than there are workers keep nobody waiting.
+    def stream(id, bearer=keeper):
+        c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=20)
+        c.request("GET", f"/ui/long-runs/{id}/live", headers={"Authorization": bearer, "Accept-Encoding": "gzip"})
+        return c.getresponse()
+    held = [stream(run["id"]) for _ in range(12)]
+    first = held[0].read1(100000).decode()
+    check("a stream begins with the run as it is", (held[0].status, held[0].getheader("Content-Type"), held[0].getheader("X-Seroni-Again"), held[0].getheader("Content-Encoding"), 'data-state="queued"' in first), (200, "text/event-stream", None, None, True))
+    began = time.monotonic()
+    check("and keeps no worker", ([raw("GET", where, Authorization=keeper).status for _ in range(20)], time.monotonic() - began < 2), ([200] * 20, True))
+    check("a stranger has none", stream(run["id"], colleague).status, 404)
     check("a forged job does nothing", (do_run(run["id"], secret="guess")[0], json.loads(raw("GET", where, Authorization=keeper).text)["state"]), (401, "QUEUED"))
     check("a signed one makes it", do_run(run["id"]), (200, {"ack": True}, APP + "/fc/dispatch/long-runs"))
     made = json.loads(raw("GET", where, Authorization=keeper).text)
     check("in three steps", (made["state"], made["steps"], made["progress"], made["result"], made["resultObject"]["fileName"]), ("SUCCEEDED", 3, {"done": 250, "total": 250}, {"orders": 250}, "orders.csv"))
+    rest = [h.read().decode() for h in held]
+    check("the streams end with the end of the run", {(r.count('data-state="succeeded"'), r.rstrip().endswith('"queued"'), h.isclosed()) for r, h in zip(rest, held)}, {(1, False, True)})
+    check("and none begins after it", stream(run["id"]).status, 204)
     whole = raw("GET", made["resultObject"]["href"], Authorization=keeper)
     lines = whole.text.split("\r\n")
     check("every order is in the file once, and none of them runs in a spreadsheet", (whole.status, whole.headers["Content-Disposition"], len(lines), len(set(lines)), lines[250]), (200, 'attachment; filename="orders.csv"', 252, 252, "ord_arch00250,'=1+1,1,PLACED"))

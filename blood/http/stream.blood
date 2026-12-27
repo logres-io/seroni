@@ -1,0 +1,100 @@
+/// Answers that go on: the route is asked again on the same connection, and the page gets each answer when it is made.
+namespace seroni.http
+
+/// The mark on an answer that goes on. It never reaches the client.
+priv const AGAIN: str = "x-seroni-again"
+/// What the request of a later round has in `allow`, which is empty in every request that came in and matched.
+priv const LATER: str = "later round"
+/// A proxy closes a connection on which nothing comes for a minute, often.
+priv const LONGEST: u64 = 30000
+
+/// Marks the answer of a `GET` as one that goes on: after `every_ms`, between a second and 30, the route is asked again as if the
+/// request had come again, and what it answers is sent after the first. So the caller, their session and their permissions are
+/// looked up anew each time. The first answer without the mark is the last, and one that is not a 200 only ends the stream. In
+/// between nothing waits, so an open page costs a connection and no worker.
+pub fn go_on(move r: http.Response, every_ms: u64) -> http.Response { r.with_header(AGAIN, "${std.num.min(std.num.max(every_ms, 1000), LONGEST)}") }
+
+/// Whether an answer goes on. A layer that changes answers leaves these alone.
+fn goes_on(r: http.Response) -> bool { r.header(AGAIN) is .Some(_) }
+fn is_later(req: http.Request) -> bool { req.match_status == 200 && req.allow == LATER }
+
+/// An answer that is being sent.
+priv struct Held { request: http.Request, due_ms: u64, every_ms: u64, ready: Vec<u8> }
+
+/// The front with its answers that go on. `stop` ends them, so that a restart does not wait for open pages.
+layer Streams(stop: std.sync.Atomic<bool>): http.Exchange needs { http.App, std.sys.Clock } {
+    let open: std.sync.Shared<std.sync.Mutex<Map<u64, Held>>> = std.sync.Shared.new_mutex<Map<u64, Held>>(Map.new())
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let copy = again_of(req)
+        let first = http.App.handle(mut req)
+        let every = interval(first) ?? return http.Outcome.Reply(first)
+        let head = head_of(first)
+        let held = Held { request: copy, due_ms: now_ms() + every, every_ms: every, ready: bytes_of(first.body) }
+        std.sync.Shared.with_mutex(open, { mut all => all.insert(meta.request_id, held) })
+        http.Outcome.Pull { head }
+    }
+
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        let one = std.sync.Shared.with_mutex(open, { mut all => all.remove(meta.request_id) }) ?? return .Done
+        if std.sync.Atomic.load(stop, .Acquire) { return .Done }
+        if one.ready.is_empty() {
+            if now_ms() < one.due_ms {
+                std.sync.Shared.with_mutex(open, { mut all => all.insert(meta.request_id, one) })
+                return .Wait
+            }
+            let next = again_of(one.request)
+            let r = http.App.handle(mut next)
+            if r.status != 200 { return .Done }
+            one.ready = bytes_of(r.body)
+            let every = interval(r) ?? {
+                out.push_bytes(one.ready)
+                return .Done
+            }
+            one.every_ms = every
+            one.due_ms = now_ms() + every
+        }
+        out.push_bytes(one.ready)
+        one.ready = []
+        std.sync.Shared.with_mutex(open, { mut all => all.insert(meta.request_id, one) })
+        .More
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { std.sync.Shared.with_mutex(open, { mut all => { let _ = all.remove(meta.request_id) } }) }
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+priv fn interval(r: http.Response) -> Option<u64> {
+    let text = r.header(AGAIN) ?? return .None
+    .Some(std.text.parse_u64(text) catch { _ => return .None })
+}
+
+/// The same request for a later round. Its body is empty: only a `GET` goes on.
+priv fn again_of(req: http.Request) -> http.Request {
+    let rx = std.bytes.Bytes.new()
+    rx.push_bytes(req.rx.view_of())
+    http.Request {
+        head: req.head, body_span: std.bytes.Span { off: 0, len: 0 }, params: req.params, param_count: req.param_count, route_id: req.route_id, match_status: req.match_status,
+        allow: LATER, pattern: req.pattern.clone(), rx,
+    }
+}
+
+priv fn bytes_of(b: http.Body) -> Vec<u8> {
+    match b { .Text(t) => std.bytes.of_str(t), .Bytes(v) => v.clone(), _ => [] }
+}
+
+/// The head of an answer, without the mark.
+priv fn head_of(r: http.Response) -> http.ResponseHead {
+    let out = http.ResponseHead.new(r.status)
+    for line in r.headers.split("\r\n") {
+        let parts = std.text.split_once(line, ":") catch { _ => continue }
+        if std.text.ascii_lower_str(parts.before) == AGAIN { continue }
+        out.headers.append(parts.before, parts.after.trim()) catch { _ => continue }
+    }
+    if !r.content_type.is_empty() { out.headers.set("Content-Type", r.content_type) catch { _ => {} } }
+    // A proxy that collects the answer would hold back every change.
+    out.headers.set("X-Accel-Buffering", "no") catch { _ => {} }
+    out
+}

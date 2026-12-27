@@ -6,6 +6,8 @@ namespace seroni.http
 pub layer WithCompression: Api needs { Api } {
     fn routes() -> Vec<Route> { inside_routes() }
     fn handle(call: Call) -> http.Response fails { seroni.Error, Refused } {
+        // The last part of an answer that goes on looks like any other answer.
+        if call.later { return inside_handle(call)? }
         compressed(inside_handle(call)?, call.head.header("accept-encoding") ?? "", call.head.header("if-none-match") ?? "")
     }
 }
@@ -14,6 +16,8 @@ priv fn inside_handle(call: Call) -> http.Response needs { Api } fails { seroni.
 
 /// The answer for somebody who accepts these encodings, and has the files with the tags in `known`.
 fn compressed(move r: http.Response, accept: str, known: str) -> http.Response {
+    // A browser reads only the first of several compressed parts.
+    if goes_on(r) { return r }
     let kind = std.text.ascii_lower_str(r.content_type.split(";")[0].trim())
     if kind != "text/html" && kind != "text/event-stream" && kind != "text/css" && kind != "text/javascript" && kind != "image/svg+xml" { return r }
     // A part of a file is a part of what it is without compression.

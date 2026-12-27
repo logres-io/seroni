@@ -76,15 +76,24 @@ priv fn watch(signals: std.sys.SignalWatcher, stop: std.sync.Atomic<bool>) needs
     }
 }
 
+/// Stops a reactor one tick after it was told, so that its answers that go on have ended.
+priv layer Told(stop: std.sync.Atomic<bool>): http.Ticker {
+    let last: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+    fn on_tick(_ms: u64) -> http.TickAction {
+        if !std.sync.Atomic.load(stop, .Acquire) { return .Continue }
+        if std.sync.Atomic.swap(last, true, .Relaxed) { .Stop } else { .Continue }
+    }
+}
+
 priv fn one_reactor(listener: std.os.Fd, at: Listen, stop: std.sync.Atomic<bool>) -> Option<str>
     needs { Api, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, seroni.Ids, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     provide { Front(Api.routes()) } {
         let options = http.ServeOptions { tick_ms: .Some(100), drain_ms: at.drain_ms }
-        http.serve_on(listener, options, |_ms: u64| -> http.TickAction {
-            if std.sync.Atomic.load(stop, .Acquire) { http.TickAction.Stop } else { http.TickAction.Continue }
-        }) catch {
-            std.sys.IoError { kind, path } => return .Some(std.text.show(std.sys.io(kind, path)))
-            _ => return .Some("two routes conflict")
+        provide { Streams(stop), Told(stop), http.WorkerLane.None, http.PipeLane.None, http.SseHub.None } {
+            http.serve_exchange_on(listener, options) catch {
+                std.sys.IoError { kind, path } => return .Some(std.text.show(std.sys.io(kind, path)))
+                _ => return .Some("two routes conflict")
+            }
         }
     }
     .None

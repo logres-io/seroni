@@ -57,6 +57,8 @@ pub struct Call {
     pub context: Option<seroni.Context>,
     pub content_type: str,
     pub body: std.bytes.Bytes,
+    /// Whether this is a later round of an answer that goes on (`go_on`).
+    pub later: bool = false,
     priv params: Vec<(str, str)>,
     priv query: Vec<(str, str)>,
 }

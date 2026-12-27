@@ -1,0 +1,55 @@
+/// Answers that go on.
+namespace seroni.http
+
+/// Every look at the clock is forty seconds later.
+priv layer Hurrying: std.sys.Clock {
+    let at: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn now() -> u64 { at.fetch_add(40000000000, .AcqRel) }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1800000000000000000 } }
+    fn sleep(_d: std.time.Duration) {}
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+}
+/// Goes on for three rounds. `/gone` answers the second with an error, and `/end` its first with a last word.
+priv layer Rounds: Api {
+    let asked: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
+    fn routes() -> Vec<Route> { [get("live", "/live/{id}", .Caller), get("gone", "/gone", .Caller)] }
+    fn handle(call: Call) -> http.Response fails { seroni.Error, Refused } {
+        let n = asked.fetch_add(1, .AcqRel) + 1
+        if call.route == "gone" && call.later { fail seroni.not_found("GONE", "gone") }
+        let who = call.caller()?.principal ?? "nobody"
+        let id = if call.route == "gone" { "-" } else { call.param("id")? }
+        let r = http.Response.text(200, "$n $id ${call.query("q") ?? ""} $who ${call.later}${" ".repeat(2000)};").with_content_type("text/event-stream")
+        if n >= 3 { r } else { go_on(r, 15000) }
+    }
+}
+priv layer Reader: Callers {
+    fn resolve(head: Head) -> Caller fails { Refused } { Caller { context: seroni.Context { client: "acme", correlation: "", principal: head.header("x-principal") } } }
+    fn sign_in() -> Option<str> { .None }
+    fn headers(_head: Head) -> Vec<(str, str)> { [] }
+}
+
+priv fn asked(path: str, stop: std.sync.Atomic<bool>) -> http.TestRes needs { Api, Callers, CrossOrigin, Limiters, seroni.metrics.Metrics, seroni.trace.Spans, KeptAnswers, RequestLog, seroni.Ids, std.sys.Clock } {
+    provide { WithCompression } { provide { Front(Api.routes()) } { provide { Streams(stop) } {
+        http.call_exchange(http.TestReq.get(path).header("X-Principal", "ada").header("Accept-Encoding", "gzip"))
+    } } }
+}
+
+test "an answer goes on until the last round, each as the same reader, and never shows its mark" {
+    provide { std.sys.Host, seroni.Ids.Live, RequestLog.Quiet, CrossOrigin.Off, seroni.metrics.Metrics.None, seroni.trace.Spans.None, Reader, Rounds, KeptAnswers.Nowhere } { provide { Hurrying, Limiters.Memory(10) } {
+        let stop: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+        let r = asked("/live/7?q=x", stop)
+        assert (r.status, std.text.replace(r.body_text()?, " ".repeat(2000), "")) == (200, "1 7 x ada false;2 7 x ada true;3 7 x ada true;")
+        assert (r.header(AGAIN) is .None, r.content_type() is .Some("text/event-stream"), r.header("x-accel-buffering") is .Some("no"), r.header("content-encoding") is .None) == (true, true, true, true)
+    } }
+}
+test "a refusal ends it, and so does the end of the process" {
+    provide { std.sys.Host, seroni.Ids.Live, RequestLog.Quiet, CrossOrigin.Off, seroni.metrics.Metrics.None, seroni.trace.Spans.None, Reader, Rounds, KeptAnswers.Nowhere } { provide { Hurrying, Limiters.Memory(10) } {
+        let stop: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(true)
+        assert asked("/live/7", stop).body_text()? == ""
+        std.sync.Atomic.store(stop, false, .Release)
+        assert std.text.replace(asked("/gone", stop).body_text()?, " ".repeat(2000), "") == "2 -  ada false;"
+    } }
+}
+test "the time between rounds has limits" {
+    assert [go_on(http.Response.no_content(), n).header(AGAIN) ?? "" for n in [0u64, 15000, 9999999]] == ["1000", "15000", "30000"]
+}

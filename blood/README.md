@@ -427,6 +427,20 @@ origin to the platform's allowed origins. `WithPages(site)` serves the scripts. 
 own style sheets in `Site.styles`. With `sign_in: "/auth/login"` a page that is open when its session ends goes to the sign-in at its next
 fetch, and comes back. The page of an order in the example is `/orders/{id}/page`.
 
+### Answers that go on
+
+For a page that nothing pushes to, a `GET` can answer again and again on the same connection:
+
+```blood
+let answer = seroni.pages.patch(call, piece)
+if going { seroni.http.go_on(answer, 15000) } else { answer }
+```
+
+After the time, between a second and 30, the route is asked again as if the request had come again, so the caller, their session and their
+permissions are looked up each time, and each time is a request in the log and the metrics. `call.later` says that it is not the first. The
+first answer without `go_on` is the last, and a refusal ends the stream. In between it takes no worker, only a connection. When the process
+stops, the streams end; the kit's `live` opens them again elsewhere.
+
 ### Components
 
 `seroni.kit` has the components of the other languages, with the same markup: they are tested against `ui-kit/fixtures`.
@@ -669,7 +683,9 @@ example has `support`. A platform operator sees every client. Each act writes an
 reading a payload: when that row cannot be written, the payload is not shown.
 
 `WithAdminPages` adds pages for the same, `/admin/workflows`, with the same permissions. They need the kit, `WithKit` and
-its style sheet. Their forms need no script, and an open run follows its pushes when a topic rule lets the reader listen to it.
+its style sheet. A run opens beside the list, and without a script on a page of its own. An open run follows its pushes when a topic
+rule (`seroni.workflow.topic_pattern`) lets the reader listen to it. Its diagram is drawn, with the run's state in colour, when the `Site` you
+give is one for drawings (see "the code editor and the diagrams") and the service has `WithMermaid`; otherwise its source is there to read.
 
 To show people how far a run is, give the `Flow` its `stages`, find the run with `latest_run` (by an attribute, on the page's
 own connection) and put `progress_html(run, title)` into your page; let the page listen to `run.topic` too. Your route decides
@@ -805,9 +821,9 @@ takes two connections. The example's `main.blood` has all of it.
 Whoever started a run may read and cancel it, and nobody else, unless `read_all` and `cancel_all` name a permission for it. To anyone else it
 is a `404`. With `signed_results` a download is a link to the store, good for a minute.
 
-**On a page**, `Views.panel(v)` is the kit's `long_run` with the run's title, count, cancel and file; `WithViews` adds the two routes it
+**On a page**, `Views.panel(v)` is the kit's `long_run` with the run's title, count, cancel and file; `WithViews` adds the routes it
 uses. With a push gateway each push renders it again, if `seroni.logres.longruns.topics(..)` is among the topic rules. Without one the
-page asks every 15 seconds.
+page holds a stream, `GET {prefix}/long-runs/{id}/live`, which brings the run every `every_ms` (15 s) and ends with it.
 
 **Without a platform**, for a developer: use `seroni.longrun.LOCAL_TARGET` as the target and fork `keep_delivering` too. It does nothing
 unless `APP_ENV` is `local` or `test`, and `problems` refuses the target elsewhere.
@@ -1351,13 +1367,8 @@ A test provides `seroni.trace.Spans.None`.
   and every service refuses them with a 401.
 - **`fw_usage_recorded_total` counts a joined use case when it ends**, though its caller may still roll back. The rows are right.
 - **A step of a long run must not trap** either, for the same reason.
-- **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no
-  `GET {prefix}/long-runs/{id}/live`.
 - **An archived partition is cut by its size before compression**, into objects of 32 MiB of text, because Blood compresses a value only as a
   whole. The other languages cut at 16 MiB after compression. Both read the same.
-- **The pages for workflows** open a run as a page of its own, not in a drawer, show the
-  diagram as its Mermaid text, and have a few texts only in English, because the shared catalogs do not have them.
-  Pages can listen to `seroni.workflow.topic_pattern`, which gets a push at every change.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
 - **A push holds 16384 bytes of data at most.** `push.max-data-bytes` is ignored, with a warning.
 - **A use case that joins a transaction cannot send mail directly.** With `smtp` or `custom` it is refused with
