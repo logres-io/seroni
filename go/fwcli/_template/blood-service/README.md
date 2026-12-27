@@ -9,7 +9,7 @@ flags it.
 
 ## What you need
 
-- Blood 0.0.22, which `package.blood` names: <https://blood-lang.org>.
+- Blood 0.0.25, which `package.blood` names: <https://blood-lang.org>.
 - Docker for the tests, or a PostgreSQL in `SERONI_TEST_DATABASE_URL`. Each test makes a schema of its own and drops it.
 - `logres` to run it against a platform on your machine.
 

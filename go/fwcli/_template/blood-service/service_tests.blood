@@ -23,7 +23,7 @@ priv fn request(method: str, path: str, who: str, body: str) -> seroni.http.Answ
 }
 
 test "a sample item from its opening to its review" {
-    provide { std.sys.Host, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.http.RequestLog.Quiet, seroni.metrics.Metrics.None, seroni.data.Modules.None, seroni.mail.Mailer.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.data.Phases.Unwatched, seroni.http.RequestLog.Quiet, seroni.metrics.Metrics.None, seroni.data.Modules.None, seroni.mail.Mailer.None } {
         let url = std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://postgres:postgres@127.0.0.1:55432/postgres?sslmode=disable"
         let schema = "test_${std.text.ascii_lower_str(seroni.Ids.next())}"
         let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url)?)

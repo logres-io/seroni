@@ -1,6 +1,6 @@
 # Sample Title
 
-Sample Title (`sample-app`) is a service in Blood 0.0.22 on the Seroni framework, made by `seroni new --lang blood`. Blood is a
+Sample Title (`sample-app`) is a service in Blood 0.0.25 on the Seroni framework, made by `seroni new --lang blood`. Blood is a
 pre-alpha and Seroni's port to it an experiment: do not run this in production. Where code lives:
 
 - `main.blood`: the settings, the start-up and what the service is made of; the commands `serve`, `openapi` and `sync`.
