@@ -109,7 +109,7 @@ describe("full run", () => {
       d.value.transitions.map((t) => `${t.stateName}:${t.outcome}`),
       ["notify-manager:SLEEP", "await-approval:WAIT", "await-approval:RESUMED", "pay:GOTO", "done:COMPLETED"],
     );
-    assert.ok(d.value.mermaid?.includes("class done visited"));
+    assert.ok(d.value.mermaid?.includes("class s_done visited"));
 
     const ended = await rig.rowsOf(
       "SELECT payload::text AS p, type FROM outbox_messages WHERE type = 'EVENT' AND payload::text LIKE '%workflow:run:ended%'",

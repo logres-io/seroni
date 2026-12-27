@@ -281,7 +281,7 @@ class WorkflowTest {
       WorkflowViews.RunDetail detail = wf.detail(cx, runId, false).orElseThrow();
       assertThat(detail.run().state()).isEqualTo(RunState.COMPLETED);
       assertThat(detail.transitions()).hasSizeGreaterThanOrEqualTo(5);
-      assertThat(detail.mermaid()).contains("stateDiagram-v2").contains("class disburse visited");
+      assertThat(detail.mermaid()).contains("stateDiagram-v2").contains("class s_disburse visited");
     }
   }
 

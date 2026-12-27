@@ -452,7 +452,7 @@ func TestExpenseApprovalEndToEndWithEscalationAndCompensation(t *testing.T) {
 	if detail.Run.State != workflow.StateCompleted {
 		t.Fatalf("expected COMPLETED, got %s (err=%s)", detail.Run.State, detail.Run.ErrorMessage)
 	}
-	if !strings.Contains(detail.Mermaid, "class payout visited") {
+	if !strings.Contains(detail.Mermaid, "class s_payout visited") {
 		t.Errorf("expected run-highlighted Mermaid, got:\n%s", detail.Mermaid)
 	}
 

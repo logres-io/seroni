@@ -45,7 +45,39 @@
           "terminal": true
         }
       ],
-      "expected": "stateDiagram-v2\n    [*] --> notify-manager\n    state \"Notify manager\" as notify-manager\n    state \"Awaiting manager decision\" as await-approval\n    state \"Escalate to director\" as escalate\n    state \"Record rejection\" as mark-rejected\n    state \"Transfer payout\" as payout\n    state \"Mark payout failed\" as compensate\n    notify-manager --> await-approval\n    await-approval --> mark-rejected\n    await-approval --> payout\n    await-approval --> escalate : timeout\n    escalate --> await-approval\n    mark-rejected --> [*]\n    payout --> [*]\n    payout --> compensate : on error\n    compensate --> [*]\n"
+      "expected": "stateDiagram-v2\n    [*] --> s_notify_manager\n    state \"Notify manager\" as s_notify_manager\n    state \"Awaiting manager decision\" as s_await_approval\n    state \"Escalate to director\" as s_escalate\n    state \"Record rejection\" as s_mark_rejected\n    state \"Transfer payout\" as s_payout\n    state \"Mark payout failed\" as s_compensate\n    s_notify_manager --> s_await_approval\n    s_await_approval --> s_mark_rejected\n    s_await_approval --> s_payout\n    s_await_approval --> s_escalate : timeout\n    s_escalate --> s_await_approval\n    s_mark_rejected --> [*]\n    s_payout --> [*]\n    s_payout --> s_compensate : on error\n    s_compensate --> [*]\n"
+    },
+    {
+      "name": "names that Mermaid has a use for, and states without a label",
+      "workflow": "odd-names",
+      "initial": "note",
+      "states": [
+        {
+          "name": "note",
+          "label": "",
+          "kind": "TX",
+          "transitions": ["class"]
+        },
+        {
+          "name": "class",
+          "label": "Say \"class\"",
+          "kind": "TX",
+          "transitions": ["on-hold", "default"]
+        },
+        {
+          "name": "on-hold",
+          "label": "",
+          "kind": "TX",
+          "transitions": ["default"]
+        },
+        {
+          "name": "default",
+          "label": "",
+          "kind": "TX",
+          "terminal": true
+        }
+      ],
+      "expected": "stateDiagram-v2\n    [*] --> s_note\n    state \"note\" as s_note\n    state \"Say 'class'\" as s_class\n    state \"on-hold\" as s_on_hold\n    state \"default\" as s_default\n    s_note --> s_class\n    s_class --> s_on_hold\n    s_class --> s_default\n    s_on_hold --> s_default\n    s_default --> [*]\n"
     }
   ]
 }

@@ -89,9 +89,9 @@ class WorkflowReceiverTest {
       assertThat(p.diagramType()).isEqualTo("mermaid");
       assertThat(p.body())
           .contains("stateDiagram-v2")
-          .contains("[*] --> review")
-          .contains("state \"Review quote\" as review")
-          .contains("review --> [*]");
+          .contains("[*] --> s_review")
+          .contains("state \"Review quote\" as s_review")
+          .contains("s_review --> [*]");
       assertThat(running.services().view(Context.ofService(new ClientId("acme"), new PrincipalId("svc")), "wfr_missing"))
           .isEmpty();
       assertThat(RunState.COMPLETED.isTerminal()).isTrue();

@@ -64,8 +64,8 @@ describe("mermaid", () => {
       .define(() => ({}))
       .txState("a", { label: 'say "hi"', terminal: true }, (s) => s.complete({}, {}));
     assert.equal(b.mermaid(), b.mermaid());
-    assert.ok(b.mermaid().includes(`state "say 'hi'" as a\n`));
-    assert.ok(b.mermaid().endsWith("a --> [*]\n"));
+    assert.ok(b.mermaid().includes(`state "say 'hi'" as s_a\n`));
+    assert.ok(b.mermaid().endsWith("s_a --> [*]\n"));
   });
 
   it("highlights a run: visited, current and failed classes", () => {
@@ -74,13 +74,13 @@ describe("mermaid", () => {
     const running = mermaidForRunOf(d.spec, d.stateOrder, d.states, { state: "WAITING", currentState: "await-approval" }, ["notify-manager", "await-approval"]);
     assert.ok(running.startsWith(expenseBuilder(newBehavior()).mermaid()));
     assert.ok(running.includes("    classDef visited fill:#dcfce7,stroke:#16a34a,color:#14532d\n"));
-    assert.ok(running.includes("    class notify-manager visited\n"));
-    assert.ok(running.includes("    class await-approval current\n"));
-    assert.ok(!running.includes("class pay"));
+    assert.ok(running.includes("    class s_notify_manager visited\n"));
+    assert.ok(running.includes("    class s_await_approval current\n"));
+    assert.ok(!running.includes("class s_pay"));
     const failed = mermaidForRunOf(d.spec, d.stateOrder, d.states, { state: "FAILED", currentState: "pay" }, ["pay"]);
-    assert.ok(failed.includes("    class pay failed\n"));
+    assert.ok(failed.includes("    class s_pay failed\n"));
     const done = mermaidForRunOf(d.spec, d.stateOrder, d.states, { state: "COMPLETED", currentState: "done" }, []);
-    assert.ok(done.includes("    class done visited\n"));
+    assert.ok(done.includes("    class s_done visited\n"));
   });
 });
 

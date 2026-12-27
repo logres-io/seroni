@@ -892,6 +892,12 @@ function validateDef(d: WorkflowDef): string[] {
 
 // ---- Mermaid -----------------------------------------------------------------------------------
 
+/**
+ * What a state is called inside a diagram; its label is what a reader sees. A name does not do: Mermaid
+ * reads a hyphen as the start of an arrow, and note, class or default as words of its own.
+ */
+const mermaidId = (name: string): string => `s_${name.replaceAll("-", "_")}`;
+
 /** @internal */
 export function mermaidOf(
   spec: KindSpec,
@@ -899,23 +905,23 @@ export function mermaidOf(
   states: ReadonlyMap<string, StateDef>,
 ): string {
   let b = "stateDiagram-v2\n";
-  if (spec.initial !== "") b += `    [*] --> ${spec.initial}\n`;
+  if (spec.initial !== "") b += `    [*] --> ${mermaidId(spec.initial)}\n`;
   for (const name of order) {
     const sd = states.get(name);
-    if (sd === undefined || sd.label === "") continue;
-    b += `    state "${sd.label.replaceAll('"', "'")}" as ${name}\n`;
+    if (sd === undefined) continue;
+    b += `    state "${(sd.label === "" ? name : sd.label).replaceAll('"', "'")}" as ${mermaidId(name)}\n`;
   }
   for (const name of order) {
     const sd = states.get(name);
     if (sd === undefined) continue;
     if (sd.terminal && sd.transitions.length === 0) {
-      b += `    ${name} --> [*]\n`;
+      b += `    ${mermaidId(name)} --> [*]\n`;
     } else {
-      for (const t of sd.transitions) b += `    ${name} --> ${t}\n`;
-      if (sd.terminal) b += `    ${name} --> [*]\n`;
+      for (const t of sd.transitions) b += `    ${mermaidId(name)} --> ${mermaidId(t)}\n`;
+      if (sd.terminal) b += `    ${mermaidId(name)} --> [*]\n`;
     }
-    if (sd.timeoutTarget !== "") b += `    ${name} --> ${sd.timeoutTarget} : timeout\n`;
-    if (sd.errorTarget !== "") b += `    ${name} --> ${sd.errorTarget} : on error\n`;
+    if (sd.timeoutTarget !== "") b += `    ${mermaidId(name)} --> ${mermaidId(sd.timeoutTarget)} : timeout\n`;
+    if (sd.errorTarget !== "") b += `    ${mermaidId(name)} --> ${mermaidId(sd.errorTarget)} : on error\n`;
   }
   return b;
 }
@@ -935,10 +941,10 @@ export function mermaidForRunOf(
   b += "    classDef failed fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#7f1d1d\n";
   const terminal = run.state === "COMPLETED" || run.state === "FAILED" || run.state === "CANCELLED";
   for (const name of order) {
-    if (name === run.currentState && run.state === "FAILED") b += `    class ${name} failed\n`;
-    else if (name === run.currentState && !terminal) b += `    class ${name} current\n`;
+    if (name === run.currentState && run.state === "FAILED") b += `    class ${mermaidId(name)} failed\n`;
+    else if (name === run.currentState && !terminal) b += `    class ${mermaidId(name)} current\n`;
     else if (visited.has(name) || (name === run.currentState && run.state === "COMPLETED")) {
-      b += `    class ${name} visited\n`;
+      b += `    class ${mermaidId(name)} visited\n`;
     }
   }
   return b;

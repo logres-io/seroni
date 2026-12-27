@@ -132,16 +132,20 @@ priv fn is_name(s: str) -> bool {
     true
 }
 
+/// What a state is called inside a diagram; its label is what a reader sees. A name does not do: Mermaid reads a hyphen as the
+/// start of an arrow, and note, class or default as words of its own.
+priv fn drawn(name: str) -> str { "s_${name.replace("-", "_")}" }
+
 /// The workflow as a Mermaid `stateDiagram-v2`, the same text in every language.
 pub fn Flow.mermaid(f: Flow) -> str {
     let out = "stateDiagram-v2\n"
-    if !f.initial.is_empty() { out.push("    [*] --> ${f.initial}\n") }
-    for s in f.states { if !s.label.is_empty() { out.push("    state \"${s.label.replace("\"", "'")}\" as ${s.name}\n") } }
+    if !f.initial.is_empty() { out.push("    [*] --> ${drawn(f.initial)}\n") }
+    for s in f.states { out.push("    state \"${(if s.label.is_empty() { s.name.clone() } else { s.label.clone() }).replace("\"", "'")}\" as ${drawn(s.name)}\n") }
     for s in f.states {
-        for t in s.to { out.push("    ${s.name} --> $t\n") }
-        if s.terminal { out.push("    ${s.name} --> [*]\n") }
-        if !s.timeout_to.is_empty() { out.push("    ${s.name} --> ${s.timeout_to} : timeout\n") }
-        if !s.error_to.is_empty() { out.push("    ${s.name} --> ${s.error_to} : on error\n") }
+        for t in s.to { out.push("    ${drawn(s.name)} --> ${drawn(t)}\n") }
+        if s.terminal { out.push("    ${drawn(s.name)} --> [*]\n") }
+        if !s.timeout_to.is_empty() { out.push("    ${drawn(s.name)} --> ${drawn(s.timeout_to)} : timeout\n") }
+        if !s.error_to.is_empty() { out.push("    ${drawn(s.name)} --> ${drawn(s.error_to)} : on error\n") }
     }
     out
 }

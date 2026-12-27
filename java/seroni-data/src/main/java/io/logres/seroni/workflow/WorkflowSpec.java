@@ -292,20 +292,18 @@ public final class WorkflowSpec<I, D, O> {
   public String mermaid() {
     StringBuilder sb = new StringBuilder();
     sb.append("stateDiagram-v2\n");
-    sb.append("    [*] --> ").append(kind.initialState().value()).append('\n');
+    sb.append("    [*] --> ").append(mermaidId(kind.initialState().value())).append('\n');
     for (StateName name : stateOrder) {
       StateDef<D> sd = states.get(name);
       if (sd == null) {
         continue;
       }
       String label = sd.options().label();
-      if (!label.isEmpty()) {
-        sb.append("    state \"")
-            .append(label.replace('"', '\''))
-            .append("\" as ")
-            .append(name.value())
-            .append('\n');
-      }
+      sb.append("    state \"")
+          .append((label.isEmpty() ? name.value() : label).replace('"', '\''))
+          .append("\" as ")
+          .append(mermaidId(name.value()))
+          .append('\n');
     }
     for (StateName name : stateOrder) {
       StateDef<D> sd = states.get(name);
@@ -314,27 +312,27 @@ public final class WorkflowSpec<I, D, O> {
       }
       StateOptions opts = sd.options();
       if (opts.terminal() && opts.transitionsTo().isEmpty()) {
-        sb.append("    ").append(name.value()).append(" --> [*]\n");
+        sb.append("    ").append(mermaidId(name.value())).append(" --> [*]\n");
       } else {
         for (StateName target : opts.transitionsTo()) {
-          sb.append("    ").append(name.value()).append(" --> ").append(target.value()).append('\n');
+          sb.append("    ").append(mermaidId(name.value())).append(" --> ").append(mermaidId(target.value())).append('\n');
         }
         if (opts.terminal()) {
-          sb.append("    ").append(name.value()).append(" --> [*]\n");
+          sb.append("    ").append(mermaidId(name.value())).append(" --> [*]\n");
         }
       }
       if (opts.timeoutTarget() != null) {
         sb.append("    ")
-            .append(name.value())
+            .append(mermaidId(name.value()))
             .append(" --> ")
-            .append(opts.timeoutTarget().value())
+            .append(mermaidId(opts.timeoutTarget().value()))
             .append(" : timeout\n");
       }
       if (opts.errorTarget() != null) {
         sb.append("    ")
-            .append(name.value())
+            .append(mermaidId(name.value()))
             .append(" --> ")
-            .append(opts.errorTarget().value())
+            .append(mermaidId(opts.errorTarget().value()))
             .append(" : on error\n");
       }
     }
@@ -357,7 +355,7 @@ public final class WorkflowSpec<I, D, O> {
       sb.append("    classDef failed fill:#fce8e6,stroke:#d93025,stroke-width:2px,color:#a50e0e\n");
       for (StateName sn : stateOrder) {
         if (visited.contains(sn.value())) {
-          sb.append("    class ").append(sn.value()).append(" visited\n");
+          sb.append("    class ").append(mermaidId(sn.value())).append(" visited\n");
         }
       }
       if (!run.currentState().isEmpty()) {
@@ -367,9 +365,17 @@ public final class WorkflowSpec<I, D, O> {
               case COMPLETED -> "visited";
               default -> "current";
             };
-        sb.append("    class ").append(run.currentState()).append(' ').append(cls).append('\n');
+        sb.append("    class ").append(mermaidId(run.currentState())).append(' ').append(cls).append('\n');
       }
     }
     return sb.toString();
+  }
+
+  /**
+   * What a state is called inside a diagram; its label is what a reader sees. A name does not do: Mermaid
+   * reads a hyphen as the start of an arrow, and note, class or default as words of its own.
+   */
+  private static String mermaidId(String name) {
+    return "s_" + name.replace('-', '_');
   }
 }

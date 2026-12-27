@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -1016,13 +1017,17 @@ func (d *workflowDef) validate() []string {
 	return probs
 }
 
+// mermaidID is what a state is called inside a diagram; its label is what a reader sees. A name does not
+// do: Mermaid reads a hyphen as the start of an arrow, and note, class or default as words of its own.
+func mermaidID(name string) string { return "s_" + strings.ReplaceAll(name, "-", "_") }
+
 // mermaid generates the deterministic Mermaid stateDiagram-v2 matching conformance/workflows/mermaid.json.
 func (d *workflowDef) mermaid() string {
 	var b strings.Builder
 	b.WriteString("stateDiagram-v2\n")
 	if d.spec != nil && d.spec.initial != "" {
 		b.WriteString("    [*] --> ")
-		b.WriteString(string(d.spec.initial))
+		b.WriteString(mermaidID(string(d.spec.initial)))
 		b.WriteByte('\n')
 	}
 	for _, name := range d.stateOrder {
@@ -1030,13 +1035,11 @@ func (d *workflowDef) mermaid() string {
 		if sd == nil {
 			continue
 		}
-		if sd.label != "" {
-			b.WriteString(`    state "`)
-			b.WriteString(strings.ReplaceAll(sd.label, `"`, `'`))
-			b.WriteString(`" as `)
-			b.WriteString(string(name))
-			b.WriteByte('\n')
-		}
+		b.WriteString(`    state "`)
+		b.WriteString(strings.ReplaceAll(cmp.Or(sd.label, string(name)), `"`, `'`))
+		b.WriteString(`" as `)
+		b.WriteString(mermaidID(string(name)))
+		b.WriteByte('\n')
 	}
 	for _, name := range d.stateOrder {
 		sd := d.states[name]
@@ -1045,34 +1048,34 @@ func (d *workflowDef) mermaid() string {
 		}
 		if sd.terminal && len(sd.transitions) == 0 {
 			b.WriteString("    ")
-			b.WriteString(string(name))
+			b.WriteString(mermaidID(string(name)))
 			b.WriteString(" --> [*]\n")
 		} else {
 			for _, t := range sd.transitions {
 				b.WriteString("    ")
-				b.WriteString(string(name))
+				b.WriteString(mermaidID(string(name)))
 				b.WriteString(" --> ")
-				b.WriteString(string(t))
+				b.WriteString(mermaidID(string(t)))
 				b.WriteByte('\n')
 			}
 			if sd.terminal {
 				b.WriteString("    ")
-				b.WriteString(string(name))
+				b.WriteString(mermaidID(string(name)))
 				b.WriteString(" --> [*]\n")
 			}
 		}
 		if sd.timeoutTarget != "" {
 			b.WriteString("    ")
-			b.WriteString(string(name))
+			b.WriteString(mermaidID(string(name)))
 			b.WriteString(" --> ")
-			b.WriteString(string(sd.timeoutTarget))
+			b.WriteString(mermaidID(string(sd.timeoutTarget)))
 			b.WriteString(" : timeout\n")
 		}
 		if sd.errorTarget != "" {
 			b.WriteString("    ")
-			b.WriteString(string(name))
+			b.WriteString(mermaidID(string(name)))
 			b.WriteString(" --> ")
-			b.WriteString(string(sd.errorTarget))
+			b.WriteString(mermaidID(string(sd.errorTarget)))
 			b.WriteString(" : on error\n")
 		}
 	}
@@ -1094,11 +1097,11 @@ func (d *workflowDef) mermaidForRun(run RunView, transitions []TransitionView) s
 		sn := string(name)
 		switch {
 		case sn == run.CurrentState && run.State == StateFailed:
-			b.WriteString("    class " + sn + " failed\n")
+			b.WriteString("    class " + mermaidID(sn) + " failed\n")
 		case sn == run.CurrentState && !run.State.Terminal():
-			b.WriteString("    class " + sn + " current\n")
+			b.WriteString("    class " + mermaidID(sn) + " current\n")
 		case visited[sn] || (sn == run.CurrentState && run.State == StateCompleted):
-			b.WriteString("    class " + sn + " visited\n")
+			b.WriteString("    class " + mermaidID(sn) + " visited\n")
 		}
 	}
 	return b.String()

@@ -1291,20 +1291,23 @@ impl WorkflowDef {
         let mut out = String::from("stateDiagram-v2\n");
         if !self.initial_state.is_empty() {
             out.push_str("    [*] --> ");
-            out.push_str(&self.initial_state);
+            out.push_str(&mermaid_id(&self.initial_state));
             out.push('\n');
         }
         for name in &self.state_order {
             let Some(sd) = self.states.get(name) else {
                 continue;
             };
-            if !sd.options.label.is_empty() {
-                out.push_str("    state \"");
-                out.push_str(&sd.options.label.replace('"', "'"));
-                out.push_str("\" as ");
-                out.push_str(name);
-                out.push('\n');
-            }
+            let label = if sd.options.label.is_empty() {
+                name
+            } else {
+                &sd.options.label
+            };
+            out.push_str("    state \"");
+            out.push_str(&label.replace('"', "'"));
+            out.push_str("\" as ");
+            out.push_str(&mermaid_id(name));
+            out.push('\n');
         }
         for name in &self.state_order {
             let Some(sd) = self.states.get(name) else {
@@ -1312,34 +1315,34 @@ impl WorkflowDef {
             };
             if sd.options.terminal && sd.options.transitions.is_empty() {
                 out.push_str("    ");
-                out.push_str(name);
+                out.push_str(&mermaid_id(name));
                 out.push_str(" --> [*]\n");
             } else {
                 for target in &sd.options.transitions {
                     out.push_str("    ");
-                    out.push_str(name);
+                    out.push_str(&mermaid_id(name));
                     out.push_str(" --> ");
-                    out.push_str(target);
+                    out.push_str(&mermaid_id(target));
                     out.push('\n');
                 }
                 if sd.options.terminal {
                     out.push_str("    ");
-                    out.push_str(name);
+                    out.push_str(&mermaid_id(name));
                     out.push_str(" --> [*]\n");
                 }
             }
             if let Some(t) = &sd.options.timeout_target {
                 out.push_str("    ");
-                out.push_str(name);
+                out.push_str(&mermaid_id(name));
                 out.push_str(" --> ");
-                out.push_str(t);
+                out.push_str(&mermaid_id(t));
                 out.push_str(" : timeout\n");
             }
             if let Some(e) = &sd.options.error_target {
                 out.push_str("    ");
-                out.push_str(name);
+                out.push_str(&mermaid_id(name));
                 out.push_str(" --> ");
-                out.push_str(e);
+                out.push_str(&mermaid_id(e));
                 out.push_str(" : on error\n");
             }
         }
@@ -1369,7 +1372,7 @@ impl WorkflowDef {
             for sn in &self.state_order {
                 if visited.contains(sn.as_str()) {
                     out.push_str("    class ");
-                    out.push_str(sn);
+                    out.push_str(&mermaid_id(sn));
                     out.push_str(" visited\n");
                 }
             }
@@ -1385,7 +1388,7 @@ impl WorkflowDef {
                     | RunState::Cancelled => "current",
                 };
                 out.push_str("    class ");
-                out.push_str(current_state);
+                out.push_str(&mermaid_id(current_state));
                 out.push(' ');
                 out.push_str(cls);
                 out.push('\n');
@@ -1393,6 +1396,12 @@ impl WorkflowDef {
         }
         out
     }
+}
+
+/// What a state is called inside a diagram; its label is what a reader sees. A name does not do:
+/// Mermaid reads a hyphen as the start of an arrow, and note, class or default as words of its own.
+fn mermaid_id(name: &str) -> String {
+    format!("s_{}", name.replace('-', "_"))
 }
 
 /// Fluent builder for an explicit state-machine workflow definition.

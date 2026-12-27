@@ -405,7 +405,7 @@ async fn expense_approval_workflow_end_to_end() {
     assert_eq!(detail.run.state, RunState::Completed);
     assert!(detail.transitions.len() >= 5);
     assert!(detail.mermaid.contains("stateDiagram-v2"));
-    assert!(detail.mermaid.contains("class disburse visited"));
+    assert!(detail.mermaid.contains("class s_disburse visited"));
 }
 
 struct StartSleepyUseCase {

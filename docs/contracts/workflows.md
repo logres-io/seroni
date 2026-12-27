@@ -144,10 +144,12 @@ Before 2026-12-19 Go and TypeScript kept every token until the run ended and Jav
 ## 5. Mermaid diagram generation and Process catalog sync
 
 Every registered workflow generates a deterministic Mermaid `stateDiagram-v2` via `spec.Mermaid()` / `wf.Mermaid(kind)` (verified by `conformance/workflows/mermaid.json`):
-- `[*] --> {initial}`
-- State label declarations: `state "{label}" as {name}`
-- Edges in sorted declaration order, annotated with `[timeout]` or `[on error]` where applicable
-- `{name} --> [*]` for terminal states
+- A state is called `{id}`: `s_` and its name with `_` for every `-`. *Amended 2026-12-27:* until then it was the name itself, and Mermaid
+  refused every diagram with a hyphen in a state's name, or with a state called `note`, `class` or `default`.
+- `[*] --> {id of initial}`
+- One declaration per state: `state "{label}" as {id}`, with the state's name when it has no label, and `'` for every `"`
+- Edges in sorted declaration order, with ` : timeout` or ` : on error` where applicable
+- `{id} --> [*]` for terminal states
 - `wf.MermaidForRun(detail)` appends `classDef current`, `classDef visited`, `classDef failed` and `class` directives for live rendering inside `kit.Diagram` on the admin detail page.
 - `flowcatalyst.ServeWorkflows(platform, wf)` automatically adds a `flowcatalyst.Process` entry (`{app}:workflow:{kind}`, `DiagramType: "mermaid"`, `Body: spec.Mermaid()`) to the platform sync catalog unless the application declared that code itself.
 

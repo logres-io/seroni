@@ -75,5 +75,5 @@ test "the address of the wake-ups, and the diagrams that sync sends" {
     ] }
     let p = processes(w)
     assert p[0].code == "orders:workflow:f"
-    assert p[0].body == .Some("stateDiagram-v2\n    [*] --> a\n    a --> [*]\n")
+    assert p[0].body == .Some("stateDiagram-v2\n    [*] --> s_a\n    state \"a\" as s_a\n    s_a --> [*]\n")
 }
