@@ -100,7 +100,7 @@ fn parts_of(text: str) -> Option<Sealed> {
     .Some(Sealed { kid: parts[1].clone(), data })
 }
 /// `.None` when it was not sealed for this client and field with this key, or was altered.
-fn open_data(k: RingKey, client: str, label: str, data: Vec<u8>) -> Option<str> fails { NoCrypto } {
+fn open_data(k: RingKey, client: str, label: str, data: Vec<u8>) -> Option<str> {
     let plain = std.bytes.Bytes.new()
     std.crypto.aes_gcm_open(derived(k.key, "seal", label)?, data[0..NONCE_LEN], std.bytes.of_str(bound_to(client, label)), data[NONCE_LEN..], mut plain) catch { _ => return .None }
     let text = std.text.from_utf8_slice(plain.view_of()) catch { _ => return .None }

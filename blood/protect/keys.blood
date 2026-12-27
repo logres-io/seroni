@@ -72,7 +72,7 @@ priv fn opened(client: str, label: str, sealed: str, key: seroni.secrets.Ref) ->
     let s = match parts_of(sealed) { .Some(s) => s, .None => fail malformed(client, label, "the text is not fwp1.<kid>.<data>") }
     let ring = ring_to_read(client, key)?
     let at = match place_of(ring, s.kid) { .Some(i) => i, .None => return .Erased }
-    match open_data(ring[at], client, label, s.data) catch { e => fail unavailable(client, e.why) } {
+    match open_data(ring[at], client, label, s.data) {
         .Some(text) => .Opened(Protected.of(text))
         .None => fail malformed(client, label, "the text does not open for this client and field with its key")
     }
@@ -173,12 +173,12 @@ priv fn lock_of(client: str, key: seroni.secrets.Ref, times: LockTimes) -> seron
     }
 }
 /// Renews the lock while the work runs.
-priv fn keep(lease: seroni.locks.Lease, times: LockTimes, done: std.sync.WaitFlag) needs { seroni.locks.Locks, std.sys.Clock } {
+priv fn keep(lease: seroni.locks.Lease, times: LockTimes, done: std.sync.WaitFlag) needs { seroni.locks.Locks } {
     let third = times.lease_ms.to_u64() * 1000000 / 3
     while !done.wait_timeout(third) { let _ = try seroni.locks.Locks.refresh(lease, times.lease_ms) }
 }
 /// Asked right before a write: without the lock nothing is written.
-priv fn still(client: str, times: LockTimes, lease: seroni.locks.Lease) needs { seroni.locks.Locks, std.sys.Clock } fails { ProtectError } {
+priv fn still(client: str, times: LockTimes, lease: seroni.locks.Lease) needs { seroni.locks.Locks } fails { ProtectError } {
     let l = seroni.locks.Locks.refresh(lease, times.lease_ms) catch { e => fail unavailable(client, "the lock of its key: ${e.why}") }
     if l is .None { fail lost(client) }
 }

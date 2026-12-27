@@ -18,7 +18,7 @@ priv enum Turn {
     On,
     Stop { retry_ms: i64, ended: bool },
     /// The step failed. Nothing of its transaction is kept.
-    Broke { run: Run, attempts: i64, why: Failed },
+    Broke { run: Run, attempts: i64, why: Failed, left: Option<u32> = .None },
 }
 priv fn stay() -> Turn { .Stop { retry_ms: 0, ended: false } }
 priv fn again_in(ms: i64) -> Turn { .Stop { retry_ms: std.num.min(std.num.max(ms, 1000), MOST_MS), ended: false } }
@@ -51,7 +51,7 @@ priv fn advance(r: LongRuns, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake) 
     let began = now()
     loop {
         let turn = visit(r, pool, cx, wake, began)?
-        if turn is .Broke { run, attempts, why } { turn = attempt_failed(r, pool, cx, run, attempts, why)? }
+        if turn is .Broke { run, attempts, why, left } { turn = attempt_failed(r, pool, cx, run, attempts, why, left)? }
         match turn {
             .On => {}
             .Stop { retry_ms, ended } => return (retry_ms, ended)
@@ -71,12 +71,15 @@ priv fn visit(r: LongRuns, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake, be
     defer { if open { let _ = try seroni.data.command_in(mut lease.conn, cx, "ROLLBACK") } }
     let notes = Notes {}
     let turn = under_lock(r, mut lease.conn, cx, wake, began, mut notes)?
-    if turn is .Broke { .. } { return turn }
+    if turn is .Broke { run, attempts, why, .. } { return .Broke { run: run.clone(), attempts, why: why.clone(), left: left_behind(lease.conn) } }
     commit(mut lease.conn, cx)?
     open = false
     tell(notes, cx)
     turn
 }
+
+/// The server's process behind a connection that is gone.
+priv fn left_behind(c: pg.Conn) -> Option<u32> { if c.is_closed() { .Some(c.backend_pid()) } else { .None } }
 
 priv fn commit(mut tx: pg.Conn, cx: seroni.Context) needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
     let done = seroni.data.command_in(mut tx, cx, "COMMIT") catch { e => fail broken(e) }
@@ -218,7 +221,18 @@ priv fn ended(run: Run, code: str, at: std.time.Timestamp) -> str {
 }
 
 /// Records a failed attempt, in a transaction of its own: another one after a pause, or the end of the run.
-priv fn attempt_failed(r: LongRuns, pool: sql.pg.Pool, cx: seroni.Context, was: Run, attempts: i64, why: Failed) -> Turn needs {
+/// A delivery that is cancelled records it all the same. Every wait of a cancelled task fails, except in a `defer`.
+priv fn attempt_failed(r: LongRuns, pool: sql.pg.Pool, cx: seroni.Context, was: Run, attempts: i64, why: Failed, left: Option<u32>) -> Turn needs {
+    Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+} fails { seroni.Error } {
+    let turn: Result<Turn, seroni.Error> = .Ok(stay())
+    { defer {
+        if left is .Some(pid) { let _ = try seroni.data.ask(pool, sql(END_LEFT).bind("$pid").bind(was.id)) }
+        turn = try failure_kept(r, pool, cx, was, attempts, why)
+    } }
+    turn?
+}
+priv fn failure_kept(r: LongRuns, pool: sql.pg.Pool, cx: seroni.Context, was: Run, attempts: i64, why: Failed) -> Turn needs {
     Journal, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
 } fails { seroni.Error } {
     let run = was.clone()

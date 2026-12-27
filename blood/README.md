@@ -1338,18 +1338,19 @@ A test provides `seroni.trace.Spans.None`.
 - **Files are signed with Ed25519 only.** Blood's TLS package can check the signatures of RS256 and not make them. The policies `hybrid` and `pq`
   accept nothing. Of the files that others signed, those with a key on the curve P-521 cannot be checked.
 - **Blood's cryptography and TLS are unaudited**, TLS is 1.3 only, and it dials IPv4 only.
-- **A delivery's handler has no time limit.** Blood cannot stop one that runs, so give the database connection a
-  `statement_timeout`. The platform gives up after 30 s and sends the job again.
-- **A scheduled job must stop by itself.** When its time is up that is reported at once, but the job runs on, and
-  keeps its lock, until it returns. A long one asks `std.tasks.scope_cancelled()` now and then.
-- **A workflow's handler must not trap, and must stop by itself.** A trap ends the process; the platform then sends the
-  wake-up again, so a state that always traps does so at every delivery. An external state that goes on after its
-  `timeout_ms` is recorded as failed only when it returns, and a delivery's worker waits for it: ask
-  `std.tasks.scope_cancelled()`.
+- **Only a wait can be cut short.** When the time of a delivery (`logres.receivers.dispatch-timeout`, 25 s), a scheduled job or an
+  external state is up, its handler is cancelled: a wait for the database or for another service fails at once, and so does
+  every later one. One that calculates on is waited for, and a job keeps its lock until then: ask
+  `std.tasks.scope_cancelled()` in a long loop. Work that must still happen after that belongs in a `defer`.
+- **PostgreSQL finishes a statement that nobody waits for any more**, and holds its locks until then. Workflows and long runs end such a
+  session of theirs. For the rest set `client_connection_check_interval` (`ALTER ROLE app SET client_connection_check_interval = '1s'`)
+  or a `statement_timeout`.
+- **A workflow's handler must not trap.** A trap ends the process; the platform then sends the wake-up again, so a state that
+  always traps does so at every delivery.
 - **Signed questions for process managers need Logres 0.57.3 or later.** Earlier versions sign them unlike their other deliveries,
   and every service refuses them with a 401.
 - **`fw_usage_recorded_total` counts a joined use case when it ends**, though its caller may still roll back. The rows are right.
-- **A step of a long run must not trap, and must stop by itself**, for the same reasons.
+- **A step of a long run must not trap** either, for the same reason.
 - **Of long-running operations:** the page asks every 15 seconds where the other languages hold a stream, so there is no
   `GET {prefix}/long-runs/{id}/live`.
 - **An archived partition is cut by its size before compression**, into objects of 32 MiB of text, because Blood compresses a value only as a

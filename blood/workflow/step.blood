@@ -147,7 +147,8 @@ pub shareable service States {
     /// `seroni.data.run_joined`. When it fails nothing it wrote is kept. Do not commit it.
     fn decide(mut tx: pg.Conn, cx: seroni.Context, s: Step) -> Next fails { Failed, seroni.Error }
     /// An `External` state. It may run twice, at the same time too: send `s.key()` along. Ask
-    /// `std.tasks.scope_cancelled()` in a long one; it says that the state's `timeout_ms` is over.
+    /// `std.tasks.scope_cancelled()` in one that calculates for long: when the state's `timeout_ms` is over, only a wait
+    /// for the database or for another service ends by itself.
     fn call(cx: seroni.Context, s: Step) -> Next fails { Failed, seroni.Error }
     /// What a `Wait` state waits for. It is asked again at every visit, so the
     /// tokens must follow from the run's data alone. Its timeout counts from the first visit.

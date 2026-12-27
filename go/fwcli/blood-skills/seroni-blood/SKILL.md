@@ -8,6 +8,9 @@ description: Use when writing or changing a service on the experimental Blood po
 The port is an experiment on Blood 0.0.25, a pre-alpha. Do not start a production service on it. What it has, what it
 lacks and how it differs from Go, Java, Rust and TypeScript is in `blood/README.md`; read "Known gaps" first.
 
+For the language itself read Blood's own skill, which comes with the compiler and fits its version: `share/skill/SKILL.md` in
+`~/.blood/toolchains/v<version>/`, with `references/traps.md`, and every signature in `std.sig` and `pkg.sig`. Search those before you guess a name.
+
 Start a service with `seroni new <directory> --lang blood --app .. --title .. --aggregate .. --plural ..`. For anything that it does not have,
 copy the orders example, which has one of each thing below. Paths here are those of <https://github.com/logres-io/seroni>, under `blood/`.
 
@@ -83,8 +86,9 @@ Every write is a use case: a type with `seroni.data.Command` and `seroni.data.Us
 
 - Wrap the work of an event in `seroni.logres.run_once`: the platform may send it more than once.
 - `fail seroni.logres.reject(..)` when it can never succeed. Any other failure is tried again.
-- Nothing can stop a handler from outside. Set a `statement_timeout`, and let a long job ask
-  `std.tasks.scope_cancelled()` now and then.
+- A handler is cancelled when its time is up (`logres.receivers.dispatch-timeout`, 25 s; a job's own limit): every wait for the
+  database or another service fails from then on. A long loop asks `std.tasks.scope_cancelled()`. What must
+  still happen belongs in a `defer`.
 
 ## Workflows
 
@@ -97,7 +101,7 @@ Use one for work that waits for people, for other services or for days. For one 
 - Every state needs its targets in `to`, `timeout_to` or `error_to`, or `terminal: true`. Going elsewhere fails the run.
 - `decide` and `signalled` get the transaction: use it for every write, run use cases with `seroni.data.run_joined`, and
   never commit it or hide a failed statement.
-- `call` may run twice, at the same time too. Send `s.key()` with every call, and ask `std.tasks.scope_cancelled()`.
+- `call` may run twice, at the same time too. Send `s.key()` with every call. It is cancelled at the state's `timeout_ms`.
 - `wait` is asked again at every visit: its tokens must follow from the run's data.
 - Use `s.now`, not the clock. Keep personal data out of attributes, error codes and messages: people see them.
 - A system without an account answers a wait by `Webhooks.url(..)` (`courierLink` in `api.blood`). Never log the address, and never

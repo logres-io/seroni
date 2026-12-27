@@ -73,12 +73,15 @@ pub struct Receivers {
     pub prefix: str = "/fc",
     /// Deliveries to `{prefix}/dispatch/{name}` too, each of its own subscription. The handler is told which.
     pub endpoints: Vec<str> = [],
+    /// How long a handler may take. Keep it below what the platform waits, which is 30 s unless a connection says otherwise.
+    pub timeout_ms: i64 = 25000,
 }
 
 /// Everything wrong with the settings and the patterns.
 pub fn Receivers.problems(r: Receivers, patterns: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     if !seroni.is_client_id(r.application) { out.push("logres.application must be the application's code") }
+    if r.timeout_ms < 1 { out.push("logres.receivers.dispatch-timeout must be positive") }
     if r.signing.required && r.signing.secret.is_empty() { out.push("logres.receivers.signing-secret is not set") }
     if !r.prefix.starts_with("/") || r.prefix.ends_with("/") { out.push("logres.receivers.path must start with / and not end with it") }
     for e in r.endpoints { if !is("[a-z0-9][a-z0-9._-]{0,63}", e) { out.push("dispatch endpoint '$e' is malformed: use [a-z0-9][a-z0-9._-]{0,63}") } }
@@ -96,7 +99,7 @@ priv const EVENT_TYPE: str = "[A-Za-z0-9._:-]{1,255}"
 
 /// Adds the routes to the service's own.
 pub layer WithReceivers(receivers: Receivers): seroni.http.Api needs {
-    seroni.http.Api, Handlers, Admission, ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock
+    seroni.http.Api, Handlers, Admission, ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock, std.tasks.Tasks
 } {
     fn routes() -> Vec<seroni.http.Route> {
         let all = own_routes()
@@ -120,7 +123,7 @@ priv fn bad(message: str) -> seroni.http.Refused { seroni.http.Refused.new(400, 
 
 /// One delivery, from its signature to its answer.
 pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.bytes.Bytes, correlation: str, trace: Option<seroni.Trace> = .None) -> http.Response
-    needs { Handlers, Admission, ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock } fails { seroni.http.Refused } {
+    needs { Handlers, Admission, ServiceAccount, seroni.http.RequestLog, seroni.trace.Spans, std.sys.Clock, std.tasks.Tasks } fails { seroni.http.Refused } {
     authenticate(r.signing, head, body)?
     let around = trusted(r.signing, head, trace)
     let (d, cause) = delivery_of(head, body, endpoint)?
@@ -136,15 +139,22 @@ pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.b
     cx.trace = seroni.trace.Spans.start(around, .Consumer, "dispatch ${if endpoint.is_empty() { "" } else { "$endpoint " }}${d.pattern}")
     seroni.trace.describe(mut cx)
     seroni.trace.Spans.set(cx.trace, [seroni.trace.text("fw.dispatch.job_id", d.job), seroni.trace.text("fw.dispatch.event_type", d.event_type)])
-    let outcome = try { Admission.admit(cx, d)? ?? Handlers.receive(cx, d)? } catch {
-        seroni.Error { kind, code, message, details, cause } => {
-            let why = if cause.is_empty() { message } else { cause }
-            seroni.http.RequestLog.line("error job=${d.job} type=${d.event_type} correlation=${cx.correlation} failed: ${kind.text()} $code $why")
-            seroni.trace.Spans.fail(cx.trace, "the handler failed", if code.is_empty() { kind.text() } else { code })
+    let outcome: Outcome = match in_time(r.timeout_ms, cx, d) {
+        .Did(o) => o
+        .Failed(e) => {
+            let why = if e.cause.is_empty() { e.message } else { e.cause }
+            seroni.http.RequestLog.line("error job=${d.job} type=${d.event_type} correlation=${cx.correlation} failed: ${e.kind.text()} ${e.code} $why")
+            seroni.trace.Spans.fail(cx.trace, "the handler failed", if e.code.is_empty() { e.kind.text() } else { e.code })
             seroni.trace.end_step(cx)
             fail seroni.http.unavailable("the handler failed")
         }
-        Reject { reason } => {
+        .Late => {
+            seroni.http.RequestLog.line("error job=${d.job} type=${d.event_type} correlation=${cx.correlation} did not finish within ${r.timeout_ms} ms")
+            seroni.trace.Spans.fail(cx.trace, "the handler did not finish in time", "")
+            seroni.trace.end_step(cx)
+            fail seroni.http.unavailable("the handler did not finish in time")
+        }
+        .Refused(reason) => {
             seroni.http.RequestLog.line("warning job=${d.job} type=${d.event_type} correlation=${cx.correlation} was rejected: ${one_line(reason)}")
             ended(cx.trace, "reject")
             return rejected(reason)
@@ -153,6 +163,30 @@ pub fn dispatch(r: Receivers, endpoint: str, head: seroni.http.Head, body: std.b
     ended(cx.trace, match outcome { .Done => "ack", .Later { .. } => "defer" })
     let json = match outcome { .Done => "{\"ack\":true}", .Later { ms } => "{\"ack\":false,\"delaySeconds\":${(std.num.max(ms, 0) + 999) / 1000}}" }
     http.Response.text(200, json).with_content_type("application/json")
+}
+
+priv enum Went { Did(Outcome), Refused(str), Failed(seroni.Error), Late }
+
+/// Runs the handler, and cancels it when its time is up. A wait for the database or for another service ends then. A handler
+/// that goes on all the same is waited for, and what it answers does not count: the platform sends the job again.
+priv fn in_time(ms: i64, cx: seroni.Context, d: Delivery) -> Went needs { Handlers, Admission, std.tasks.Tasks } {
+    let done = std.sync.WaitFlag.new()
+    let went: Went = .Late
+    scope {
+        let handler = fork {
+            defer done.notify_all()
+            handled(cx, d)
+        }
+        if done.wait_timeout(ms.to_u64() * 1000000) { went = std.tasks.Task.join_ok(move handler) } else { std.tasks.Task.cancel(move handler) }
+    }
+    std.sync.WaitFlag.close(move done)
+    went
+}
+priv fn handled(cx: seroni.Context, d: Delivery) -> Went needs { Handlers, Admission } {
+    try { Went.Did(Admission.admit(cx, d)? ?? Handlers.receive(cx, d)?) } catch {
+        seroni.Error { kind, code, message, details, cause } => Went.Failed(seroni.Error { kind, code, message, details, cause })
+        Reject { reason } => Went.Refused(reason)
+    }
 }
 
 priv fn ended(span: Option<seroni.Trace>, result: str) needs { seroni.trace.Spans } {

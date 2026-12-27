@@ -1,0 +1,69 @@
+/// Work that waits for the database for longer than it may: it ends, and leaves the pool and the lock usable.
+namespace seroni.logres.stuck_test
+
+shareable service Noted { fn lines() -> Vec<str> }
+
+/// A delivery and a job that ask the database for something that takes 20 seconds, in a transaction.
+layer Stuck(pool: sql.pg.Pool): seroni.logres.Handlers, seroni.logres.JobHandlers, seroni.logres.JobReports, Noted
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let notes: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+
+    fn lines() -> Vec<str> { std.sync.Shared.with_mutex(notes, { mut n => n.clone() }) }
+    fn patterns() -> Vec<str> { ["*"] }
+    fn receive(_cx: seroni.Context, _d: seroni.logres.Delivery) -> seroni.logres.Outcome fails { seroni.Error, seroni.logres.Reject } {
+        wait_long(pool)?
+        .Done
+    }
+    fn jobs() -> Vec<seroni.logres.Job> { [seroni.logres.Job { code: "nightly-export" }] }
+    fn run(_cx: seroni.Context, _f: seroni.logres.Firing) -> Option<str> fails { seroni.Error } {
+        wait_long(pool)?
+        .None
+    }
+    fn complete(_instance: str, body: str) -> bool { std.sync.Shared.with_mutex(notes, { mut n => { n.push(body.clone()); true } }) }
+    fn log(_instance: str, _level: str, _message: str) {}
+}
+
+priv fn wait_long(pool: sql.pg.Pool) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { seroni.Error } {
+    let lease = pool.acquire() catch { e => fail seroni.internal("POOL", "$e") }
+    defer sql.pg.Pool.release(pool, move lease)
+    let _ = lease.conn.simple_query("BEGIN; CREATE TEMP TABLE left_open (a int); SELECT pg_sleep(20)") catch { e => fail seroni.internal("SQL", "$e") }
+}
+
+/// The only connection of the pool answers, and has nothing left of the work that was ended.
+priv fn usable(pool: sql.pg.Pool) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { sql.Error, pg.Error } {
+    let lease = pool.acquire()?
+    defer sql.pg.Pool.release(pool, move lease)
+    let _ = lease.conn.simple_query("CREATE TEMP TABLE left_open (a int); DROP TABLE left_open")?
+    lease.conn.tx_status() is .Idle
+}
+
+test "a delivery and a job that hang on the database end in time, and the pool and the lock are free again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.RequestLog.Quiet, seroni.logres.Admission.Everyone, seroni.logres.ServiceAccount.Fixed("prn_1"), seroni.logres.JobQueue.Memory(1), seroni.locks.Locks.Memory } {
+        let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(std.sys.Env.var("SERONI_TEST_DATABASE_URL") ?? "postgres://spike:spike@127.0.0.1:55439/spike?sslmode=disable")?)
+        config.max_size = 1
+        config.acquire_timeout_ms = 2000
+        let pool = sql.pg.Pool.open(config)?
+        defer sql.pg.Pool.close(move pool)
+        provide { Stuck(pool) } {
+            let r = seroni.logres.Receivers { application: "orders", signing: seroni.logres.Signing { secret: "", required: false }, timeout_ms: 300 }
+            let head = seroni.http.Head { method: "POST", path: "/fc/dispatch", query: "" }
+            for (k, v) in [("x-dispatch-job-id", "dj_1"), ("x-event-type", "orders:a:b:c"), ("x-flowcatalyst-client", "clt_1:acme")] { head.headers.push((k.clone(), v.clone())) }
+            let body = std.bytes.Bytes.new()
+            body.push_str("{}")
+            let began = std.sys.Clock.now()
+            let .Err(late) = try seroni.logres.dispatch(r, "", head, body, "c") else { assert false; return }
+            assert late.status == 503 && late.message == "the handler did not finish in time"
+            let took = std.sys.Clock.now() - began
+            assert took >= 300000000 && took < 5000000000
+            assert usable(pool)?
+
+            let due = seroni.logres.Due { cx: seroni.Context { client: "_platform", correlation: "c" }, firing: seroni.logres.Firing { job: "j", code: "nightly-export", instance: "i1", fired_at: std.sys.Clock.wall(), manual: false, tracked: true } }
+            began = std.sys.Clock.now()
+            // The second run finds the lock free: it is not skipped, and times out as the first did.
+            for _n in 0..2 { seroni.logres.run_due(seroni.logres.JobTimes { timeout_ms: 300 }, due) }
+            assert std.sys.Clock.now() - began < 5000000000
+            assert [l.contains("timed out after 300ms") for l in Noted.lines()] == [true, true]
+            assert usable(pool)?
+        }
+    }
+}

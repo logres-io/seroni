@@ -1,7 +1,7 @@
 /// The rules, by the vectors that every language runs (`conformance/client-lifecycle`).
 namespace seroni.clients
 
-priv fn time(c: std.json.Cursor, name: str) -> Option<std.time.Timestamp> fails { std.json.Bad, std.Malformed, NotFound } {
+priv fn time(c: std.json.Cursor, name: str) -> Option<std.time.Timestamp> fails { std.json.Bad, std.Malformed } {
     let text = c.str_or(name, "")?
     if text.is_empty() { return .None }
     .Some(std.time.parse_rfc3339(text)?)
@@ -30,7 +30,7 @@ priv fn shown(d: Decision) -> str {
         }
     }
 }
-priv fn wanted(e: std.json.Cursor) -> str fails { std.json.Bad, std.Malformed, NotFound } {
+priv fn wanted(e: std.json.Cursor) -> str fails { std.json.Bad } {
     let failure = e.field("failure")?.as_str()?
     if e.field("stale")?.as_bool()? { return "stale" }
     if e.field("refused")?.as_bool()? { return "refused failure=$failure" }

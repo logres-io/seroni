@@ -19,6 +19,10 @@ priv const COLUMNS: str = r"id, client_id, kind, state, principal_id, correlatio
 
 /// One delivery works on a run at a time. The lock never waits, and it is the one that Go takes.
 priv const LOCK_RUN: str = r"SELECT pg_try_advisory_xact_lock(hashtextextended('fw-long-run:' || $1, 0))"
+/// Ends the server's side of an attempt whose connection is gone. PostgreSQL does not notice that by itself while a statement
+/// runs, and would keep the run's lock until then. Only a session with that very lock is meant, whatever a proxy says of its id.
+priv const END_LEFT: str = r"SELECT pg_terminate_backend(pid, 2000)::text FROM pg_locks, (SELECT hashtextextended('fw-long-run:' || $2, 0) AS h) AS k
+    WHERE pid = $1::int AND granted AND locktype = 'advisory' AND objsubid = 1 AND classid = ((h >> 32) & 4294967295)::oid AND objid = (h & 4294967295)::oid"
 priv const MARK_RUNNING: str = r"UPDATE fw_long_runs SET state = 'RUNNING', started_at = $3, updated_at = $3 WHERE id = $1 AND client_id = $2 AND state = 'QUEUED'"
 priv const SAVE_CHECKPOINT: str = r"UPDATE fw_long_runs SET checkpoint = $5::jsonb, progress_done = $6, progress_total = $7, progress_detail = $8::jsonb,
     steps = steps + 1, step_failures = 0, next_attempt_at = NULL, dispatch_seq = $9, updated_at = $10

@@ -29,9 +29,9 @@ pub struct Firing {
 /// What a service does when a job is due.
 pub shareable service JobHandlers {
     fn jobs() -> Vec<Job>
-    /// Gives the result to report as JSON, if any. A handler cannot be stopped from outside: a long one asks
-    /// `std.tasks.scope_cancelled()` now and then, which says that its time is up, its lock is gone or the
-    /// service stops. Until it returns, the job does not run again.
+    /// Gives the result to report as JSON, if any. When its time is up, its lock is gone or the
+    /// service stops, a wait for the database or for another service ends with a failure. One that calculates for long
+    /// asks `std.tasks.scope_cancelled()` now and then. Until it returns, the job does not run again.
     fn run(cx: seroni.Context, firing: Firing) -> Option<str> fails { seroni.Error }
 }
 

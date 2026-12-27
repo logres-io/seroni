@@ -18,6 +18,10 @@ priv struct Run {
 priv fn is_ended(state: str) -> bool { state == "COMPLETED" || state == "FAILED" || state == "CANCELLED" }
 
 priv const LOCK_RUN: str = r"SELECT pg_try_advisory_xact_lock(hashtext('fw_workflow_run'), hashtext($1))"
+/// Ends the server's side of an attempt whose connection is gone. PostgreSQL does not notice that by itself while a statement
+/// runs, and would keep the run's lock until then. Only a session with that very lock is meant, whatever a proxy says of its id.
+priv const END_LEFT: str = r"SELECT pg_terminate_backend(pid, 2000)::text FROM pg_locks WHERE pid = $1::int AND granted AND locktype = 'advisory' AND objsubid = 2
+    AND classid = (hashtext('fw_workflow_run')::bigint & 4294967295)::oid AND objid = (hashtext($2)::bigint & 4294967295)::oid"
 priv const READ_RUN: str = r"SELECT id, client_id, workflow, version, state, current_state, COALESCE(stage, ''), started_by, correlation_id,
     dispatch_seq, transitions, state_attempts,
     (extract(epoch FROM wake_at) * 1000000)::bigint, (extract(epoch FROM created_at) * 1000000)::bigint, (extract(epoch FROM updated_at) * 1000000)::bigint,

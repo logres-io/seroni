@@ -23,7 +23,7 @@ pub fn event_types(application: str) -> Vec<seroni.logres.EventTypeDef> {
 /// Adds `POST {prefix}/dispatch/client-lifecycle` to the service's own routes. The platform's signature lets a call in.
 pub layer WithAnnouncements(receivers: seroni.logres.Receivers, pool: sql.pg.Pool): seroni.http.Api needs {
     seroni.http.Api, seroni.clients.Registry, seroni.objectstore.Stores, seroni.clients.Hooks, seroni.data.Modules, seroni.clients.Source, seroni.logres.ServiceAccount, seroni.http.RequestLog, seroni.metrics.Metrics, seroni.trace.Spans, seroni.Ids,
-    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks
 } {
     fn routes() -> Vec<seroni.http.Route> {
         let all = own_routes()

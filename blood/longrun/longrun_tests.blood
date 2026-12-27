@@ -632,3 +632,31 @@ test "without a platform a job that is put off waits, and the others go on" {
         assert Heard.times("has no kind single") == 1
     } }
 }
+
+/// A step that asks the database for something that takes 20 seconds.
+layer Hanging: seroni.longrun.Work needs { std.sys.Net, std.sys.Poll } {
+    fn step(mut tx: pg.Conn, _cx: seroni.Context, _s: seroni.longrun.Step) -> seroni.longrun.Next fails { seroni.longrun.Failed, seroni.Error } {
+        let _ = seroni.data.query(mut tx, seroni.data.Statement.new("SELECT pg_sleep(20)::text")) catch { e => fail seroni.internal("SQL", "$e") }
+        fail seroni.internal("", "not reached")
+    }
+}
+
+test "a step that hangs on the database ends with its delivery, and counts as a failed attempt" {
+    provide { std.sys.Host, std.tasks.PoolTasks, seroni.Ids.Live, seroni.objectstore.Stores.None } {
+        let pool = fresh("lr_hang")?
+        defer sql.pg.Pool.close(move pool)
+        let run = begin(pool, "export", 1, "")?
+        provide { seroni.metrics.Metrics.None, seroni.trace.Spans.None, Hanging, seroni.longrun.Journal.Silent } {
+            let start = std.sys.Clock.now()
+            let never = std.sync.WaitFlag.new()
+            scope {
+                let delivery = fork { let _ = try seroni.longrun.deliver(runs(), pool, seroni.Context { client: "acme", correlation: "c" }, seroni.longrun.Wake { run: run.clone(), seq: 1 }) }
+                let _ = never.wait_timeout(500000000)
+                std.tasks.Task.cancel(move delivery)
+            }
+            std.sync.WaitFlag.close(move never)
+            assert std.sys.Clock.now() - start < 5000000000
+        }
+        assert one(pool, "SELECT concat_ws(' ', state, steps, step_failures) FROM fw_long_runs")? == "RUNNING 0 1"
+    }
+}

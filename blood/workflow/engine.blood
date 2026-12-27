@@ -25,7 +25,7 @@ priv enum Turn {
     /// An external state to call.
     Call(Visit),
     /// The handler failed. Nothing of its transaction is kept.
-    Broke { visit: Visit, why: Failed },
+    Broke { visit: Visit, why: Failed, left: Option<u32> = .None },
 }
 priv fn stay() -> Turn { .Stop { retry_ms: 0, moved: false } }
 priv fn moved() -> Turn { .Stop { retry_ms: 0, moved: true } }
@@ -62,9 +62,9 @@ priv fn advance(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake)
             let inner = enters(cx, v.step, v.state.kind)
             let result: Result<Next, Failed> = try call_in_time(inner, v)
             leaves(inner, result)
-            turn = settle(w, pool, cx, v, result)?
-        } else if turn is .Broke { visit: v, why } {
-            turn = settle(w, pool, cx, v, .Err(why.clone()))?
+            turn = settle(w, pool, cx, v, result, .None)?
+        } else if turn is .Broke { visit: v, why, left } {
+            turn = settle(w, pool, cx, v, .Err(why.clone()), left)?
         }
         match turn {
             .On => any = true
@@ -85,12 +85,16 @@ priv fn visit(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, wake: Wake, b
     defer { if open { let _ = try seroni.data.command_in(mut lease.conn, cx, "ROLLBACK") } }
     let notes = Notes {}
     let turn = in_state(w, mut lease.conn, cx, wake, began, mut notes)?
-    if turn is .Call(_) || turn is .Broke { .. } { return turn }
+    if turn is .Call(_) { return turn }
+    if turn is .Broke { visit: v, why, .. } { return .Broke { visit: v.clone(), why: why.clone(), left: left_behind(lease.conn) } }
     commit(mut lease.conn, cx)?
     open = false
     tell(notes)
     turn
 }
+
+/// The server's process behind a connection that is gone.
+priv fn left_behind(c: pg.Conn) -> Option<u32> { if c.is_closed() { .Some(c.backend_pid()) } else { .None } }
 
 priv fn commit(mut tx: pg.Conn, cx: seroni.Context) needs { seroni.metrics.Metrics, std.sys.Net, std.sys.Poll, seroni.trace.Spans, std.sys.Clock } fails { seroni.Error } {
     let done = seroni.data.command_in(mut tx, cx, "COMMIT") catch { e => fail broken(e) }
@@ -104,7 +108,19 @@ priv fn locked(mut tx: pg.Conn, cx: seroni.Context, run: str) -> bool needs { se
 
 /// Records what came of an attempt whose transaction is over, or that had none. The run may have moved on
 /// meanwhile, or have ended: another delivery decided the state then, and this outcome is dropped.
-priv fn settle(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, v: Visit, result: Result<Next, Failed>) -> Turn needs {
+///
+/// A delivery that is cancelled records it all the same. Every wait of a cancelled task fails, except in a `defer`.
+priv fn settle(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, v: Visit, result: Result<Next, Failed>, left: Option<u32>) -> Turn needs {
+    Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.trace.Spans
+} fails { seroni.Error } {
+    let turn: Result<Turn, seroni.Error> = .Ok(stay())
+    { defer {
+        if left is .Some(pid) { let _ = try seroni.data.ask(pool, sql(END_LEFT).bind("$pid").bind(v.run.id)) }
+        turn = try settled(w, pool, cx, v, result)
+    } }
+    turn?
+}
+priv fn settled(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, v: Visit, result: Result<Next, Failed>) -> Turn needs {
     Journal, seroni.metrics.Metrics, seroni.Ids, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, seroni.trace.Spans
 } fails { seroni.Error } {
     let finished = now()
@@ -132,8 +148,8 @@ priv fn settle(w: Workflows, pool: sql.pg.Pool, cx: seroni.Context, v: Visit, re
     turn
 }
 
-/// Calls an external state, and tells it when its time is up. One that goes on all the same is waited for, and
-/// what it answers then does not count.
+/// Calls an external state, and cancels it when its time or that of the whole delivery is up. A wait for the database
+/// or for another service ends then. One that goes on all the same is waited for, and what it answers does not count.
 priv fn call_in_time(cx: seroni.Context, v: Visit) -> Next needs { States, std.tasks.Tasks } fails { Failed } {
     let done = std.sync.WaitFlag.new()
     let result: Option<Result<Next, Failed>> = .None
@@ -142,7 +158,7 @@ priv fn call_in_time(cx: seroni.Context, v: Visit) -> Next needs { States, std.t
             defer done.notify_all()
             called(cx, v)?
         }
-        if done.wait_timeout(v.state.timeout_ms.to_u64() * 1000000) { result = .Some(std.tasks.Task.join(move handler)) } else { std.tasks.Task.cancel(move handler) }
+        if done.wait_cancel(.Some(v.state.timeout_ms.to_u64() * 1000000)) { result = .Some(std.tasks.Task.join(move handler)) } else { std.tasks.Task.cancel(move handler) }
     }
     std.sync.WaitFlag.close(move done)
     match result {
@@ -227,12 +243,12 @@ priv fn in_state(w: Workflows, mut tx: pg.Conn, cx: seroni.Context, wake: Wake, 
 }
 
 /// The span of one call of a state's handler. Why it failed is in the log, not here: it may repeat the run's data.
-priv fn enters(cx: seroni.Context, s: Step, kind: StateKind) -> seroni.Context needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Clock } {
+priv fn enters(cx: seroni.Context, s: Step, kind: StateKind) -> seroni.Context needs { seroni.trace.Spans } {
     let inner = seroni.trace.step(cx, "workflow.state ${s.state}")
     seroni.trace.Spans.set(inner.trace, [seroni.trace.text("fw.workflow.state_kind", kind.text()), seroni.trace.int("fw.workflow.attempt", s.attempt)])
     inner
 }
-priv fn leaves(inner: seroni.Context, made: Result<Next, Failed>) needs { seroni.metrics.Metrics, seroni.trace.Spans, std.sys.Clock } {
+priv fn leaves(inner: seroni.Context, made: Result<Next, Failed>) needs { seroni.trace.Spans } {
     if made is .Err(why) { seroni.trace.Spans.fail(inner.trace, "the state failed", why.code.clone() ?? "Failed") }
     seroni.trace.end_step(inner)
 }
