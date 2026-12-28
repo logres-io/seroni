@@ -2,20 +2,51 @@
 namespace seroni.http
 
 /// Compresses pages, their changes, style sheets, scripts and drawings for whoever reads gzip. Put it last in the list of
-/// layers, so that it is around all the others. Every answer is compressed anew; nothing is kept.
+/// layers, so that it is around all the others. A style sheet, script or drawing that a cache may keep is compressed once, as small
+/// as gzip can; up to 16 MiB of them are held. Everything else is compressed anew.
 pub layer WithCompression: Api needs { Api } {
+    let files: std.sync.Shared<std.sync.Mutex<Files>> = std.sync.Shared.new_mutex<Files>(Files {})
     fn routes() -> Vec<Route> { inside_routes() }
     fn handle(call: Call) -> http.Response fails { seroni.Error, Refused } {
         // The last part of an answer that goes on looks like any other answer.
         if call.later { return inside_handle(call)? }
-        compressed(inside_handle(call)?, call.head.header("accept-encoding") ?? "", call.head.header("if-none-match") ?? "")
+        let r = inside_handle(call)?
+        let (accept, known) = (call.head.header("accept-encoding") ?? "", call.head.header("if-none-match") ?? "")
+        let key = file_key(call.head, r)
+        if key.is_empty() || !accepts_gzip(accept) { return compressed(r, accept, known) }
+        let before = std.sync.Shared.with_mutex(files, { f => match f.all.lookup(key) { .Some(b) => Option.Some(b.clone()), .None => Option.None } })
+        let held = before is .Some(_)
+        let out = compressed(r, accept, known, 9, before)
+        if !held && out.header("content-encoding") == .Some("gzip") && out.body is .Bytes(b) { std.sync.Shared.with_mutex(files, { mut f => f.keep(key, b) }) }
+        out
     }
 }
 priv fn inside_routes() -> Vec<Route> needs { Api } { Api.routes() }
 priv fn inside_handle(call: Call) -> http.Response needs { Api } fails { seroni.Error, Refused } { Api.handle(call)? }
 
-/// The answer for somebody who accepts these encodings, and has the files with the tags in `known`.
-fn compressed(move r: http.Response, accept: str, known: str) -> http.Response {
+priv const MOST: u64 = 16777216
+struct Files { all: Map<str, Vec<u8>> = Map.new(), bytes: u64 = 0 }
+fn Files.keep(mut f: Files, key: str, small: Vec<u8>) {
+    // Two may have compressed the same at once.
+    if f.all.lookup(key) is .Some(_) || f.bytes + small.len() > MOST { return }
+    f.bytes += small.len()
+    f.all.insert(key.clone(), small.clone())
+}
+/// What names the bytes of a file for good: its address with its tag, or its address alone when it never changes. Nothing for an
+/// answer that is one reader's, or may be another the next time.
+fn file_key(head: Head, r: http.Response) -> str {
+    let kind = std.text.ascii_lower_str(r.content_type.split(";")[0].trim())
+    if r.status != 200 || kind != "text/css" && kind != "text/javascript" && kind != "image/svg+xml" { return "" }
+    let (cache, tag) = (std.text.ascii_lower_str(r.header("cache-control") ?? ""), r.header("etag") ?? "")
+    if cache.contains("private") || cache.contains("no-store") || r.header("set-cookie") is .Some(_) { return "" }
+    if !tag.starts_with("\"") && !cache.contains("immutable") { return "" }
+    let size = match r.body { .Text(t) => t.len(), .Bytes(b) => b.len(), _ => return "" }
+    "${head.path}?${head.query} $size $tag"
+}
+
+/// The answer for somebody who accepts these encodings, and has the files with the tags in `known`. `done` is the body as it was
+/// compressed before.
+fn compressed(move r: http.Response, accept: str, known: str, level: u8 = 6, move done: Option<Vec<u8>> = .None) -> http.Response {
     // A browser reads only the first of several compressed parts.
     if goes_on(r) { return r }
     let kind = std.text.ascii_lower_str(r.content_type.split(";")[0].trim())
@@ -40,11 +71,11 @@ fn compressed(move r: http.Response, accept: str, known: str) -> http.Response {
     let small: Vec<u8> = []
     let size: u64 = match out.body {
         .Text(t) => {
-            let _ = std.compress.gzip.compress_into(std.bytes.of_str(t), mut small)
+            if done is .Some(b) { small = b.clone() } else { let _ = std.compress.gzip.compress_level_into(std.bytes.of_str(t), level, mut small) }
             t.len()
         }
         .Bytes(b) => {
-            let _ = std.compress.gzip.compress_into(b, mut small)
+            if done is .Some(d) { small = d.clone() } else { let _ = std.compress.gzip.compress_level_into(b, level, mut small) }
             b.len()
         }
         _ => return out

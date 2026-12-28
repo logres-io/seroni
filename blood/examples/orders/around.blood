@@ -11,9 +11,10 @@ pub layer Around: seroni.pages.Frame needs { seroni.kit.ClientThemes, seroni.htt
         if call.context is .Some(cx) {
             // It shows only what the reader may open. The routes check for themselves.
             if cx.may(READ) { nav[0].items.push(seroni.kit.NavItem { label: seroni.i18n.word("app.orders"), href: "/desk/orders", icon: "list" }) }
-            if cx.may("orders:admin:workflows:view") {
-                nav.push(seroni.kit.NavGroup { label: seroni.i18n.word("app.operations"), icon: "settings", items: [seroni.kit.NavItem { label: seroni.i18n.word("admin.section.workflows.title"), href: "/admin/workflows", icon: "workflow" }] })
-            }
+            let operations: Vec<seroni.kit.NavItem> = []
+            if cx.may("orders:admin:workflows:view") { operations.push(seroni.kit.NavItem { label: seroni.i18n.word("admin.section.workflows.title"), href: "/admin/workflows", icon: "workflow" }) }
+            if cx.may("orders:admin:platform-config:view") { operations.push(seroni.kit.NavItem { label: seroni.i18n.word("admin.section.platform-config.title"), href: "/admin/platform-config", icon: "key-round" }) }
+            if !operations.is_empty() { nav.push(seroni.kit.NavGroup { label: seroni.i18n.word("app.operations"), icon: "settings", items: operations }) }
             let name = cx.name.clone() ?? seroni.i18n.word("app.signed_in")
             user = seroni.kit.ShellUser { name: name.clone(), email: "", initials: seroni.kit.initials(name) }
         }

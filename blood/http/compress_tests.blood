@@ -56,3 +56,37 @@ test "what is left as it is" {
     let r = seroni.http.compressed(http.Response.text(200, "a").with_content_type("text/html").with_header("ETag", "\"abc\""), "gzip", "")
     assert r.header("content-encoding") is .None && r.header("etag") == .Some("\"abc\"") && r.header("vary") == .Some("Accept-Encoding")
 }
+
+/// Files as a service gives them, and how often each was compressed cannot be seen: so the script says another text each time under the
+/// same tag, and whoever gets the first again got what was kept.
+priv shareable service Times { fn next() -> u64 }
+priv layer Counting: Times {
+    let n: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn next() -> u64 { std.sync.Atomic.fetch_add(n, 1, .AcqRel) }
+}
+priv layer Shelf: seroni.http.Api needs { Times } {
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("file", "/{name}", .Public)] }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        let r = http.Response.text(200, "${Times.next()}${std.text.repeat("-", 999)}").with_content_type("text/javascript; charset=utf-8")
+        match call.param("name")? {
+            "tagged" => r.with_header("ETag", "\"a\"").with_header("Cache-Control", "public, no-cache")
+            "lasting" => r.with_header("Cache-Control", "public, max-age=31536000, immutable")
+            "weak" => r.with_header("ETag", "W/\"a\"").with_header("Cache-Control", "public")
+            "mine" => r.with_header("ETag", "\"a\"").with_header("Cache-Control", "private, no-cache")
+            "page" => r.with_header("ETag", "\"a\"").with_content_type("text/html")
+            _ => r
+        }
+    }
+}
+test "a file is compressed once" {
+    provide { std.sys.Host } { provide { Counting } { provide { Shelf, seroni.http.Callers.Nobody, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.Limiters.Memory(1000), seroni.metrics.Metrics.None, seroni.Ids.Live, seroni.trace.Spans.None, seroni.http.RequestLog.Quiet } { provide { seroni.http.WithCompression } {
+        let once: Vec<str> = []
+        for path in ["tagged", "lasting", "weak", "mine", "page", "bare"] {
+            let ask = "GET /$path HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n"
+            let all = seroni.http.send_all([ask.clone(), ask])?
+            assert all[0].contains("ontent-Encoding: gzip") || all[0].contains("ontent-encoding: gzip")
+            if seroni.http.read_answer(all[0]).body == seroni.http.read_answer(all[1]).body { once.push(path.clone()) }
+        }
+        assert once == ["tagged", "lasting"]
+    } } } }
+}

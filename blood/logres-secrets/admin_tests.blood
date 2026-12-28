@@ -1,0 +1,179 @@
+/// The operators' API and page for the platform's configuration: who may what, what is asked of the platform, and what never shows.
+namespace seroni.logres.secrets
+
+/// `Authorization` is the caller: their client, and what they may, with commas.
+priv layer Staff: seroni.http.Callers {
+    fn resolve(head: seroni.http.Head) -> seroni.http.Caller fails { seroni.http.Refused } {
+        let parts: Vec<str> = [p.clone() for p in (head.header("authorization") ?? "").split(",")]
+        seroni.http.Caller { context: seroni.Context { client: parts[0].clone(), principal: .Some("prn_1"), correlation: "c", permissions: [config_permission("orders", p) for p in parts[1..]] } }
+    }
+    fn sign_in() -> Option<str> { .None }
+    fn headers(_head: seroni.http.Head) -> Vec<(str, str)> { [] }
+}
+priv layer Home: seroni.http.Api {
+    fn routes() -> Vec<seroni.http.Route> { [seroni.http.get("home", "/", .Public)] }
+    fn handle(_call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } { http.Response.empty(204) }
+}
+priv layer Bare: seroni.pages.Frame {
+    fn dress(_call: seroni.http.Call, page: html.Html) -> seroni.pages.Dressed fails { seroni.Error } { seroni.pages.Dressed { attrs: html.Html.raw_trusted(""), body: page.clone() } }
+}
+/// What the service wrote in its log.
+priv shareable service Heard { fn all() -> str }
+priv layer Ears: Heard, seroni.http.RequestLog {
+    let text: std.sync.Shared<std.sync.Mutex<str>> = std.sync.Shared.new_mutex<str>("")
+    fn all() -> str { std.sync.Shared.with_mutex(text, { t => t.clone() }) }
+    fn line(l: str) { std.sync.Shared.with_mutex(text, { mut t => { t.push(l); t.push("\n") } }) }
+}
+priv fn ask(who: str, line: str, body: str = "", kind: str = "application/json", more: str = "") -> seroni.http.Answer needs {
+    seroni.http.Api, seroni.http.Callers, seroni.http.CrossOrigin, seroni.http.Limiters, seroni.metrics.Metrics, seroni.trace.Spans, seroni.http.KeptAnswers, seroni.http.RequestLog, seroni.Ids, std.sys.Clock
+} { seroni.http.read_answer(seroni.http.send("$line HTTP/1.1\r\nHost: a\r\nAuthorization: $who\r\nContent-Type: $kind\r\n${more}Content-Length: ${body.len()}\r\n\r\n$body") ?? "HTTP/1.1 998 x\r\n\r\n") }
+@derive(std.Json)
+priv struct WrongAnswer { error: str = "" }
+priv fn refusal(a: seroni.http.Answer) -> str { "${a.status} ${(std.json.decode<WrongAnswer>(a.body) catch { _ => WrongAnswer {} }).error}".trim() }
+
+priv const BASE: str = "/api/admin/platform-config"
+priv const ROWS: str = r#"{"items":[
+ {"section":"mail","property":"sender","valueType":"PLAIN","value":"a@b.test","updatedAt":"2026-12-01T00:00:00Z","description":"who writes"},
+ {"section":"secrets","property":"sftp-password","clientId":"clt_1","clientIdentifier":"acme","valueType":"SECRET","value":"never-shown","updatedAt":"2026-12-02T00:00:00Z"},
+ {"section":"secrets","property":"sftp-password","clientId":"clt_2","clientIdentifier":"globex","valueType":"ODD","value":"never-shown"}]}"#
+priv const KEY: str = "/api/config/orders/secrets/sftp-password"
+
+priv const SET: str = r#"{"value":"new-value","valueType":"SECRET"}"#
+priv fn begin() needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.clear_requests()
+    http.ClientStubCtrl.on_get("/api/platform-config/orders", 200, ROWS)
+    http.ClientStubCtrl.on_get("$KEY/secret", 200, "{\"value\":\"s3cret\",\"clientId\":\"clt_1\",\"updatedAt\":\"2026-12-02T00:00:00Z\"}")
+    http.ClientStubCtrl.on(http.Method.Put, .Exact { path: KEY.clone() }, 200, "{\"clientId\":\"clt_1\",\"value\":\"never-shown\",\"updatedAt\":\"2026-12-03T00:00:00Z\"}")
+    http.ClientStubCtrl.on(http.Method.Delete, .Exact { path: KEY.clone() }, 404, "{\"error\":\"Config_NOT_FOUND\"}")
+}
+
+test "the operations can be served and described" {
+    let doc = seroni.http.document("orders", "1", admin_routes("orders"), [seroni.http.Scheme { name: "bearer", json: "{\"type\":\"http\",\"scheme\":\"bearer\"}" }])?
+    for id in ["listAdminPlatformConfig", "setAdminPlatformConfig", "deleteAdminPlatformConfig", "revealAdminPlatformConfig"] { assert doc.contains(id) }
+}
+
+test "operators change what the platform keeps, and secrets do not show" {
+    provide { std.sys.Host } { provide { Ears, seroni.logres.ServiceAccount.Fixed("svc"), http.Client.Stub(http.ClientStubConfig.empty()), Staff, Home, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.Limiters.Memory(1000), seroni.metrics.Metrics.None, seroni.Ids.Live, seroni.trace.Spans.None } {
+        let at = SecretSection { platform: "https://platform.test", application: "orders" }
+        provide { Platform(at), seroni.secrets.Secrets.Of("platform", seroni.secrets.Policy {}) } { provide { PlatformConfig.Of(at) } { provide { WithAdmin("orders") } {
+            begin()
+            // Each needs its own permission, and `manage` does not include `reveal`.
+            let of = "$BASE/secrets/sftp-password"
+            for (line, body, needed) in [("GET $BASE", "", "view"), ("PUT $of", SET, "manage"), ("DELETE $of", "", "manage"), ("POST $of/reveal", "", "reveal")] {
+                for has in ["view", "manage", "reveal", "all-clients"] {
+                    let a = ask("acme,$has", line, body)
+                    assert (a.status == 403) == (has != needed)
+                }
+            }
+
+            // A caller sees what is for everybody, and what is their client's by either name.
+            for who in ["acme,view", "x,view,all-clients"] { assert !ask(who, "GET $BASE").body.contains("never-shown") }
+            let seen: Vec<str> = []
+            for (who, query) in [("acme,view", ""), ("clt_1,view", ""), ("x,view", ""), ("_platform,view", ""), ("x,view,all-clients", ""), ("x,view,all-clients", "?clientId=globex"), ("acme,view", "?clientId=clt_1"), ("acme,view", "?section=mail")] {
+                let a = std.json.decode<ConfigList>(ask(who, "GET $BASE$query").body)?
+                seen.push(std.text.join([i.clientId.clone() ?? "-" for i in a.items], " "))
+            }
+            assert seen == ["- clt_1", "- clt_1", "-", "-", "- clt_1 clt_2", "clt_2", "clt_1", "-"]
+            for (who, query, wanted) in [("acme,view", "?clientId=clt_2", "403 CLIENT_FORBIDDEN"), ("_platform,view", "?clientId=acme", "403 CLIENT_FORBIDDEN"), ("acme,view", "?section=Mail", "400 INVALID_NAME")] { assert refusal(ask(who, "GET $BASE$query")) == wanted }
+
+            // What is wrong is not asked of the platform.
+            http.ClientStubCtrl.clear_requests()
+            for (line, body, wanted) in [
+                ("PUT $of?clientId=globex", SET, "403 CLIENT_FORBIDDEN"), ("DELETE $of?clientId=clt_2", "", "403 CLIENT_FORBIDDEN"), ("PUT $BASE/Mail/a", SET, "400 INVALID_NAME"), ("PUT $BASE/mail/a_b", SET, "400 INVALID_NAME"),
+                ("PUT $of", "{\"value\":\"***\",\"valueType\":\"SECRET\"}", "400 SECRET_VALUE_MASKED"), ("PUT $of", "{\"value\":\" \",\"valueType\":\"SECRET\"}", "400 VALIDATION"), ("PUT $of", "{\"value\":\"x\",\"valueType\":\"OTHER\"}", "400 VALIDATION"), ("PUT $of", "{\"value\":\"x\"}", "400 VALIDATION"),
+            ] { assert refusal(ask("acme,manage", line, body)) == wanted }
+            assert refusal(ask("acme,reveal", "POST $of/reveal?clientId=globex")) == "403 CLIENT_FORBIDDEN"
+            assert http.ClientStubCtrl.request_count() == 0
+
+            // The platform is told who asked. The answer has no secret, and this service asks for it again.
+            let kept = seroni.secrets.Ref.parse("sftp-password") ?? { assert false; return }
+            assert seroni.secrets.need("clt_1", kept)?.reveal() == "s3cret"
+            http.ClientStubCtrl.clear_requests()
+            let _ = seroni.secrets.need("clt_1", kept)?
+            assert http.ClientStubCtrl.request_count() == 0
+            let a = ask("acme,manage", "PUT $of?clientId=acme", SET)
+            assert a.body == "{\"section\":\"secrets\",\"property\":\"sftp-password\",\"clientId\":\"clt_1\",\"valueType\":\"SECRET\",\"value\":\"***\",\"updatedAt\":\"2026-12-03T00:00:00Z\"}"
+            let sent = http.ClientStubCtrl.requests()[0].clone()
+            assert sent.url == "https://platform.test$KEY?clientId=acme" && sent.headers.get("x-on-behalf-of") == .Some("prn_1") && sent.headers.get("authorization") == .Some("Bearer token-of-svc")
+            let _ = seroni.secrets.need("clt_1", kept)?
+            assert http.ClientStubCtrl.request_count() == 2
+            // One for all clients may be behind any client's.
+            assert ask("acme,manage", "DELETE $of").status == 204
+            let _ = seroni.secrets.need("clt_1", kept)?
+            assert http.ClientStubCtrl.request_count() == 4
+
+            let r = ask("acme,reveal", "POST $of/reveal?clientId=acme")
+            assert r.body == "{\"section\":\"secrets\",\"property\":\"sftp-password\",\"clientId\":\"clt_1\",\"value\":\"s3cret\",\"updatedAt\":\"2026-12-02T00:00:00Z\"}" && r.header("cache-control") == "no-store"
+            let log = Heard.all()
+            for w in ["platform config set: principal=prn_1 section=secrets property=sftp-password client=clt_1", "platform config delete: principal=prn_1 section=secrets property=sftp-password client=global", "platform config reveal: principal=prn_1"] { assert log.contains(w) }
+            assert !log.contains("s3cret") && !log.contains("new-value") && !log.contains("never-shown")
+
+            // What the platform says of the caller's words is passed on, and nothing else.
+            for (status, body, wanted) in [
+                (404u16, "{\"error\":\"Config_NOT_FOUND\"}", "404 CONFIG_NOT_FOUND"), (400u16, "{\"error\":\"NOT_A_SECRET\",\"message\":\"plain\"}", "400 NOT_A_SECRET"), (403u16, "{\"error\":\"CLIENT_NOT_AVAILABLE\"}", "403 CLIENT_NOT_AVAILABLE"),
+                (403u16, "{\"error\":\"FORBIDDEN\"}", "502 PLATFORM_ERROR"), (401u16, "{}", "502 PLATFORM_ERROR"), (500u16, "never-shown", "502 PLATFORM_ERROR"), (200u16, "never-shown", "502 PLATFORM_ERROR"),
+            ] {
+                http.ClientStubCtrl.clear_routes()
+                http.ClientStubCtrl.on_get("$KEY/secret", status, body)
+                let a = ask("acme,reveal", "POST $of/reveal")
+                assert refusal(a) == wanted && !a.body.contains("never-shown")
+            }
+        } } }
+    } }
+}
+
+test "the page for the same" {
+    provide { std.sys.Host } { provide { Ears, seroni.logres.ServiceAccount.Fixed("svc"), http.Client.Stub(http.ClientStubConfig.empty()), Staff, Home, Bare, seroni.i18n.Words.English, seroni.http.CrossOrigin.Off, seroni.http.KeptAnswers.Nowhere, seroni.http.Limiters.Memory(1000), seroni.metrics.Metrics.None, seroni.Ids.Live, seroni.trace.Spans.None } {
+        let at = SecretSection { platform: "https://platform.test", application: "orders" }
+        provide { Platform(at), seroni.secrets.Secrets.Of("platform", seroni.secrets.Policy {}) } { provide { PlatformConfig.Of(at) } { provide { WithAdminPages("orders", seroni.pages.Site {}) } {
+            begin()
+            let form = "application/x-www-form-urlencoded"
+            let open = "Datastar-Request: true\r\n"
+            let all = "acme,view,manage,reveal"
+            let page = ask(all, "GET $PAGE").body
+            assert page.contains(">a@b.test<") && page.contains(">clt_1<") && !page.contains("clt_2") && !page.contains("never-shown") && page.contains("your own client only")
+            assert page.contains("href=\"$PAGE/reveal?section=secrets&amp;property=sftp-password&amp;clientId=clt_1\"") && page.contains("href=\"$PAGE/form\"")
+            let looks = ask("acme,view", "GET $PAGE").body
+            assert !looks.contains("$PAGE/reveal") && !looks.contains("$PAGE/form") && !looks.contains("$PAGE/delete")
+            for (who, path) in [("acme,view,manage", "reveal"), ("acme,view,reveal", "delete"), ("acme,view,reveal", "form")] { assert ask(who, "GET $PAGE/$path").status == 403 && ask(who, "POST $PAGE/$path", "", form).status == 403 }
+
+            // To change one, its value is typed anew.
+            let edit = ask(all, "GET $PAGE/form?section=mail&property=sender", "", form, open).body
+            assert edit.contains("value=\"mail\"") && edit.contains("who writes") && !edit.contains("a@b.test") && edit.contains("Your client (acme)")
+            assert ask("acme,view,manage,all-clients", "GET $PAGE/form", "", form, open).body.contains("id or identifier") && !edit.contains("id or identifier")
+            assert ask(all, "GET $PAGE/form?section=mail&property=gone").status == 404
+
+            // What is wrong is said beside its field, and what was typed as a secret does not come back.
+            let bad = ask(all, "POST $PAGE/form", "section=secrets&property=sftp-password&secret=on&value=***&client=acme", form, open)
+            assert bad.status == 200 && bad.body.contains("type the real value") && bad.body.contains("config-value") && bad.body.contains("?.focus()")
+            assert ask(all, "POST $PAGE/form", "section=secrets&property=A&secret=on&value=typed-secret", form).status == 422
+            let other = ask(all, "POST $PAGE/form", "section=secrets&property=sftp-password&secret=on&value=typed-secret&client=globex", form, open).body
+            assert other.contains("your own client only") && !other.contains("typed-secret")
+
+            let saved = ask(all, "POST $PAGE/form", "section=secrets&property=sftp-password&secret=on&value=typed-secret&client=acme", form, open).body
+            assert saved.contains("Property saved.") && saved.contains("id=\"config-list\"") && !saved.contains("typed-secret")
+            let plain = ask(all, "POST $PAGE/form", "section=secrets&property=sftp-password&secret=on&value=typed-secret&client=acme", form)
+            assert plain.status == 303 && plain.header("location") == "$PAGE?done=saved"
+            assert ask(all, "GET $PAGE?done=saved").body.contains("Property saved.") && !ask(all, "GET $PAGE?done=x").body.contains("Property saved.")
+
+            // A secret is shown by the answer to a form and by nothing before it.
+            let of = "section=secrets&property=sftp-password&clientId=clt_1"
+            http.ClientStubCtrl.clear_requests()
+            let asks = ask(all, "GET $PAGE/reveal?$of", "", form, open).body
+            assert asks.contains("Show the value of secrets.sftp-password?") && http.ClientStubCtrl.request_count() == 0
+            let shown = ask(all, "POST $PAGE/reveal", of, form, open)
+            assert shown.body.contains("value=\"s3cret\"") && shown.header("cache-control") == "no-store"
+            let whole = ask(all, "POST $PAGE/reveal", of, form)
+            assert whole.body.contains("value=\"s3cret\"") && whole.header("cache-control") == "no-store" && whole.header("etag") == ""
+            assert ask(all, "POST $PAGE/delete", of, form, open).body.contains("Property deleted.")
+            assert !Heard.all().contains("s3cret") && !Heard.all().contains("typed-secret")
+
+            // The platform is away: the page says so in place of the list.
+            http.ClientStubCtrl.clear_routes()
+            let down = ask(all, "GET $PAGE")
+            assert down.status == 200 && down.body.contains("That could not be done.")
+            assert ask(all, "POST $PAGE/reveal", of, form, open).body.contains("That could not be done.") && ask(all, "POST $PAGE/reveal", of, form).status == 502
+        } } }
+    } }
+}

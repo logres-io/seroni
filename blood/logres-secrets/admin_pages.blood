@@ -1,0 +1,270 @@
+/// The operators' page for the same, `/admin/platform-config`, made of the kit's components: the service needs `WithKit` and the kit's
+/// style sheet in its `Site`, and a `Frame`. Its dialogs come from the server, and are pages of their own without script.
+namespace seroni.logres.secrets
+
+priv const PAGE: str = "/admin/platform-config"
+priv const FORM: str = "config-form"
+priv const ASK: str = "config-ask"
+priv const SHOWN: str = "config-shown"
+priv const LIST: str = "config-list"
+
+/// Adds the page. It asks for the permissions of `WithAdmin`, and does not need it.
+pub layer WithAdminPages(application: str, site: seroni.pages.Site): seroni.http.Api needs { seroni.http.Api, PlatformConfig, seroni.pages.Frame, seroni.i18n.Words } {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = around_routes()
+        all.push(seroni.http.get("platformConfigPages.list", PAGE, to(application, "view")))
+        all.push(seroni.http.get("platformConfigPages.form", "$PAGE/form", to(application, "manage")))
+        all.push(seroni.http.post("platformConfigPages.save", "$PAGE/form", to(application, "manage")).forms())
+        for (what, action) in [("delete", "manage"), ("reveal", "reveal")] {
+            all.push(seroni.http.get("platformConfigPages.ask-$what", "$PAGE/$what", to(application, action)))
+            all.push(seroni.http.post("platformConfigPages.$what", "$PAGE/$what", to(application, action)).forms())
+        }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        let .Ok(what) = (try call.route.strip_prefix("platformConfigPages.")) else { return around_handle(call)? }
+        let v = Viewer { application: application.clone(), cx: call.caller()? }
+        match what {
+            "list" => {
+                let done: Option<str> = match call.query("done") { .Some("saved") => .Some("saved"), .Some("deleted") => .Some("deleted"), _ => .None }
+                whole(call, site, v, call.query("section") ?? "", call.query("clientId") ?? "", done, seroni.kit.nothing())?
+            }
+            "form" => {
+                let f = Typed { section: call.query("section") ?? "", property: call.query("property") ?? "", client: call.query("clientId") ?? "" }
+                if !f.property.is_empty() {
+                    let old = one_of(v, f.at())? ?? fail seroni.http.Refused.new(404, "CONFIG_NOT_FOUND", own("empty"))
+                    f.secret = old.valueType == "SECRET"
+                    f.description = old.description.clone() ?? ""
+                }
+                dialog(call, site, v, form_html(v, f, .None))?
+            }
+            "ask-delete" | "ask-reveal" => dialog(call, site, v, ask_html(what[4..].clone(), ConfigAt { section: call.query("section") ?? "", property: call.query("property") ?? "", client: call.query("clientId") ?? "" }))?
+            "save" => save(call, site, v)?
+            _ => {
+                let form = call.form()?
+                let at = ConfigAt { section: form.value("section") ?? "", property: form.value("property") ?? "", client: form.value("clientId") ?? "" }
+                if what == "delete" {
+                    match (try PlatformConfig.delete(v.cx, at)) { .Ok(_) => after(call, v, "deleted", ASK)?, .Err(r) => went_wrong(call, r, ASK)? }
+                } else {
+                    match (try PlatformConfig.reveal(v.cx, at)) {
+                        // `Changes` and `Site.answer` both say `no-store`.
+                        .Ok(r) => dialog(call, site, v, shown_html(r))?
+                        .Err(r) => went_wrong(call, r, ASK)?
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn to(application: str, action: str) -> seroni.http.Access { .Permission(config_permission(application, action)) }
+
+priv struct Viewer { application: str, cx: seroni.Context }
+priv fn Viewer.can(v: Viewer, action: str) -> bool { v.cx.may(config_permission(v.application, action)) }
+priv fn Viewer.own_client(v: Viewer) -> str { if v.cx.client == seroni.PLATFORM_CLIENT { "" } else { v.cx.client.clone() } }
+
+priv struct Typed { section: str = "", property: str = "", client: str = "", secret: bool = false, description: str = "" }
+priv fn Typed.at(t: Typed) -> ConfigAt { ConfigAt { section: t.section.trim(), property: t.property.trim(), client: t.client.trim() } }
+
+/// A text that the operators' pages of every language have.
+priv fn own(key: str, args: Vec<(str, str)> = []) -> str { seroni.i18n.word("admin.platform_config.$key", args) }
+priv fn where_to(path: str, at: ConfigAt) -> str { seroni.pages.address("$PAGE$path", [("section", at.section.clone()), ("property", at.property.clone()), ("clientId", at.client.clone())]) }
+
+priv fn one_of(v: Viewer, at: ConfigAt) -> Option<ConfigItem> needs { PlatformConfig } fails { seroni.http.Refused } {
+    for i in PlatformConfig.list(v.cx, at.section, at.client)? { if i.property == at.property && (i.clientId.clone() ?? "").is_empty() == at.client.is_empty() { return .Some(i.clone()) } }
+    .None
+}
+
+/// In an open page a dialog comes over what is there. Else the page is made around it.
+priv fn dialog(call: seroni.http.Call, site: seroni.pages.Site, v: Viewer, move piece: seroni.kit.Html) -> http.Response needs { PlatformConfig, seroni.pages.Frame, seroni.i18n.Words } fails { seroni.Error, seroni.http.Refused } {
+    if !seroni.pages.from_open_page(call.head) { return whole(call, site, v, "", "", .None, piece)? }
+    let c = seroni.pages.Changes.new()
+    seroni.kit.show(mut c, piece)?
+    c.answer(call)
+}
+
+priv fn whole(call: seroni.http.Call, site: seroni.pages.Site, v: Viewer, section: str, client: str, done: Option<str>, move over: seroni.kit.Html) -> http.Response
+    needs { PlatformConfig, seroni.pages.Frame, seroni.i18n.Words } fails { seroni.Error, seroni.http.Refused } {
+    let h = seroni.kit.Html.new()
+    h.raw("<div class=\"flex flex-col gap-4\">")
+    let add = seroni.kit.Html.new()
+    if v.can("manage") { add.button(seroni.kit.Button { href: "$PAGE/form", icon: "plus", attrs: seroni.kit.fetches() }, seroni.kit.text(own("add"))) }
+    h.page_header_with(seroni.i18n.word("admin.section.platform-config.title"), own("subtitle"), add)
+    if done is .Some(d) { h.banner(own("done.$d"), false, false, true) }
+    if !v.can("all-clients") {
+        h.raw("<p class=\"text-sm text-muted-foreground\">")
+        h.text(own("own_only"))
+        h.raw("</p>")
+    }
+    h.raw("<form method=\"get\" action=\"$PAGE\" class=\"fc-card flex flex-col gap-3\"><div class=\"fc-form-grid\">")
+    for (id, name, label, value) in [("config-by-section", "section", own("section"), section.clone()), ("config-by-client", "clientId", own("client"), client.clone())] {
+        let control = seroni.kit.Html.new()
+        control.input(seroni.kit.Input { id: id.clone(), name: name.clone(), value: value.clone() })
+        h.field(seroni.kit.Field { label: label.clone(), target: id.clone() }, control)
+    }
+    h.raw("</div><div>")
+    h.button(seroni.kit.Button { look: .Outline, size: .Sm, submit: true }, seroni.kit.text(seroni.i18n.word("admin.filters.apply")))
+    h.raw("</div></form>")
+    h.add(list_html(v, section, client)?)
+    h.add(over)
+    h.raw("</div>")
+    site.answer(call, seroni.i18n.word("admin.section.platform-config.title"), h.finish()?)?
+}
+
+/// What the platform refuses, or that it is away, is said where the list would be.
+priv fn list_html(v: Viewer, section: str, client: str) -> seroni.kit.Html needs { PlatformConfig } fails { seroni.http.Refused } {
+    let h = seroni.kit.Html.new()
+    h.raw("<div id=\"$LIST\">")
+    match (try PlatformConfig.list(v.cx, section, client)) {
+        .Err(r) => h.alert(seroni.kit.Alert { look: .Destructive, role: .Alert, icon: "circle-x", title: seroni.i18n.word("admin.failure.title"), description: r.message.clone() })
+        .Ok(items) => {
+            let rows = seroni.kit.Html.new()
+            for i in items { rows.row(seroni.kit.Row {}, row_html(v, i)) }
+            let none: Option<seroni.kit.Empty> = if items.is_empty() { .Some(seroni.kit.Empty { message: own("empty"), clear_href: if section.is_empty() && client.is_empty() { "" } else { PAGE } }) } else { .None }
+            h.data_table(seroni.kit.DataTable { id: "admin-platform-config", columns: seroni.kit.columns([own("section"), own("property"), own("client"), own("type"), own("value"), own("updated"), ""]), empty: none }, rows)
+        }
+    }
+    h.raw("</div>")
+    h
+}
+priv fn act_of(at: ConfigAt, label: str, path: str, icon: str, look: seroni.kit.ButtonLook) -> seroni.kit.Button {
+    seroni.kit.Button { look, size: .Sm, href: where_to(path, at), icon: icon.clone(), attrs: [("data-on:click__prevent", "@get(el.href)"), ("aria-label", "$label ${at.section}.${at.property}")] }
+}
+priv fn row_html(v: Viewer, i: ConfigItem) -> seroni.kit.Html {
+    let secret = i.valueType != "PLAIN"
+    let at = ConfigAt { section: i.section.clone(), property: i.property.clone(), client: i.clientId.clone() ?? "" }
+    let cells = seroni.kit.Html.new()
+    cells.cell(seroni.kit.text(i.section), "fc-code")
+    cells.cell(seroni.kit.text(i.property), "fc-code")
+    cells.cell(seroni.kit.text(if at.client.is_empty() { own("global") } else { at.client.clone() }))
+    let kind = seroni.kit.Html.new()
+    kind.badge(seroni.kit.Badge { look: if secret { .Warn } else { .Secondary } }, seroni.kit.text(i.valueType))
+    cells.cell(kind)
+    let value = seroni.kit.Html.new()
+    if secret {
+        value.raw("<span class=\"inline-flex items-center gap-1 text-muted-foreground\">")
+        value.icon("lock", "size-3.5", own("secret"))
+        value.raw("••••••</span>")
+    } else { value.text(i.value) }
+    cells.cell(value, if secret { "" } else { "fc-code" })
+    let when = seroni.kit.Html.new()
+    when.local_time_of(i.updatedAt)
+    cells.cell(when)
+    let acts = seroni.kit.Html.new()
+    acts.raw("<div class=\"flex flex-wrap justify-end gap-2\">")
+    if secret && v.can("reveal") { acts.button(act_of(at, own("reveal"), "/reveal", "eye", .Outline), seroni.kit.text(own("reveal"))) }
+    if v.can("manage") {
+        acts.button(act_of(at, own("edit"), "/form", "pencil", .Outline), seroni.kit.text(own("edit")))
+        acts.button(act_of(at, own("delete"), "/delete", "trash-2", .DestructiveOutline), seroni.kit.text(own("delete")))
+    }
+    acts.raw("</div>")
+    cells.cell(acts)
+    cells
+}
+
+/// Which field of the form is wrong, or none.
+priv fn field_of(r: seroni.http.Refused) -> str {
+    match r.code {
+        "SECRET_VALUE_MASKED" | "SECRET_VALUE_REQUIRED" => "value"
+        "CLIENT_FORBIDDEN" => "client"
+        "INVALID_NAME" => if r.message.starts_with("section") { "section" } else { "property" }
+        _ => if r.message.starts_with("value ") { "value" } else if r.message.starts_with("description ") { "description" } else { "" }
+    }
+}
+/// What it says. The value is never in it: a secret is typed anew each time.
+priv fn form_html(v: Viewer, t: Typed, wrong: Option<seroni.http.Refused>) -> seroni.kit.Html {
+    let whole = match wrong { .Some(r) => if field_of(r).is_empty() { r.message.clone() } else { "" }, .None => "" }
+    let h = seroni.kit.Html.new()
+    h.form_dialog(seroni.kit.FormDialog { id: FORM, title: own("form.title"), description: own("form.description"), action: "$PAGE/form", submit: own("form.submit"), signal: "platformConfig", open: true, error: whole }, form_fields(v, t, wrong))
+    h
+}
+priv fn field(mut h: seroni.kit.Html, bad: str, why: str, name: str, label: str, help: str, needed: bool, move control: seroni.kit.Html) {
+    h.raw("<div id=\"config-$name-field\">")
+    h.form_field(seroni.kit.FormField { label: label.clone(), target: "config-$name", required: needed, help: help.clone(), error: if bad == name { why.clone() } else { "" } }, control)
+    h.raw("</div>")
+}
+priv fn typed(bad: str, name: str, value: str, kind: str, needed: bool, most: str) -> seroni.kit.Html {
+    let c = seroni.kit.Html.new()
+    c.input(seroni.kit.Input { id: "config-$name", name: name.clone(), kind: kind.clone(), value: value.clone(), required: needed, invalid: bad == name, described_by: if bad == name { "config-$name-msg" } else { "" }, attrs: [("autocomplete", "off"), ("maxlength", most.clone())] })
+    c
+}
+/// Each has an id of its own, so an answer replaces it.
+priv fn form_fields(v: Viewer, t: Typed, wrong: Option<seroni.http.Refused>) -> seroni.kit.Html {
+    let (bad, why) = match wrong {
+        .None => ("", "")
+        .Some(r) => (field_of(r), match r.code { "SECRET_VALUE_MASKED" => own("value.mask"), "CLIENT_FORBIDDEN" => own("client.refused"), _ => r.message.clone() })
+    }
+    let h = seroni.kit.Html.new()
+    field(mut h, bad, why, "section", own("section"), own("section.help"), true, typed(bad, "section", t.section, "text", true, "64"))
+    field(mut h, bad, why, "property", own("property"), "", true, typed(bad, "property", t.property, "text", true, "100"))
+    let mine = v.own_client()
+    if v.can("all-clients") {
+        field(mut h, bad, why, "client", own("client"), own("client.any"), false, typed(bad, "client", t.client, "text", false, "100"))
+    } else if !mine.is_empty() {
+        let c = seroni.kit.Html.new()
+        let named = if t.client.is_empty() { "" } else { mine.clone() }
+        c.select(seroni.kit.Select { id: "config-client", name: "client", choices: [seroni.kit.Choice { value: "", label: own("global") }, seroni.kit.Choice { value: mine.clone(), label: own("own", [("client", mine.clone())]) }], selected: named })
+        field(mut h, bad, why, "client", own("client"), "", false, c)
+    }
+    h.raw("<div id=\"config-secret-field\" class=\"flex items-center gap-2\">")
+    h.switch(seroni.kit.Checkbox { id: "config-secret", name: "secret", value: "on", checked: t.secret, label: own("as_secret") })
+    h.raw("</div>")
+    field(mut h, bad, why, "value", own("value"), own("value.help"), true, typed(bad, "value", "", "password", true, "65536"))
+    field(mut h, bad, why, "description", own("description"), "", false, typed(bad, "description", t.description, "text", false, "500"))
+    h
+}
+
+priv fn save(call: seroni.http.Call, site: seroni.pages.Site, v: Viewer) -> http.Response needs { PlatformConfig, seroni.pages.Frame, seroni.i18n.Words } fails { seroni.Error, seroni.http.Refused } {
+    let form = call.form()?
+    let t = Typed { section: form.value("section") ?? "", property: form.value("property") ?? "", client: form.value("client") ?? "", secret: form.value("secret") is .Some(_), description: form.value("description") ?? "" }
+    let body = SetBody { value: form.value("value") ?? "", valueType: if t.secret { "SECRET" } else { "PLAIN" }, description: .Some(t.description.clone()) }
+    let r = match (try PlatformConfig.put(v.cx, t.at(), body)) { .Ok(_) => return after(call, v, "saved", FORM)?, .Err(r) => r.clone() }
+    if !seroni.pages.from_open_page(call.head) {
+        let page = whole(call, site, v, "", "", .None, form_html(v, t, .Some(r.clone())))?
+        page.status = if r.status == 400 { 422 } else { r.status }
+        return page
+    }
+    let bad = field_of(r)
+    let h = seroni.kit.Html.new()
+    h.form_error(FORM, if bad.is_empty() { r.message.clone() } else { "" })
+    h.add(form_fields(v, t, .Some(r.clone())))
+    let c = seroni.pages.Changes.new()
+    c.replace(h.finish()?)
+    if !bad.is_empty() { seroni.kit.focus(mut c, "config-$bad")? }
+    c.answer(call)
+}
+
+/// Closes the dialog, shows the list as it is now, and says what was done. A reload must not do it again.
+priv fn after(call: seroni.http.Call, v: Viewer, done: str, dialog_id: str) -> http.Response needs { PlatformConfig, seroni.i18n.Words } fails { seroni.Error, seroni.http.Refused } {
+    if !seroni.pages.from_open_page(call.head) { return http.Response.empty(303).with_header("Location", "$PAGE?done=$done") }
+    let c = seroni.pages.Changes.new()
+    seroni.kit.close(mut c, dialog_id)?
+    c.replace(list_html(v, "", "")?.finish()?)
+    seroni.kit.say(mut c, seroni.kit.Message { summary: own("done.$done") })?
+    c.answer(call)
+}
+priv fn went_wrong(call: seroni.http.Call, r: seroni.http.Refused, dialog_id: str) -> http.Response needs { seroni.i18n.Words } fails { seroni.Error, seroni.http.Refused } {
+    if !seroni.pages.from_open_page(call.head) { fail r.clone() }
+    let c = seroni.pages.Changes.new()
+    seroni.kit.close(mut c, dialog_id)?
+    seroni.kit.say(mut c, seroni.kit.Message { mood: .Error, summary: seroni.i18n.word("admin.failure.title"), detail: r.message.clone() })?
+    c.answer(call)
+}
+
+priv fn ask_html(what: str, at: ConfigAt) -> seroni.kit.Html {
+    let h = seroni.kit.Html.new()
+    let hidden: Vec<seroni.kit.Hidden> = [seroni.kit.Hidden { name: "section", value: at.section.clone() }, seroni.kit.Hidden { name: "property", value: at.property.clone() }, seroni.kit.Hidden { name: "clientId", value: at.client.clone() }]
+    h.confirm(seroni.kit.Confirm { id: ASK, action: "$PAGE/$what", title: own(what), message: own("$what.message", [("property", "${at.section}.${at.property}")]), confirm: own(what), tone: if what == "delete" { .Danger } else { .Warn }, hidden, open: true, live: true })
+    h
+}
+/// Shown once: closing the dialog takes the value out of the page.
+priv fn shown_html(r: RevealedValue) -> seroni.kit.Html {
+    let name = "${r.section}.${r.property}"
+    let content = seroni.kit.Html.new()
+    content.input(seroni.kit.Input { id: "config-shown-value", value: r.value.clone(), class: "fc-code", attrs: [("readonly", ""), ("autocomplete", "off"), ("aria-label", name.clone())] })
+    let foot = seroni.kit.Html.new()
+    foot.button(seroni.kit.Button { attrs: [("data-on:click", seroni.kit.CLOSE_DIALOG)] }, seroni.kit.text(seroni.i18n.word("admin.close")))
+    let h = seroni.kit.Html.new()
+    h.dialog(seroni.kit.Dialog { id: SHOWN, title: own("revealed.title"), description: own("revealed.description", [("property", name.clone())]), persistent: true, closable: true, attrs: [("open", ""), ("data-init", "el.removeAttribute('open'); el.showModal()")] }, content, foot)
+    h
+}

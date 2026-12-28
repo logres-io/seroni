@@ -212,6 +212,8 @@ branches, use a workflow.
 
 - A client's password or key goes into `seroni.secrets`, never into a table or a setting: store the reference, and call
   `seroni.secrets.need(cx.client, at)` at the moment of use. Take the client from the context. Do not keep, log or show the value.
+- Operators change them with `seroni.logres.secrets.WithAdmin(application)` (API) and `WithAdminPages(application, site)` (`/admin/platform-config`), over
+  `PlatformConfig.Of(section)`. Give `reveal` and `all-clients` to few roles; `manage` includes neither.
 - Something of AWS is signed with `aws.sign_v4` of blood-aws and the keys of `seroni.aws.Credentials`, provided from `seroni.aws.source()`, which
   finds them as the SDKs of AWS do. Never read or log a key yourself. Give it a query that is not
   encoded yet. The dependency is pinned to a commit: read what changed before you move it.
@@ -256,7 +258,8 @@ branches, use a workflow.
 
 ### Compression
 
-- `seroni.http.WithCompression` goes last in the inner `provide`, around every other layer. Do not compress in a handler.
+- `seroni.http.WithCompression` goes last in the inner `provide`, around every other layer. Do not compress in a handler. It keeps the compressed
+  bytes of shared style sheets, scripts and drawings by their strong `ETag` or `immutable`: a file that changes needs another tag or address.
 
 ### Texts
 

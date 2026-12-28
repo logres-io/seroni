@@ -1,0 +1,278 @@
+/// What the application keeps on the platform, configuration and secrets, for its operators (platform-config contract, section 4),
+/// under `/api/admin/platform-config`. The platform is asked as the application's service account, and told who asked.
+namespace seroni.logres.secrets
+
+/// See the list; add, change and delete; read a secret; name any client and not only one's own. `manage` does not let anybody read a
+/// secret back.
+pub const CONFIG_ACTIONS: [str; 4] = ["view", "manage", "reveal", "all-clients"]
+/// `{application}:admin:platform-config:{action}`, for the roles that you sync.
+pub fn config_permission(application: str, action: str) -> str { "$application:admin:platform-config:$action" }
+
+/// The value of a secret is `***`.
+@derive(std.Json, seroni.http.Described)
+pub struct ConfigItem {
+    pub section: str, pub property: str,
+    @std.Json(omit_empty: true) pub clientId: Option<str> = .None,
+    @seroni.http.Described(one_of: "PLAIN,SECRET") pub valueType: str,
+    pub value: str,
+    @std.Json(omit_empty: true) pub description: Option<str> = .None,
+    pub updatedAt: str,
+}
+@derive(std.Json, seroni.http.Described)
+pub struct ConfigList { pub items: Vec<ConfigItem> }
+@derive(std.Json, seroni.http.Described)
+pub struct SetBody {
+    @seroni.http.Described(not_blank: true, max_length: 65536) pub value: str = "",
+    @seroni.http.Described(one_of: "PLAIN,SECRET") pub valueType: str = "",
+    @std.Json(omit_empty: true) @seroni.http.Described(max_length: 500) pub description: Option<str> = .None,
+}
+@derive(std.Json, seroni.http.Described)
+pub struct RevealedValue {
+    pub section: str, pub property: str,
+    @std.Json(omit_empty: true) pub clientId: Option<str> = .None,
+    pub value: str, pub updatedAt: str,
+}
+
+priv const MASK: str = "***"
+
+/// One property: of a client, or for all of them when `client` is empty.
+@derive(Eq)
+pub struct ConfigAt { pub section: str, pub property: str, pub client: str = "" }
+
+/// The operators' view of what the platform keeps. Each checks what the caller may.
+pub shareable service PlatformConfig {
+    fn application() -> str
+    /// What is for everybody, and for each client that the caller may see. With a client only that one's.
+    fn list(cx: seroni.Context, section: str, client: str) -> Vec<ConfigItem> fails { seroni.http.Refused }
+    fn put(cx: seroni.Context, at: ConfigAt, body: SetBody) -> ConfigItem fails { seroni.http.Refused }
+    /// One that is not there is no error.
+    fn delete(cx: seroni.Context, at: ConfigAt) fails { seroni.http.Refused }
+    /// The platform records who read it.
+    fn reveal(cx: seroni.Context, at: ConfigAt) -> RevealedValue fails { seroni.http.Refused }
+}
+
+/// `Secrets` are those of this service: what an operator changes here is forgotten there. Other instances ask again when their time
+/// is over.
+pub layer PlatformConfig.Of(at: SecretSection): PlatformConfig needs { seroni.logres.ServiceAccount, http.Client, seroni.secrets.Secrets, seroni.http.RequestLog } {
+    let ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new_mutex<Map<str, str>>(Map.new())
+
+    fn application() -> str { at.application.clone() }
+    fn list(cx: seroni.Context, section: str, client: str) -> Vec<ConfigItem> fails { seroni.http.Refused } { listed(at, ids, cx, section.trim(), client.trim())? }
+    fn put(cx: seroni.Context, at_: ConfigAt, body: SetBody) -> ConfigItem fails { seroni.http.Refused } { changed(at, ids, cx, at_, body)? }
+    fn delete(cx: seroni.Context, at_: ConfigAt) fails { seroni.http.Refused } { deleted(at, ids, cx, at_)? }
+    fn reveal(cx: seroni.Context, at_: ConfigAt) -> RevealedValue fails { seroni.http.Refused } { revealed(at, ids, cx, at_)? }
+}
+
+priv fn may(at: SecretSection, cx: seroni.Context, action: str) fails { seroni.http.Refused } {
+    cx.require(config_permission(at.application, action)) catch { e => fail seroni.http.Refused.of(e) }
+}
+/// The one name of a client that has two.
+priv fn main_name(ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, client: str) -> str {
+    std.sync.Shared.with_mutex(ids, { m => match m.lookup(client) { .Some(id) => id.clone(), .None => client.clone() } })
+}
+priv fn is_own(ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, cx: seroni.Context, client: str) -> bool {
+    cx.client != seroni.PLATFORM_CLIENT && !cx.client.is_empty() && main_name(ids, client) == main_name(ids, cx.client)
+}
+priv fn sees_all(at: SecretSection, cx: seroni.Context) -> bool { cx.may(config_permission(at.application, "all-clients")) }
+priv fn not_yours() -> seroni.http.Refused { seroni.http.Refused.new(403, "CLIENT_FORBIDDEN", "you may only act on global values and your own client's values") }
+
+/// Before anything is asked of the platform.
+priv fn checked(at: SecretSection, ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, cx: seroni.Context, action: str, p: ConfigAt) -> ConfigAt fails { seroni.http.Refused } {
+    may(at, cx, action)?
+    good_section(p.section)?
+    let _ = seroni.secrets.Ref.of("", p.property) catch { _ => fail seroni.http.Refused.new(400, "INVALID_NAME", "property must match [a-z0-9]+(-[a-z0-9]+)* (max 100 characters)") }
+    let client = p.client.trim()
+    if !client.is_empty() && !sees_all(at, cx) && !is_own(ids, cx, client) { fail not_yours() }
+    ConfigAt { section: p.section.clone(), property: p.property.clone(), client }
+}
+priv fn good_section(section: str) fails { seroni.http.Refused } {
+    if !is("[a-z][a-z0-9-]{0,63}", section) { fail seroni.http.Refused.new(400, "INVALID_NAME", "section must match [a-z][a-z0-9-]{0,63}") }
+}
+
+@derive(std.Json)
+priv struct RowWire { section: str = "", property: str = "", clientId: Option<str> = .None, clientIdentifier: Option<str> = .None, valueType: str = "", value: Option<str> = .None, description: Option<str> = .None, updatedAt: Option<str> = .None }
+@derive(std.Json)
+priv struct RowsWire { items: Vec<RowWire> }
+@derive(std.Json)
+priv struct ChangeWire { value: str, valueType: str, @std.Json(omit_empty: true) description: Option<str> }
+
+priv fn listed(at: SecretSection, ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, cx: seroni.Context, section: str, client: str) -> Vec<ConfigItem> needs {
+    seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog
+} fails { seroni.http.Refused } {
+    may(at, cx, "view")?
+    if !section.is_empty() { good_section(section)? }
+    let all = sees_all(at, cx)
+    if !all && !client.is_empty() && cx.client == seroni.PLATFORM_CLIENT { fail not_yours() }
+    let text = asked(at, cx, http.ClientRequest.get("${at.platform}/api/platform-config/${at.application}"), false)?
+    let rows = std.json.decode<RowsWire>(text) catch { _ => fail failed("the list of the platform's configuration cannot be read") }
+    // Each row of a client has both of its names, so the caller's own client is known from here on.
+    for r in rows.items { if r.clientId is .Some(id) && r.clientIdentifier is .Some(name) { learn(ids, name, id) } }
+    if !all && !client.is_empty() && !is_own(ids, cx, client) { fail not_yours() }
+    let out: Vec<ConfigItem> = []
+    for r in rows.items {
+        if !section.is_empty() && r.section != section { continue }
+        let of = r.clientId.clone() ?? ""
+        if !client.is_empty() { if of.is_empty() || main_name(ids, of) != main_name(ids, client) { continue } } else if !all && !of.is_empty() && !is_own(ids, cx, of) { continue }
+        // Whatever is not said to be plain is a secret, and its value is never passed on.
+        let plain = r.valueType == "PLAIN"
+        out.push(ConfigItem {
+            section: r.section.clone(), property: r.property.clone(), clientId: said(of), valueType: if plain { "PLAIN" } else { "SECRET" },
+            value: if plain { r.value.clone() ?? "" } else { MASK }, description: said(r.description.clone() ?? ""), updatedAt: r.updatedAt.clone() ?? "",
+        })
+    }
+    out
+}
+priv fn said(text: str) -> Option<str> { if text.is_empty() { .None } else { .Some(text.clone()) } }
+
+priv fn changed(at: SecretSection, ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, cx: seroni.Context, asked_for: ConfigAt, body: SetBody) -> ConfigItem needs {
+    seroni.logres.ServiceAccount, http.Client, seroni.secrets.Secrets, seroni.http.RequestLog
+} fails { seroni.http.Refused } {
+    let p = checked(at, ids, cx, "manage", asked_for)?
+    let secret = body.valueType != "PLAIN"
+    if body.value.trim().is_empty() { fail seroni.http.Refused.new(400, if secret { "SECRET_VALUE_REQUIRED" } else { "VALIDATION" }, "value must not be blank") }
+    if secret && body.value == MASK { fail seroni.http.Refused.new(400, "SECRET_VALUE_MASKED", "secret value cannot be the mask '***'") }
+    if body.value.char_count() > 65536 { fail seroni.http.Refused.new(400, "VALIDATION", "value must be at most 65536 characters") }
+    let about = (body.description.clone() ?? "").trim()
+    if about.char_count() > 500 { fail seroni.http.Refused.new(400, "VALIDATION", "description must be at most 500 characters") }
+    let kind = if secret { "SECRET" } else { "PLAIN" }
+    let request = http.ClientRequest.put(address_of(at, p, "")).with_text_body(std.json.encode(ChangeWire { value: body.value.clone(), valueType: kind.clone(), description: said(about) }))
+    let done = try asked(at, cx, request, false)
+    // Also when it failed: the platform may have it all the same.
+    forget(ids, p)
+    let text = done?
+    let answer = std.json.Cursor.new(text)
+    let id = (answer.opt_str("clientId") ?? .None) ?? p.client.clone()
+    if !p.client.is_empty() && id != p.client { learn(ids, p.client, id); forget(ids, p) }
+    note(cx, "set", p, id)
+    ConfigItem {
+        section: p.section.clone(), property: p.property.clone(), clientId: said(id), valueType: kind, value: if secret { MASK } else { body.value.clone() },
+        description: said(if about.is_empty() { (answer.opt_str("description") ?? .None) ?? "" } else { about.clone() }), updatedAt: (answer.opt_str("updatedAt") ?? .None) ?? "",
+    }
+}
+
+priv fn deleted(at: SecretSection, ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, cx: seroni.Context, asked_for: ConfigAt) needs {
+    seroni.logres.ServiceAccount, http.Client, seroni.secrets.Secrets, seroni.http.RequestLog
+} fails { seroni.http.Refused } {
+    let p = checked(at, ids, cx, "manage", asked_for)?
+    let done = try asked(at, cx, http.ClientRequest.delete(address_of(at, p, "")), true)
+    forget(ids, p)
+    let _ = done?
+    note(cx, "delete", p, p.client)
+}
+
+priv fn revealed(at: SecretSection, ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, cx: seroni.Context, asked_for: ConfigAt) -> RevealedValue needs {
+    seroni.logres.ServiceAccount, http.Client, seroni.http.RequestLog
+} fails { seroni.http.Refused } {
+    let p = checked(at, ids, cx, "reveal", asked_for)?
+    let text = asked(at, cx, http.ClientRequest.get(address_of(at, p, "/secret")), false) catch { e => {
+        if e.status == 502 && e.cause == NOT_THERE { fail seroni.http.Refused.new(404, "CONFIG_NOT_FOUND", "configuration property not found") }
+        fail e.clone()
+    } }
+    let answer = std.json.Cursor.new(text)
+    let .Some(value) = answer.opt_str("value") ?? .None else { fail failed("the platform's answer to a reveal has no value") }
+    let id = (answer.opt_str("clientId") ?? .None) ?? p.client.clone()
+    learn(ids, p.client, id)
+    note(cx, "reveal", p, id)
+    RevealedValue { section: p.section.clone(), property: p.property.clone(), clientId: said(id), value: value.clone(), updatedAt: (answer.opt_str("updatedAt") ?? .None) ?? "" }
+}
+
+/// Never with a value.
+priv fn note(cx: seroni.Context, what: str, p: ConfigAt, client: str) needs { seroni.http.RequestLog } {
+    seroni.http.RequestLog.line("info platform config $what: principal=${cx.principal ?? "-"} section=${p.section} property=${p.property} client=${if client.is_empty() { "global" } else { client.clone() }} correlation=${cx.correlation}")
+}
+
+/// A value for all clients may be behind any client's secret.
+priv fn forget(ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, p: ConfigAt) needs { seroni.secrets.Secrets } {
+    if p.client.is_empty() { seroni.secrets.Secrets.evict_all(); return }
+    for store in seroni.secrets.Secrets.stores() {
+        for client in [p.client.clone(), main_name(ids, p.client)] {
+            let _ = try { seroni.secrets.Secrets.evict(client, seroni.secrets.Ref.of(store, p.property)?)? }
+        }
+    }
+}
+
+priv fn address_of(at: SecretSection, p: ConfigAt, after: str) -> str {
+    let url = "${at.platform}/api/config/${at.application}/${p.section}/${p.property}$after"
+    if !p.client.is_empty() {
+        url.push("?clientId=")
+        std.url.encode_form(mut url, p.client)
+    }
+    url
+}
+
+priv const NOT_THERE: str = "the platform has no such property"
+/// The caller has asked for nothing wrong; the log says what it was.
+priv fn failed(why: str) -> seroni.http.Refused { seroni.http.Refused.new(502, "PLATFORM_ERROR", "the platform could not complete the request").because(why) }
+
+/// The body of a good answer. What the platform refuses of the caller's own words is passed on; everything else is a 502.
+priv fn asked(at: SecretSection, cx: seroni.Context, move request: http.ClientRequest, gone_is_fine: bool) -> str needs { seroni.logres.ServiceAccount, http.Client } fails { seroni.http.Refused } {
+    let token = seroni.logres.ServiceAccount.token() catch { e => fail failed(e.why) }
+    let whole = try {
+        let r = request.with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 10000, total_ms: 10000, idle_ms: 10000 }).with_header("Accept", "application/json")?.with_header("Content-Type", "application/json")?.with_header("Authorization", "Bearer $token")?
+        if cx.principal is .Some(who) { r = r.with_header("X-On-Behalf-Of", who)? }
+        r
+    } catch { _ => fail failed("the request cannot be written") }
+    let answer = http.Client.execute(whole) catch { e => fail failed("$e") }
+    let text = std.text.from_utf8_lossy(answer.body.view_of())
+    if answer.status >= 200 && answer.status < 300 { return text }
+    let body = std.json.Cursor.new(text)
+    let code = printable((body.opt_str("error") catch { _ => body.field("error").opt_str("code") catch { _ => .None } }) ?? ((body.opt_str("code") ?? .None) ?? ""), 80)
+    let message = printable((body.opt_str("message") ?? .None) ?? "", 300)
+    match answer.status {
+        404 => { if gone_is_fine && code == "Config_NOT_FOUND" { return "" }; fail failed(NOT_THERE) }
+        403 if code.is_empty() || std.text.ascii_lower_str(code) == "forbidden" => fail seroni.http.Refused.new(502, "PLATFORM_ERROR", "the platform refused the application's service account")
+        400 | 403 | 409 | 422 => fail seroni.http.Refused.new(answer.status, if code.is_empty() { "VALIDATION" } else { code.clone() }, if message.is_empty() { "the platform refused it" } else { message.clone() })
+        _ => fail failed("the platform answered ${answer.status} $code")
+    }
+}
+priv fn printable(text: str, most: u64) -> str {
+    let out = ""
+    for c in text.chars() {
+        if out.len() >= most { break }
+        if c >= ' ' && c <= '~' { out.push_char(c) }
+    }
+    out.trim()
+}
+
+/// The routes, for the OpenAPI document as well.
+pub fn admin_routes(application: str) -> Vec<seroni.http.Route> {
+    let manage: seroni.http.Access = .Permission(config_permission(application, "manage"))
+    let all = seroni.http.group("/api/admin/platform-config", .Permission(config_permission(application, "view"))).tag("admin")
+        .error(400, "INVALID_NAME", "the section or property is not a valid name").error(403, "CLIENT_FORBIDDEN", "the caller may not name that client")
+        .error(502, "PLATFORM_ERROR", "the platform refused or could not be reached")
+    let one = all.group("/{section}/{property}")
+    [
+        all.get("listAdminPlatformConfig", "").describe("The application's platform configuration; secrets show as ***").query(seroni.http.text("section").optional()).query(seroni.http.text("clientId").optional())
+            .answers(200, seroni.http.model<ConfigList>()),
+        one.put("setAdminPlatformConfig", "", manage).describe("Add or change a property; a secret's value is never returned").query(seroni.http.text("clientId").optional()).takes(seroni.http.model<SetBody>())
+            .answers(200, seroni.http.model<ConfigItem>()),
+        one.delete("deleteAdminPlatformConfig", "", manage).describe("Delete a property; deleting one that is not there is not an error").query(seroni.http.text("clientId").optional()).answers_nothing(),
+        one.post("revealAdminPlatformConfig", "/reveal", .Permission(config_permission(application, "reveal"))).describe("Read a secret's plaintext; the platform records it").query(seroni.http.text("clientId").optional())
+            .answers(200, seroni.http.model<RevealedValue>()).error(400, "NOT_A_SECRET", "the property is plain: read it from the list").error(404, "CONFIG_NOT_FOUND", "there is no such property"),
+    ]
+}
+
+/// Adds the operators' routes.
+pub layer WithAdmin(application: str): seroni.http.Api needs { seroni.http.Api, PlatformConfig } {
+    fn routes() -> Vec<seroni.http.Route> {
+        let all = around_routes()
+        for r in admin_routes(application) { all.push(r.clone()) }
+        all
+    }
+    fn handle(call: seroni.http.Call) -> http.Response fails { seroni.Error, seroni.http.Refused } {
+        let client = call.query("clientId") ?? ""
+        match call.route {
+            "listAdminPlatformConfig" => http.Response.json(200, ConfigList { items: PlatformConfig.list(call.caller()?, call.query("section") ?? "", client)? })
+            "setAdminPlatformConfig" => {
+                let body: SetBody = call.json()?
+                http.Response.json(200, PlatformConfig.put(call.caller()?, named(call)?, body)?)
+            }
+            "deleteAdminPlatformConfig" => { PlatformConfig.delete(call.caller()?, named(call)?)?; http.Response.empty(204) }
+            "revealAdminPlatformConfig" => http.Response.json(200, PlatformConfig.reveal(call.caller()?, named(call)?)?).with_header("Cache-Control", "no-store")
+            _ => around_handle(call)?
+        }
+    }
+}
+priv fn named(call: seroni.http.Call) -> ConfigAt fails { seroni.http.Refused } { ConfigAt { section: call.param("section")?, property: call.param("property")?, client: call.query("clientId") ?? "" } }
+fn around_routes() -> Vec<seroni.http.Route> needs { seroni.http.Api } { seroni.http.Api.routes() }
+fn around_handle(call: seroni.http.Call) -> http.Response needs { seroni.http.Api } fails { seroni.Error, seroni.http.Refused } { seroni.http.Api.handle(call)? }

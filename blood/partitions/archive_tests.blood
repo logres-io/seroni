@@ -49,6 +49,15 @@ priv fn kept(key: str) -> str needs { seroni.objectstore.Stores } {
     let text = std.compress.gzip.decompress(o.content.view_of(), 10000000) catch { _ => return "no gzip" }
     std.text.from_utf8_lossy(text.view_of())
 }
+/// How many gzip streams stand one after the other in it.
+priv fn members(key: str) -> u64 needs { seroni.objectstore.Stores } {
+    let .Some(o) = seroni.objectstore.Stores.get("cold", key) catch { _ => return 0 } else { return 0 }
+    let d = std.compress.gzip.Decoder.new()
+    let out: Vec<u8> = []
+    let _ = d.push_bounded(o.content.view_of(), 10000000, mut out) catch { _ => return 0 }
+    let _ = d.finish(mut out) catch { _ => return 0 }
+    d.members()
+}
 priv fn told(mut db: pg.Conn, sql: str) -> str needs { std.sys.Net, std.sys.Poll } fails { seroni.Error } { rows(mut db, seroni.data.Statement.new("SELECT coalesce(($sql)::text, 'null')"))?[0].text(0) ?? "bad" }
 priv const TABLES_LEFT: str = "SELECT string_agg(c.relname || CASE WHEN c.relispartition THEN '' ELSE ' (loose)' END, ' ' ORDER BY c.relname) FROM pg_class c WHERE c.relnamespace = 'archive_test'::regnamespace AND c.relkind = 'r' AND c.relname LIKE 'readings%' AND c.relname < 'readings_p20261118'"
 priv const LISTED: str = "SELECT string_agg(concat_ws(' ', table_name, partition_name, part, row_count, object_key), '; ' ORDER BY partition_name, part) FROM fw_partition_archives"
@@ -111,8 +120,10 @@ test "an old partition is written away, compared and only then dropped" {
             assert archive(mut lease.conn, place, "readings_p20261116", "cold", held, SEGMENT)? == (0, 1)
             assert kept(archive_key("archive_test", "readings", "readings_p20261116")) == ""
             let _ = seroni.data.exec(mut lease.conn, seroni.data.Statement.new("INSERT INTO readings_p20261116 SELECT 'x' || lpad(n::text, 4, '0'), n FROM generate_series(1, 1201) n"))?
-            assert archive(mut lease.conn, place, "readings_p20261116", "cold", held, 20000)? == (1201, 3)
+            assert archive(mut lease.conn, place, "readings_p20261116", "cold", held, 2000, 4000)? == (1201, 3)
             let whole = "${kept(archive_key("archive_test", "readings", "readings_p20261116"))}${kept(archive_key("archive_test", "readings", "readings_p20261116", 2))}${kept(archive_key("archive_test", "readings", "readings_p20261116", 3))}"
+            // The first has more than one member.
+            assert members(archive_key("archive_test", "readings", "readings_p20261116")) > 1
             assert whole.split("\n").len() == 1202 && whole.contains("\"x0001\"") && whole.ends_with("{\"id\":\"x1201\",\"v\":1201,\"note\":null}\n")
             assert archive(mut lease.conn, place, "readings_p20261116", "cold", held, SEGMENT)? == (1201, 1)
             assert kept(archive_key("archive_test", "readings", "readings_p20261116")) == whole && kept(archive_key("archive_test", "readings", "readings_p20261116", 2)) == "nothing"

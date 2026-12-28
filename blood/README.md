@@ -43,7 +43,7 @@ writes it into the project, and `seroni skills update` replaces it with the one 
 | `objectstore` (`seroni.objectstore`) | named values by key: in memory, in a folder, and the links with which a browser reads or writes one |
 | `objectstore-s3` (`seroni.objectstore.s3`) | the same store in Amazon S3, on [blood-aws](https://github.com/adonm/blood-aws) (Apache-2.0) |
 | `secrets` (`seroni.secrets`) | the credentials that a service holds for each client, by reference: from variables, files or memory, with a cache |
-| `logres-secrets` (`seroni.logres.secrets`) | the same from the platform's encrypted configuration |
+| `logres-secrets` (`seroni.logres.secrets`) | the same from the platform's encrypted configuration, with the operators' API and page for it |
 | `aws` (`seroni.aws`) | the keys for AWS: from the environment, a profile, or a role (web identity, ECS, EKS, EC2) |
 | `pages` (`seroni.pages`) | pages that the service renders, and `<fc-push>`, which updates an open one |
 | `i18n` (`seroni.i18n`) | the texts of the pages in more than one language |
@@ -413,6 +413,24 @@ second store. The platform's and the one in memory can also be written.
 Values are kept for five minutes, and for five more while the store fails. "Not found" is never kept. `Secrets.evict` forgets one.
 Variables are read once, when `Variables.under` is called, from the process and not from `.env` files.
 
+Operators see and change what the platform keeps for the application, secrets and plain values, with the API and the page of the other
+languages ([contract](../docs/contracts/platform-config.md)):
+
+```blood
+provide { seroni.logres.secrets.PlatformConfig.Of(section) } {
+    provide { seroni.logres.secrets.WithAdmin("orders"), seroni.logres.secrets.WithAdminPages("orders", site) } { .. }
+}
+```
+
+- The API is `/api/admin/platform-config`; put `admin_routes("orders")` into the OpenAPI document too. The page is `/admin/platform-config`,
+  and goes inside the layers of your other pages. Use either without the other if you like.
+- The permissions are `{application}:admin:platform-config:view`, `manage`, `reveal` and `all-clients` (`config_permission`,
+  `CONFIG_ACTIONS`). `manage` does not include `reveal`. Without `all-clients` a caller sees the values for everybody and those of their own
+  client, and changes only the latter or the former.
+- A secret is `***` everywhere but in the answer to `reveal`, which no cache keeps. The log says who changed or read what, without the value,
+  and the platform is told who it was (`X-On-Behalf-Of`).
+- After a change this process asks the platform for that secret again at once. Other instances do when their five minutes are over.
+
 ## Pages that show a change at once
 
 `seroni.pages` is for pages that the service renders itself. `site.answer(call, title, content)` answers with a whole
@@ -632,6 +650,10 @@ provide { seroni.i18n.Reader.Unknown } { provide { seroni.i18n.Words.Of(bundle, 
 
 `seroni.http.WithCompression`, last in the list of layers, sends pages, their changes, style sheets, scripts and SVG with gzip to
 every browser that takes it. It is off unless you provide it. Answers in JSON are left as they are, and so is a part of a file.
+
+A style sheet, script or drawing with status 200 that caches may share is compressed once, as small as gzip can, and kept: 16 MiB of them
+in all. It needs a strong `ETag`, or `Cache-Control` with `immutable`; so give a file another tag, or another address, when it changes. Pages
+are compressed anew each time.
 
 ## Dispatch jobs
 
@@ -902,7 +924,7 @@ priv fn cut() -> Vec<seroni.partitions.Table> {
 - **`DropAfterDays` deletes rows for good.** A run of a workflow goes with its week, also when it still runs: keep those for longer than your
   longest run.
 - `ArchiveThenDropAfterDays(400, "cold")` first writes the rows to the object store `cold` of `seroni.objectstore.Stores`: a line of JSON for
-  each, compressed with gzip, under `partitions/{schema}.{table}/{partition}.ndjson.gz` (`archive_key`). The partition is detached, written,
+  each, compressed with gzip into objects of about 16 MiB, under `partitions/{schema}.{table}/{partition}.ndjson.gz` (`archive_key`). The partition is detached, written,
   read back and compared, listed in `fw_partition_archives`, and only then dropped. When the store fails, the table stays there detached and
   the next pass goes on with it; `fw_partition_failures_total{step="archive"}` counts that. Nothing reads an archive back into a table.
   Without archives provide `Stores.None`.
@@ -1367,8 +1389,6 @@ A test provides `seroni.trace.Spans.None`.
   and every service refuses them with a 401.
 - **`fw_usage_recorded_total` counts a joined use case when it ends**, though its caller may still roll back. The rows are right.
 - **A step of a long run must not trap** either, for the same reason.
-- **An archived partition is cut by its size before compression**, into objects of 32 MiB of text, because Blood compresses a value only as a
-  whole. The other languages cut at 16 MiB after compression. Both read the same.
 - **Firings wait in memory.** One that was answered and still waits when the process is killed does not run.
 - **A push holds 16384 bytes of data at most.** `push.max-data-bytes` is ignored, with a warning.
 - **A use case that joins a transaction cannot send mail directly.** With `smtp` or `custom` it is refused with
@@ -1378,13 +1398,13 @@ A test provides `seroni.trace.Spans.None`.
 - **Flags that the platform keeps** are changed in its console only, and a change holds at the next reading.
 - **A plain `query` or `exec` is not measured**, and the database and the Redis are always called `main` in the metrics. A
   script on Redis is one `EVALSHA`, with the wait for a connection.
-- **Of pages, these are not built:** streams that the service holds itself, Brotli (Blood has only a decoder), and
-  keeping a compressed file: each answer is compressed anew. The page policy allows `'unsafe-eval'`, which Datastar needs.
+- **Of pages, Brotli is not built**, because Blood has only a decoder. An answer that goes on (`go_on`) asks its route again after a time; a
+  handler that writes to an open stream itself is not built. The page policy allows `'unsafe-eval'`, which Datastar needs.
 - **Of object stores:** the routes behind the
   links of a store in memory or in a folder hold the whole body, so a value or a part has 64 MiB at most there unless the store
   says otherwise; links to S3 do not have this limit. Reading a value that is replaced meanwhile fails, where the other
   languages go on with the old one. It was tested with RustFS and LocalStack, not with Amazon S3.
-- **Of secrets, these are not built:** the platform's admin page for them, and so eviction when somebody changes one there. No language
+- **A secret that is changed in the platform's own console** is noticed when its five minutes are over, as in the other languages. No language
   has a store for AWS Secrets Manager or Parameter Store yet.
 - **AWS profiles** with keys of their own are read. One that uses SSO, another role or a command is refused with a hint: put its keys in the
   environment with `aws configure export-credentials`. An EC2 instance is asked with a session (IMDSv2) only.

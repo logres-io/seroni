@@ -1,9 +1,11 @@
 /// Writing an old partition to an object store before it is dropped (partitions contract, sections 5 and 7).
 namespace seroni.partitions
 
-/// An object has this much text at most, and one row more. The other languages cut by the size after compression; Blood compresses a
-/// value only as a whole.
-priv const SEGMENT: u64 = 33554432
+/// An object ends when it has this much after compression, as in the other languages.
+priv const SEGMENT: u64 = 16777216
+/// Blood compresses a value only as a whole, so an object is several gzip members, one after the other, of this much text each. Whoever
+/// reads gzip reads them as one.
+priv const MEMBER: u64 = 4194304
 priv const ROWS: u64 = 500
 
 /// The comment that a detached table carries. A table with the name of a partition and without this one was made by somebody else, and
@@ -34,11 +36,11 @@ priv struct Written { key: str, rows: u64, bytes: u64, sha256: str }
 
 /// Every row as a line of JSON, in objects that are each compressed for themselves. Gives how many rows and objects there are. The
 /// same partition again takes the place of an earlier archive.
-priv fn archive(mut db: pg.Conn, place: Place, name: str, store: str, lease: seroni.locks.Lease, segment: u64) -> (u64, u64) needs {
+priv fn archive(mut db: pg.Conn, place: Place, name: str, store: str, lease: seroni.locks.Lease, segment: u64, member: u64 = MEMBER) -> (u64, u64) needs {
     seroni.objectstore.Stores, seroni.locks.Locks, seroni.http.RequestLog, std.sys.Net, std.sys.Poll, std.sys.Clock
 } fails { seroni.Error } {
     run(mut db, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")?
-    let done = try write_all(mut db, place, name, store, lease, segment)
+    let done = try write_all(mut db, place, name, store, lease, segment, member)
     run(mut db, "ROLLBACK")?
     let parts = done?
     // Objects of an earlier archive that was longer.
@@ -49,12 +51,13 @@ priv fn archive(mut db: pg.Conn, place: Place, name: str, store: str, lease: ser
     for p in parts { total += p.rows }
     (total, parts.len())
 }
-priv fn write_all(mut tx: pg.Conn, place: Place, name: str, store: str, lease: seroni.locks.Lease, segment: u64) -> Vec<Written> needs {
+priv fn write_all(mut tx: pg.Conn, place: Place, name: str, store: str, lease: seroni.locks.Lease, segment: u64, member: u64) -> Vec<Written> needs {
     seroni.objectstore.Stores, seroni.locks.Locks, std.sys.Net, std.sys.Poll, std.sys.Clock
 } fails { seroni.Error } {
     run(mut tx, "DECLARE archived NO SCROLL CURSOR FOR SELECT row_to_json(t)::text FROM ${place.piece(name)} t")?
     let parts: Vec<Written> = []
     let text = ""
+    let small: Vec<u8> = []
     let held: u64 = 0
     let seen = std.sys.Clock.now()
     loop {
@@ -63,27 +66,31 @@ priv fn write_all(mut tx: pg.Conn, place: Place, name: str, store: str, lease: s
             text.push(r.text(0) catch { e => fail seroni.data.bad_column(e) })
             text.push("\n")
             held += 1
-            if text.len() >= segment {
-                keep_lock(lease)?
-                parts.push(stored(store, archive_key(place.schema, place.table, name, parts.len() + 1), text, held)?)
-                text = ""
-                held = 0
-            }
+            if text.len() < member { continue }
+            let _ = std.compress.gzip.compress_into(std.bytes.of_str(text), mut small)
+            text = ""
+            if small.len() < segment { continue }
+            keep_lock(lease)?
+            parts.push(stored(store, archive_key(place.schema, place.table, name, parts.len() + 1), small, held)?)
+            small = []
+            held = 0
         }
         if some.is_empty() { break }
         if std.sys.Clock.now() - seen > 60000000000 { keep_lock(lease)?; seen = std.sys.Clock.now() }
     }
     // A partition without rows is one object without rows, so that it is on record.
-    if held > 0 || parts.is_empty() { keep_lock(lease)?; parts.push(stored(store, archive_key(place.schema, place.table, name, parts.len() + 1), text, held)?) }
+    if held > 0 || parts.is_empty() {
+        if !text.is_empty() || small.is_empty() { let _ = std.compress.gzip.compress_into(std.bytes.of_str(text), mut small) }
+        keep_lock(lease)?
+        parts.push(stored(store, archive_key(place.schema, place.table, name, parts.len() + 1), small, held)?)
+    }
     parts
 }
 /// Written, read back and compared.
-priv fn stored(store: str, key: str, text: str, count: u64) -> Written needs { seroni.objectstore.Stores } fails { seroni.Error } {
-    let small: Vec<u8> = []
-    let _ = std.compress.gzip.compress_into(std.bytes.of_str(text), mut small)
+priv fn stored(store: str, key: str, small: Vec<u8>, count: u64) -> Written needs { seroni.objectstore.Stores } fails { seroni.Error } {
     let sum = std.enc.hex_32(std.crypto.sha256(small.view_of()))
     let bytes = small.len()
-    seroni.objectstore.Stores.put(store, key, seroni.objectstore.Object { content: small, content_type: "application/gzip" }) catch { e => fail e.error() }
+    seroni.objectstore.Stores.put(store, key, seroni.objectstore.Object { content: small.clone(), content_type: "application/gzip" }) catch { e => fail e.error() }
     let back = seroni.objectstore.Stores.get(store, key) catch { e => fail e.error() }
     let .Some(object) = move back else { fail broken("$key is not in the store '$store' after it was written") }
     if object.content.len() != bytes || std.enc.hex_32(std.crypto.sha256(object.content.view_of())) != sum { fail broken("$key in the store '$store' is not what was written") }

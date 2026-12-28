@@ -52,6 +52,7 @@ class Device:
 codes, seen, reports, synced, questions = {}, [], [], [], []
 batches = []
 vault = {}  # What the platform keeps for the clients: their keys.
+config, for_whom = {}, []  # What it keeps besides, by section, property and client, and for whom each write was.
 def served(code, id): return {"clientId": id, "identifier": code, "status": "ACTIVE", "enabled": True, "entitledAt": "2026-01-01T00:00:00Z", "revision": 1}
 leaving = []
 asked_courier, courier_says, courier_tokens = [], [], []  # What the courier was asked, and the statuses it answers first.
@@ -78,6 +79,12 @@ class Platform(http.server.BaseHTTPRequestHandler):
             client = self.path.split("=")[1]
             if twist.get("vault") == "down": return self.answer(500, {})
             return self.answer(200, {"value": vault[client], "clientId": client}) if client in vault else self.answer(404, {"error": "Config_NOT_FOUND"})
+        if self.path == "/api/platform-config/orders":
+            return self.answer(200, {"items": [{"section": s, "property": p, **({"clientId": c, "clientIdentifier": c} if c else {}), "valueType": kind, "value": value, "updatedAt": "2026-12-28T00:00:00Z"} for (s, p, c), (kind, value) in config.items()]})
+        if self.path.startswith("/api/config/orders/"):
+            path, _, query = self.path.removeprefix("/api/config/orders/").partition("?clientId=")
+            found = config.get((*path.split("/")[:2], query))
+            return self.answer(200, {"value": found[1], **({"clientId": query} if query else {})}) if found else self.answer(404, {"error": "Config_NOT_FOUND"})
         if self.path.startswith("/courier/parcels/"):
             asked_courier.append((self.path.removeprefix("/courier/parcels/"), self.headers))
             status = courier_says.pop(0) if courier_says else 200
@@ -97,9 +104,19 @@ class Platform(http.server.BaseHTTPRequestHandler):
 
     def do_PUT(self):
         sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        assert self.path.startswith("/api/config/orders/secrets/data-key?clientId=") and sent["valueType"] == "SECRET"
+        if not self.path.startswith("/api/config/orders/secrets/data-key?clientId="):
+            path, _, query = self.path.removeprefix("/api/config/orders/").partition("?clientId=")
+            config[(*path.split("/"), query)] = (sent["valueType"], sent["value"])
+            for_whom.append(self.headers["X-On-Behalf-Of"])
+            return self.answer(200, {"value": sent["value"], **({"clientId": query} if query else {}), "updatedAt": "2026-12-28T00:00:00Z"})
+        assert sent["valueType"] == "SECRET"
         vault[self.path.split("=")[1]] = sent["value"]
         self.answer(200, {"value": "***"})
+
+    def do_DELETE(self):
+        path, _, query = self.path.removeprefix("/api/config/orders/").partition("?clientId=")
+        for_whom.append(self.headers["X-On-Behalf-Of"])
+        self.answer(200, {}) if config.pop((*path.split("/"), query), None) else self.answer(404, {"error": "Config_NOT_FOUND"})
 
     def do_POST(self):
         if self.path == "/v1/traces":
@@ -479,7 +496,7 @@ try:
     check("a dry run sends nothing", (code, synced, "SUBSCRIPTIONS would send 3: parcel-sent, mail-outcomes, client-lifecycle" in said), (0, [], True))
     code, said = sync()
     check("sync sends each kind once", (code, [s[0].split("/")[4] for s in synced]), (0, ["roles", "event-types", "mail-types", "connections", "subscriptions", "processes", "scheduled-jobs", "push", "meters", "process-scenarios", "resources"]))
-    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read", "orders:sales:contact:read", "orders:admin:colours:edit"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")] + ["orders:admin:%s:%s" % (s, a) for s in ("partitions", "clients") for a in ("view", "manage")], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
+    check("the roles with what they may do", {r["name"]: r["permissions"] for r in synced[0][1]["roles"]}, {"clerk": ["orders:sales:order:read", "orders:sales:order:place", "orders:sales:order:cancel"], "viewer": ["orders:sales:order:read"], "support": ["orders:sales:order:read", "orders:sales:contact:read", "orders:admin:colours:edit"] + ["orders:admin:workflows:" + a for a in ("view", "inspect-payload", "retry", "cancel", "signal")] + ["orders:admin:flags:" + a for a in ("view", "manage-client", "manage")] + ["orders:admin:%s:%s" % (s, a) for s, all in (("partitions", ("view", "manage")), ("platform-config", ("view", "manage", "reveal", "all-clients")), ("clients", ("view", "manage"))) for a in all], "agent": ["orders:admin:mcp:call", "orders:sales:order:read", "orders:sales:order:place"]})
     check("so agents can get tokens", "so no agent gets a token" in said, False)
     check("and the address that agents get tokens for", synced[10][:2], ("/api/applications/orders/resources/sync", {"resources": [{"uri": APP + "/mcp", "name": "orders tools"}]}))
     check("the workflow's diagram too", (lambda p: (p["code"], p["diagramType"], p["body"].splitlines()[1]))(synced[5][1]["processes"][0]), ("orders:workflow:chase-parcel", "mermaid", "    [*] --> s_await_parcel"))
@@ -1037,6 +1054,17 @@ try:
     check("an operator sees the tables with partitions", (len(tables), all(t["healthy"] for t in tables.values()), tables["public.fw_long_runs"]["retention"], cut("GET", tier=None)[1]["error"]), (6, True, {"kind": "DROP", "after": "PT4368H"}, "FORBIDDEN"))
     check("makes partitions for old rows", (cut("POST", "/fw_long_runs/ensure", '{"from":"2020-01-06T00:00:00Z","to":"2020-01-13T00:00:00Z"}'), cut("GET", "/fw_long_runs")[1]["partitions"][0]["position"], cut("GET", "/nothing")[1]["error"]), ((200, {"created": 2, "alreadyDue": 2}), "PAST", "PARTITION_TABLE_NOT_FOUND"))
     check("and lets the old ones go", (cut("POST", "/passes", '{"table":"fw_long_runs"}'), (lambda p: (p["dropped"], p["trigger"], p["actor"]))(cut("GET", "/public.fw_long_runs")[1]["lastPass"])), ((200, {"results": [{"table": "public.fw_long_runs", "created": 0, "dropped": 2, "archived": 0, "failed": []}]}), (2, "MANUAL", "prn_desk")))
+    # What the platform keeps for the service, through the operators' API.
+    def kept(method, path="", body="", may="view manage reveal"):
+        r = raw(method, "/api/admin/platform-config" + path, body, Content_Type="application/json", Authorization="Bearer " + token({"aud": ISSUER, "token_use": "api", "scope": " ".join("orders:admin:platform-config:" + a for a in may.split()), "clients": ["clt_8:quiet"], "sub": "prn_desk"}))
+        return r.status, json.loads(r.text) if r.text else None
+    secret = json.dumps({"value": "s3cret-e2e", "valueType": "SECRET"})
+    check("an operator sets a secret of their client", (lambda s, b: (s, b["value"], b["clientId"]))(*kept("PUT", "/secrets/sftp-password?clientId=quiet", secret)), (200, "***", "quiet"))
+    check("and a value for everybody", (kept("PUT", "/mail/sender", '{"value":"a@b.test","valueType":"PLAIN"}')[1]["value"], for_whom), ("a@b.test", ["prn_desk", "prn_desk"]))
+    check("the list does not show the secret", [(i["property"], i["value"]) for i in kept("GET")[1]["items"]], [("sftp-password", "***"), ("sender", "a@b.test")])
+    check("which is shown when asked for, with a permission of its own", (kept("POST", "/secrets/sftp-password/reveal?clientId=quiet")[1]["value"], kept("POST", "/secrets/sftp-password/reveal?clientId=quiet", may="view manage")[1]["error"]), ("s3cret-e2e", "FORBIDDEN"))
+    check("another client's is not theirs", [kept(m, "/secrets/sftp-password" + p + "?clientId=busy", b)[1]["error"] for m, p, b in (("PUT", "", secret), ("DELETE", "", ""), ("POST", "/reveal", ""))], ["CLIENT_FORBIDDEN"] * 3)
+    check("it is deleted, once and again", (kept("DELETE", "/secrets/sftp-password?clientId=quiet"), kept("DELETE", "/secrets/sftp-password?clientId=quiet")[0], [k[1] for k in config]), ((204, None), 204, ["sender"]))
     # And in the end it leaves, and everything of it is deleted.
     his = rows("SELECT id FROM orders WHERE client_id = 'archive' ORDER BY id LIMIT 1")
     rows("UPDATE orders SET phone_sealed = NULL WHERE client_id = 'archive'")

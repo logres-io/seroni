@@ -333,3 +333,9 @@ confinement, stored `clientId` in answers, `***` refused as a secret value) impl
   and it refuses `***` for a secret. Tests: `platform-config-page.test.ts` (19: the earlier 9 plus confinement, own
   identifier sent, `_platform`, all-clients, `CLIENT_FORBIDDEN`, `SECRET_VALUE_MASKED` on the field, `***` refused, the
   name rule). The page still filters the loaded list itself and never sends the list's `clientId` filter.
+
+### Blood (2026-12-28)
+
+The experiment in `blood/` has the driver, the four operations of section 4 and a server-rendered page
+(`blood/logres-secrets/admin.blood`, `admin_pages.blood`), with the shared texts `admin.platform_config.*`. A set or a delete evicts the
+secret in the process that did it, and all clients' when it was the global one.
