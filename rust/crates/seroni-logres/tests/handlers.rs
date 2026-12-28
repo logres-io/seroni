@@ -17,7 +17,7 @@ use seroni_logres::{
     TestDelivery, deliver,
 };
 use tokio::time::{self, Instant};
-use tracing::subscriber::{DefaultGuard, set_default};
+use tracing::subscriber::{DefaultGuard, set_default, set_global_default};
 use tracing_subscriber::fmt::MakeWriter;
 
 const SECRET: &str = "whsec-test-only";
@@ -105,6 +105,8 @@ impl Rig {
     /// Dispatch handlers have 2 s, jobs 1 s; the overlap lock's lease is 10 s.
     fn new(register: impl FnOnce(&Receivers)) -> Self {
         let logs = Logs::default();
+        // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+        set_global_default(tracing_subscriber::registry()).ok();
         let logged = set_default(
             tracing_subscriber::fmt()
                 .with_ansi(false)

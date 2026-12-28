@@ -537,6 +537,8 @@ async fn declaration_errors_are_found_at_start_up() {
 #[tokio::test]
 async fn one_warning_per_setting_however_many_sources_and_never_the_value() {
     let cap = Capture::default();
+    // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+    subscriber::set_global_default(Capture::default()).ok();
     let _guard = subscriber::set_default(cap.clone());
     let rig = Rig::new()
         .file(".env", "OLD_TIMEOUT=10s\n")
@@ -557,6 +559,8 @@ async fn one_warning_per_setting_however_many_sources_and_never_the_value() {
 #[tokio::test]
 async fn no_warning_when_nothing_is_legacy_and_none_when_start_up_fails() {
     let cap = Capture::default();
+    // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+    subscriber::set_global_default(Capture::default()).ok();
     let _guard = subscriber::set_default(cap.clone());
     let rig = Rig::new().file(".env", "NEW_TIMEOUT=20s\n");
     let (app, _) = rig.builder();

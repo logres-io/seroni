@@ -22,7 +22,7 @@ use seroni_logres::{
 };
 use seroni_push::{PushModule, Pushes};
 use tokio::net::TcpListener;
-use tracing::subscriber::set_default;
+use tracing::subscriber::{set_default, set_global_default};
 
 type Calls = Arc<Mutex<Vec<(String, String, Value)>>>;
 
@@ -182,6 +182,8 @@ async fn a_dry_run_lists_the_patterns_and_sends_nothing() {
 
 async fn register_on_boot(platform: Arc<PlatformClient>, pushes: Option<&Pushes>) -> LogCapture {
     let capture = LogCapture::default();
+    // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+    set_global_default(tracing_subscriber::registry()).ok();
     let _guard = set_default(
         tracing_subscriber::fmt()
             .with_writer(capture.clone())

@@ -188,6 +188,8 @@ fn errlog_emits_structured_fields_with_context_and_skips_when_reported() {
         reported: false,
     };
 
+    // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+    subscriber::set_global_default(CaptureSubscriber::default()).ok();
     subscriber::with_default(sub, || {
         // First boundary logs at ERROR.
         assert!(errlog::log_service_error(

@@ -446,6 +446,8 @@ mod pg_tests {
             .with_ansi(false)
             .finish();
 
+        // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+        subscriber::set_global_default(tracing_subscriber::registry()).ok();
         let _guard = subscriber::set_default(subscriber);
         let _committed = rig
             .runner
@@ -626,6 +628,8 @@ mod pg_tests {
 
         // Use current-thread runtime or set_default around the synchronous after_commit via
         // subscriber::with_default on a single-threaded block or current-thread test!
+        // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+        subscriber::set_global_default(tracing_subscriber::registry()).ok();
         let _guard = subscriber::set_default(subscriber);
         rig.runner
             .run(

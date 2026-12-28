@@ -8,7 +8,7 @@ use common::{LogCapture, TICKET_KEY, build, offline_db};
 use seroni_core::config::Environment;
 use seroni_core::{AppBuilder, AppName, Boot, StartupError};
 use seroni_push::{HOSTING_REFUSED, PushModule};
-use tracing::subscriber::set_default;
+use tracing::subscriber::{set_default, set_global_default};
 
 fn module() -> PushModule {
     PushModule::new("fulfil")
@@ -155,6 +155,8 @@ async fn bad_rules_are_start_up_problems_reported_together() {
 #[tokio::test]
 async fn host_settings_that_are_set_are_ignored_with_one_warning_naming_the_keys() {
     let capture = LogCapture::default();
+    // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+    set_global_default(tracing_subscriber::registry()).ok();
     let _guard = set_default(
         tracing_subscriber::fmt()
             .with_writer(capture.clone())
@@ -200,6 +202,8 @@ async fn host_settings_that_are_set_are_ignored_with_one_warning_naming_the_keys
 #[tokio::test]
 async fn no_host_setting_means_no_warning() {
     let capture = LogCapture::default();
+    // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+    set_global_default(tracing_subscriber::registry()).ok();
     let _guard = set_default(
         tracing_subscriber::fmt()
             .with_writer(capture.clone())

@@ -28,7 +28,7 @@ use sqlx::PgPool;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::time::sleep;
-use tracing::subscriber::set_default;
+use tracing::subscriber::{set_default, set_global_default};
 use tracing_subscriber::fmt::MakeWriter;
 
 async fn fresh_outbox_db() -> Db {
@@ -587,6 +587,8 @@ async fn sender_error_after_commit_does_not_fail_the_use_case_and_is_counted_and
         .with_writer(capture.clone())
         .with_ansi(false)
         .finish();
+    // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+    set_global_default(tracing_subscriber::registry()).ok();
     let _guard = set_default(subscriber);
 
     // The use case commits although the provider refuses the recipient.
@@ -802,6 +804,8 @@ async fn expired_mail_reaches_no_sender_on_either_path() {
         .with_writer(capture.clone())
         .with_ansi(false)
         .finish();
+    // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+    set_global_default(tracing_subscriber::registry()).ok();
     let _guard = set_default(subscriber);
 
     rig.runner

@@ -18,7 +18,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
-use tracing::subscriber::{DefaultGuard, set_default};
+use tracing::subscriber::{DefaultGuard, set_default, set_global_default};
 use tracing_subscriber::fmt::MakeWriter;
 
 /// Longer than anything here takes; reaching it is the failure.
@@ -74,6 +74,8 @@ async fn start(router: Router, config: DispatcherConfig) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (drain, logs) = (DrainSignal::new(), Logs::default());
+    // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+    set_global_default(tracing_subscriber::registry()).ok();
     let logged = set_default(
         tracing_subscriber::fmt()
             .with_writer(logs.clone())

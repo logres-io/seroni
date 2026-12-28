@@ -340,6 +340,8 @@ async fn run_case(case: &Value) -> Vec<String> {
         env.push((k.clone(), val.as_str().unwrap().to_owned()));
     }
     let cap = Capture::default();
+    // Without a listener for the whole process, another test may have `tracing` turn an event off for all.
+    subscriber::set_global_default(Capture::default()).ok();
     let _guard = subscriber::set_default(cap.clone());
     let (app, handles) = declared_builder(dir.path(), &env);
     let result = app.configure().await;
